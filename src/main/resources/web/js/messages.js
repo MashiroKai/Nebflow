@@ -10,14 +10,14 @@ import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { resolveBotIdentity } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
-import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread } from './botUnread.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread } from './botUnread.js';
 import {
   sessionStatusSnapshot, statusWord, bubbleStateClass,
   STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
   STATUS_COMPACTING, STATUS_WORKING, STATUS_BGAGENTS,
 } from './composerCapsules.js';
 import {
-  convItemKey, isManualUnread, setManualUnread, clearManualUnread,
+  convItemKey, isManualUnread, setManualUnread, clearManualUnread, replaceManualUnreadLocal,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
   isBotSessionArchived, archiveBotSession, unarchiveBotSession,
   syncBotArchivedFromSessions, persistBotSessionArchive,
@@ -725,6 +725,17 @@ async function syncPinnedConversations() {
     }
   } catch { /* 离线或旧服务端降级保留本地缓存 */ }
 }
+
+async function syncManualUnreadConversations() {
+  try {
+    const res = await api.getManualUnreadConversations();
+    if (res && Array.isArray(res.conversationIds)) {
+      replaceManualUnreadLocal(res.conversationIds);
+      renderListIfChanged();
+      updateBadge();
+    }
+  } catch { /* 离线或旧服务端降级保留本地缓存 */ }
+}
 /** 消息免打扰（同上形态）；命中 ⇒ 行徽标与未读总数都不再计入该会话。 */
 function convMuted(conv) {
   return !!(conv && conv.friend && conv.friend.muted === true);
@@ -899,8 +910,10 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
           return s;
         });
         syncBotArchivedFromSessions(state.sessions);
+        syncBotUnreadFromSessions(state.sessions);
         writeBotSessionsSnapshot(state.sessions);
         if (!initialListSyncPending) renderListIfChanged();
+        updateBadge();
         return true;
       }
       scheduleSessionPreviewRetry();
@@ -1906,9 +1919,12 @@ function convRow(conv) {
           cur.unreadCount = 0;
           if (cur.lastMessage && cur.lastMessage.id) {
             api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
+          } else {
+            api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
           }
         } else {
           setManualUnread(convKey, true);
+          api.setConversationManualUnread(cur.conversationId, true).catch(() => {});
         }
         renderList();
         updateBadge();
@@ -1927,6 +1943,8 @@ function convRow(conv) {
         cur.unreadCount = 0;
         if (cur.lastMessage && cur.lastMessage.id) {
           api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
+        } else {
+          api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
         }
         if (isDevice) {
           const did = (conv.device && conv.device.deviceId) || String(conv.conversationId).replace(/^dev:/, '');
@@ -2247,10 +2265,15 @@ function isStillFriend(conv) {
 /** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。 */
 function markConvRead(conv) {
   if (!conv) return;
+  const hadManual = !!(conv.conversationId && isManualUnread(convItemKey('conv', conv.conversationId)));
   if (conv.conversationId) clearManualUnread(convItemKey('conv', conv.conversationId));
-  const last = chatMsgs[chatMsgs.length - 1];
+  const last = chatMsgs[chatMsgs.length - 1] || conv.lastMessage;
   conv.unreadCount = 0;
-  if (last) api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  if (last && last.id) {
+    api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  } else if (hadManual && conv.conversationId) {
+    api.setConversationManualUnread(conv.conversationId, false).catch(() => {});
+  }
   updateBadge();
   renderList();
 }
@@ -2375,8 +2398,13 @@ async function syncConversation(conversationId, { pages = 1, trigger = 'open' } 
 export async function openConversation(conversationId, rowEl) {
   const conv = conversations.find(c => c.conversationId === conversationId);
   if (!conv) return;
-  unhideConv(convItemKey('conv', conversationId));
-  clearManualUnread(convItemKey('conv', conversationId));
+  const convKey = convItemKey('conv', conversationId);
+  const wasManualUnread = isManualUnread(convKey);
+  unhideConv(convKey);
+  clearManualUnread(convKey);
+  if (wasManualUnread && !(conv.lastMessage && conv.lastMessage.id)) {
+    api.setConversationManualUnread(conversationId, false).catch(() => {});
+  }
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   // 设备会话（MVP-1）：同窗骨架、另一条数据面（网关本机 dropbox 腿）⇒ 走设备分支。
@@ -7725,8 +7753,10 @@ export function initMessages() {
 
   onMessage('friend_event', onFriendEvent);
   onMessage('sessionList', () => {
+    syncBotUnreadFromSessions(state.sessions);
     writeBotSessionsSnapshot(state.sessions);
     if (!initialListSyncPending) renderListIfChanged();
+    updateBadge();
     const needsPreview = Array.isArray(state.sessions) &&
       state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
     if (needsPreview) void refreshSessionPreviews();
@@ -7749,6 +7779,28 @@ export function initMessages() {
     }
     writeBotSessionsSnapshot(state.sessions);
     renderList();
+  });
+  onMessage('sessionUnreadChanged', (msg) => {
+    if (!msg || !msg.sessionId || typeof msg.hasUnread !== 'boolean') return;
+    applyServerSessionUnread(msg.sessionId, msg.hasUnread);
+    writeBotSessionsSnapshot(state.sessions);
+    renderList();
+    updateBadge();
+  });
+  onMessage('conversationUnreadChanged', (msg) => {
+    if (!msg || !msg.conversationId) return;
+    const convKey = convItemKey('conv', msg.conversationId);
+    if (msg.manualUnread === true) {
+      setManualUnread(convKey, true);
+    } else if (msg.manualUnread === false) {
+      clearManualUnread(convKey);
+    }
+    const conv = conversations.find((c) => c && c.conversationId === msg.conversationId);
+    if (conv && msg.unread === false) {
+      conv.unreadCount = 0;
+    }
+    renderList();
+    updateBadge();
   });
   onMessage('done', () => { void refreshSessionPreviews(); });
   onMessage('agentDone', () => { void refreshSessionPreviews(); });
@@ -7774,6 +7826,7 @@ export function initMessages() {
     renderList();
   });
   void syncPinnedConversations();
+  void syncManualUnreadConversations();
   const popoutInitQ = new URLSearchParams(window.location.search);
   if (popoutInitQ.get('popout') === '1') {
     document.body.classList.add('conv-popout');

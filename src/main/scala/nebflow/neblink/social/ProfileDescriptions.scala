@@ -135,3 +135,35 @@ object ConvPinnedStore:
     }
 
 end ConvPinnedStore
+
+/**
+ * 统一会话「手动标为未读」本地持久化存储（`<dataRoot>/conv-manual-unread.json`）：
+ * 覆盖好友私聊 / 群聊 / 设备会话的手动未读状态（键为 `conversationId`）。
+ * 服务端单一事实源，同实例多客户端通过 WS `conversationUnreadChanged` 实时同步。
+ */
+object ConvManualUnreadStore:
+
+  private val lock = new AnyRef
+  private def path = PathUtil.dataRoot / "conv-manual-unread.json"
+
+  private def readSetSync(): Set[String] =
+    if os.exists(path) then decode[List[String]](os.read(path)).map(_.toSet).getOrElse(Set.empty)
+    else Set.empty
+
+  def loadIds: IO[Set[String]] =
+    IO.blocking {
+      lock.synchronized {
+        readSetSync()
+      }
+    }
+
+  def setManualUnread(conversationId: String, unread: Boolean): IO[Unit] =
+    IO.blocking {
+      lock.synchronized {
+        val current = readSetSync()
+        val next = if unread then current + conversationId else current - conversationId
+        os.write.over(path, next.toList.sorted.asJson.spaces2, createFolders = true)
+      }
+    }
+
+end ConvManualUnreadStore

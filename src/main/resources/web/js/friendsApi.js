@@ -1111,8 +1111,32 @@ export async function setFriendRemark(friendUserId, remark) {
 export async function markConversationRead(conversationId, lastReadMessageId) {
   if (!MOCK) { await req('POST', `/api/conversations/${encodeURIComponent(conversationId)}/read`, { lastReadMessageId }); return; }
   await delay();
-  const conv = mockStore().conversations.find(c => c.conversationId === conversationId);
+  const m = mockStore();
+  const conv = m.conversations.find(c => c.conversationId === conversationId);
   if (conv) conv.unreadCount = 0;
+  if (Array.isArray(m.manualUnreadIds)) {
+    m.manualUnreadIds = m.manualUnreadIds.filter(id => id !== conversationId);
+  }
+}
+
+/** GET /api/conversations/manual-unread → { conversationIds: string[] } */
+export async function getManualUnreadConversations() {
+  if (!MOCK) return req('GET', '/api/conversations/manual-unread');
+  await delay();
+  const m = mockStore();
+  return { conversationIds: Array.isArray(m.manualUnreadIds) ? [...m.manualUnreadIds] : [] };
+}
+
+/** PUT /api/conversations/manual-unread { conversationId, unread } → 200 */
+export async function setConversationManualUnread(conversationId, unread) {
+  if (!MOCK) return req('PUT', '/api/conversations/manual-unread', { conversationId, unread: Boolean(unread) });
+  await delay();
+  const m = mockStore();
+  const cur = new Set(Array.isArray(m.manualUnreadIds) ? m.manualUnreadIds : []);
+  if (unread) cur.add(conversationId);
+  else cur.delete(conversationId);
+  m.manualUnreadIds = [...cur];
+  return { ok: true, conversationId, manualUnread: Boolean(unread) };
 }
 
 // ── MVP-2 设备会话域统一（2026-09-15）：设备维度读面 ──────────────────

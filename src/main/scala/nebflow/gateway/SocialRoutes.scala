@@ -377,6 +377,41 @@ private[gateway] object SocialRoutes:
           }
         }
 
+      case req @ GET -> Root / "conversations" / "manual-unread" =>
+        withAuth(req) {
+          ConvManualUnreadStore.loadIds.flatMap { ids =>
+            Ok(Json.obj("conversationIds" -> ids.toList.sorted.asJson))
+          }
+        }
+
+      case req @ PUT -> Root / "conversations" / "manual-unread" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val cur = body.hcursor
+            (
+              cur.downField("conversationId").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+              cur.downField("unread").as[Boolean].toOption
+            ) match
+              case (Some(convId), Some(unread)) =>
+                val payload = Json.obj(
+                  "type" -> "conversationUnreadChanged".asJson,
+                  "conversationId" -> convId.asJson,
+                  "manualUnread" -> unread.asJson
+                )
+                ConvManualUnreadStore.setManualUnread(convId, unread) *>
+                  wsHub.broadcast(payload).handleError(_ => ()) *>
+                  Ok(
+                    Json.obj(
+                      "ok" -> true.asJson,
+                      "conversationId" -> convId.asJson,
+                      "manualUnread" -> unread.asJson
+                    )
+                  )
+              case _ =>
+                BadRequest(Json.obj("error" -> "Missing conversationId or unread".asJson))
+          }
+        }
+
       /**
        * 会话列表（按 last_message_id 倒序，含 unreadCount）。
        *
@@ -1131,7 +1166,19 @@ private[gateway] object SocialRoutes:
               req.as[Json].flatMap { body =>
                 val lastRead = body.hcursor.downField("lastReadMessageId").as[Long].getOrElse(-1L)
                 if lastRead < 0 then BadRequest(Json.obj("error" -> "Missing lastReadMessageId".asJson))
-                else fs.markRead(conversationId, lastRead).flatMap(friendResultRaw)
+                else
+                  val payload = Json.obj(
+                    "type" -> "conversationUnreadChanged".asJson,
+                    "conversationId" -> conversationId.asJson,
+                    "unread" -> false.asJson,
+                    "manualUnread" -> false.asJson,
+                    "lastReadMessageId" -> lastRead.asJson
+                  )
+                  ConvManualUnreadStore.setManualUnread(conversationId, unread = false) *>
+                    fs.markRead(conversationId, lastRead).flatTap {
+                      case Right(_) => wsHub.broadcast(payload).handleError(_ => ())
+                      case Left(_) => IO.unit
+                    }.flatMap(friendResultRaw)
               }
         }
 

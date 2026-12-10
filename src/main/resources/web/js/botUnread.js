@@ -2,12 +2,14 @@ import state, { uiBridge } from './state.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { EVENTS } from './events.js';
 import { botEnabled } from './featureFlags.js';
+import { authHeaders } from './flowHelpers.js';
 import { toPreviewPlainText } from './chat/previewPlainText.js';
 
 const STORAGE_KEY = 'session_unread_counts';
 const DEDUP_LIMIT = 500;
 const countedDedupKeys = new Set();
 const countedDedupOrder = [];
+const locallyIncrementedBotSids = new Set();
 let visibilityHooked = false;
 
 function markDedup(key) {
@@ -76,17 +78,77 @@ export function totalBotUnreadCount() {
   return sum;
 }
 
-export function setBotSessionUnreadCount(sid, count) {
+function setSessionHasUnreadInState(sid, hasUnread) {
+  if (!sid || !Array.isArray(state.sessions)) return;
+  const s = state.sessions.find((item) => item && item.id === sid);
+  if (s) s.hasUnread = Boolean(hasUnread);
+}
+
+export async function persistSessionUnread(sid, unread) {
+  if (!sid) return false;
+  try {
+    const action = unread ? 'unread' : 'read';
+    const resp = await fetch(`/api/sessions/${encodeURIComponent(sid)}/${action}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+    return Boolean(resp && resp.ok);
+  } catch (_) {
+    return false;
+  }
+}
+
+export function setBotSessionUnreadCount(sid, count, { syncServer = true } = {}) {
   if (!sid) return false;
   const next = Math.max(0, Math.floor(Number(count) || 0));
-  if (next === 0) return clearBotUnread(sid);
+  if (next === 0) return clearBotUnread(sid, { syncServer });
   if (!state.sessionUnreadCounts || typeof state.sessionUnreadCounts !== 'object') {
     state.sessionUnreadCounts = {};
   }
   state.sessionUnreadCounts[sid] = next;
+  setSessionHasUnreadInState(sid, true);
   persistBotUnreadCounts();
   emitUnreadChanged(sid, next);
+  if (syncServer) void persistSessionUnread(sid, true);
   return true;
+}
+
+export function syncBotUnreadFromSessions(sessions) {
+  if (!Array.isArray(sessions)) return false;
+  if (!state.sessionUnreadCounts || typeof state.sessionUnreadCounts !== 'object') {
+    state.sessionUnreadCounts = {};
+  }
+  let changed = false;
+  for (const s of sessions) {
+    if (!s || !s.id || !isBotOrTempSessionId(s.id)) continue;
+    if (s.hasUnread === true) {
+      if (getBotSessionUnreadCount(s.id) === 0) {
+        state.sessionUnreadCounts[s.id] = 1;
+        changed = true;
+      }
+    } else if (s.hasUnread === false) {
+      if (!locallyIncrementedBotSids.has(s.id) && s.id in state.sessionUnreadCounts) {
+        delete state.sessionUnreadCounts[s.id];
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    persistBotUnreadCounts();
+    emitUnreadChanged(null, null);
+  }
+  return changed;
+}
+
+export function applyServerSessionUnread(sid, hasUnread) {
+  if (!sid) return false;
+  setSessionHasUnreadInState(sid, hasUnread);
+  if (hasUnread) {
+    return setBotSessionUnreadCount(sid, Math.max(1, getBotSessionUnreadCount(sid)), { syncServer: false });
+  }
+  locallyIncrementedBotSids.delete(sid);
+  return clearBotUnread(sid, { syncServer: false });
 }
 
 function persistBotUnreadCounts() {
@@ -146,6 +208,8 @@ export function incrementBotUnread(sid, { count = 1, preview = '', botName = '',
   }
   const next = getBotSessionUnreadCount(sid) + delta;
   state.sessionUnreadCounts[sid] = next;
+  locallyIncrementedBotSids.add(sid);
+  setSessionHasUnreadInState(sid, true);
   persistBotUnreadCounts();
 
   if (Array.isArray(state.sessions)) {
@@ -163,10 +227,15 @@ export function incrementBotUnread(sid, { count = 1, preview = '', botName = '',
   return true;
 }
 
-export function clearBotUnread(sid, { silent = false } = {}) {
+export function clearBotUnread(sid, { silent = false, syncServer = true } = {}) {
   if (!sid) return false;
   const hadCount = getBotSessionUnreadCount(sid) > 0;
   const hadFlag = state.unreadSessions && state.unreadSessions.has(sid);
+  const sessionObj = Array.isArray(state.sessions) ? state.sessions.find((item) => item && item.id === sid) : null;
+  const hadServerUnread = Boolean(sessionObj && sessionObj.hasUnread === true);
+
+  locallyIncrementedBotSids.delete(sid);
+  setSessionHasUnreadInState(sid, false);
 
   if (state.sessionUnreadCounts && sid in state.sessionUnreadCounts) {
     delete state.sessionUnreadCounts[sid];
@@ -175,6 +244,9 @@ export function clearBotUnread(sid, { silent = false } = {}) {
   if (hadFlag) {
     state.unreadSessions.delete(sid);
     persistLegacyUnreadSet();
+  }
+  if (syncServer && (hadCount || hadFlag || hadServerUnread)) {
+    void persistSessionUnread(sid, false);
   }
   if (hadCount || hadFlag) {
     if (!silent) emitUnreadChanged(sid, 0);
