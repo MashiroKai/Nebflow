@@ -144,9 +144,9 @@ class AutoStartServiceSpec extends FunSuite:
     assert(!ownsRegistration(Some(hPath), Some(6138), Some(os.Path(hPath)), Some(39152)))
     // 解析不出 home/port（老形态/外形登记）⇒ 无法证明归属 ⇒ 不改写
     assert(!ownsRegistration(None, Some(6138), Some(os.Path(hPath)), Some(6138)))
-    assert(!ownsRegistration(Some("C:\\h"), None, Some(os.Path("C:\\h")), Some(6138)))
+    assert(!ownsRegistration(Some(hPath), None, Some(os.Path(hPath)), Some(6138)))
     // 本进程身份残缺（隔离实例拿不到合法口）⇒ 不改写
-    assert(!ownsRegistration(Some("C:\\h"), Some(6138), Some(os.Path("C:\\h")), None))
+    assert(!ownsRegistration(Some(hPath), Some(6138), Some(os.Path(hPath)), None))
   }
 
 end AutoStartServiceSpec
