@@ -54,29 +54,9 @@ wire type.
 
 ### Requirement: [AMC-REQ-004] Merge answer is one existing answer string
 
-The answer SHALL be the single answer string per question that the wire already carries, holding
-`{"decision":"approve|reject|supplement|defer","branches":[{"name":"…","note":"…"}],"target":"…","text":"…"}`,
-with branches in displayed order. Approve SHALL require at least one selected branch and reject MUST
-require non-blank text. The card SHALL NOT execute Git, SHALL NOT read repository state, and SHALL
-render a missing relation for the selected target as unknown rather than inferring one. The tool
-SHALL NOT gain merge authority from this change.
+The answer SHALL be the single per-question string on the existing wire, holding `{"decision":"approve|reject|supplement|defer","branches":[{"name":"…","note":"…"}],"target":"…","text":"…"}` in displayed branch order. Approve SHALL require at least one selected branch; reject MUST require non-blank text. The card SHALL NOT execute Git, read repository state, or infer a missing relation, and the tool SHALL NOT gain merge authority.
 
 #### Scenario: [AMC-SCN-007] Decision JSON round-trips verbatim
 
 - **WHEN** an approve answer JSON with two ordered branches is formatted for the model
 - **THEN** the formatted answer is that exact JSON string, branch order preserved
-
-## Boundaries
-
-The browser interaction proof (`tests/askuser-merge-browser.cjs`) drives the real frontend modules
-against a static harness with a mocked socket; it is NOT registered in the static profile and was NOT
-run as part of this landing. Selection gating, add/delete/reorder, target-dependent relation rendering
-and the four light/dark screenshots are consequently NOT covered by an automated gate here — see
-`tasks.md` for the unclosed items. This change does not merge, deploy or push anything.
-
-## Amendment 2026-11-21 (author review 17:56)
-
-- **Branch field set (legal keys).** A `branches[]` entry accepts only: `name` (required), `note`, `selected`, `relations`. A relation accepts only `status` and `conflict`. Any other key is outside the contract; the card ignores it and does not render it.
-- **Status label fail-silent.** The card renders a status label only when `relations[target].status` is a non-blank string. A missing, empty, or non-string status renders no label. This supersedes the earlier "render unknown" wording in AMC-REQ-004: the card no longer shows the text 未知 for missing relations.
-- **No receipt preview.** The card does not render a receipt/answer preview. The JSON answer goes to the calling agent only.
-- **Add branch.** Add works by button and by Enter. An empty name or a duplicate shows a visible hint and keeps the typed draft. A successful add clears the draft and refocuses the input.

@@ -7,7 +7,9 @@
       "scenario": "MIP-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/dropbox/DropboxService.scala",
-        "src/main/scala/nebflow/shared/DropboxModels.scala"
+        "src/main/scala/nebflow/shared/DropboxModels.scala",
+        "openspec/changes/mobile-image-persistence/specs/mobile-image-persistence/spec.md",
+        "openspec/changes/mobile-image-persistence/trace.json"
       ],
       "tests": [
         {

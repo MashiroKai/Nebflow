@@ -2,7 +2,7 @@
 
 ### Requirement: [BWB-REQ-001] Watch tab is a read-only mode of the shared viewer
 
-Opening `browser-watch:<agent会话id>` SHALL render the takeover viewer's surface in watch mode: picture stage, fact-line status row (围观中, flipping to 接管中 while the row reports `takingOver`) and the 1–3x zoom pair remain; the ENTIRE input family is absent from the DOM — element-select button, keyboard button, text input, pan toggle, more-menu, finish button and the element overlay are never created, no pointer/wheel/key/IME forwarders are attached, and the mount connects to the read-only `/ws/browser-watch` (sends `start {ticket}` and nothing else).
+Opening `browser-watch:<agent会话id>` SHALL render the takeover viewer in watch mode: picture stage, status row (围观中, or 接管中 when `takingOver`), and 1–3x zoom pair remain. The input family (element-select, keyboard, text input, pan toggle, more-menu, finish button, element overlay) SHALL be absent from the DOM, no input forwarders attached, and the mount SHALL connect to read-only `/ws/browser-watch` (sending only `start {ticket}`).
 
 #### Scenario: [BWB-SCN-001] Watch anatomy has no input channel
 

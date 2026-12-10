@@ -11,10 +11,15 @@
         "src/main/resources/web/js/fileViewers.js",
         "src/main/resources/web/js/canvas.js",
         "src/main/resources/web/css/split.css",
-        "src/main/resources/web/css/chat.css"
+        "src/main/resources/web/css/chat.css",
+        "openspec/changes/bu-watch-entry-viewer/specs/takeover-watch-bridge/spec.md",
+        "openspec/changes/bu-watch-entry-viewer/trace.json"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (M1 只读观察态) 顶部横幅+右下仅缩放/适配胶囊；无接入桥、无主动接管钮、输入族全缺席"}
+        {
+          "path": "tests/bu-watchviewer.spec.mjs",
+          "name": "W1 (M1 只读观察态) 顶部横幅+右下仅缩放/适配胶囊；无接入桥、无主动接管钮、输入族全缺席"
+        }
       ]
     },
     {
@@ -24,7 +29,10 @@
         "src/main/resources/web/js/viewers/browserTakeover.js"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃帧"}
+        {
+          "path": "tests/bu-watchviewer.spec.mjs",
+          "name": "W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃帧"
+        }
       ]
     },
     {
@@ -36,7 +44,10 @@
         "src/main/resources/web/js/locales/en.js"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (M1 接管态、断开最后一帧保护与交还闭环) 断开立即撤销输入/遮罩可见；交还控制权先撤输入再发 finish"}
+        {
+          "path": "tests/bu-watchviewer.spec.mjs",
+          "name": "W3+W4 (M1 接管态、断开最后一帧保护与交还闭环) 断开立即撤销输入/遮罩可见；交还控制权先撤输入再发 finish"
+        }
       ]
     },
     {
@@ -48,9 +59,18 @@
         "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent"},
-        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)"},
-        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: in-flight correlation id frames through the row (bridge presence reading)"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala",
+          "name": "browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala",
+          "name": "browserWatch: in-flight correlation id frames through the row (bridge presence reading)"
+        }
       ]
     }
   ]

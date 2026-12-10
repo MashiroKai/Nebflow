@@ -2,7 +2,7 @@
 
 ### Requirement: [WPE-REQ-001] Tri-state watch button off the snapshot projection alone
 
-A sub-agents panel row SHALL render a watch round button (globe semantic icon, row action zone before the restore button) IF AND ONLY IF the row's engine-projected `browserWatch` block is present with `available` truthy. With no live session the button SHALL be disabled and its tooltip SHALL render the `subagents.watchTipIdle` i18n value (zh-CN verbatim 「暂无活跃浏览器会话」); with a live session it SHALL be enabled; when `takingOver` is true it SHALL additionally carry the `.bg-watch-dot` status dot and the `subagents.watchTipTakingOver` tooltip (zh-CN verbatim 「接管中——围观画面照常可开」) and stay enabled. The frontend SHALL NOT derive any of the three faces from other row fields.
+A sub-agents panel row SHALL render a watch round button (globe icon, before restore) IF AND ONLY IF `browserWatch.available` is truthy. With no live session it SHALL be disabled with tooltip `subagents.watchTipIdle` (「暂无活跃浏览器会话」); with a live session it SHALL be enabled; when `takingOver` is true it SHALL add `.bg-watch-dot` and tooltip `subagents.watchTipTakingOver` (「接管中——围观画面照常可开」) and stay enabled. The frontend SHALL NOT derive these states from other fields.
 
 #### Scenario: [WPE-SCN-001] Unmounted rows have zero buttons; idle rows are disabled with the verbatim tooltip
 

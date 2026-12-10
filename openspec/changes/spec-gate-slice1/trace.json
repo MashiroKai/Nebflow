@@ -7,7 +7,8 @@
       "scenario": "SGS-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala",
-        "openspec/constraint-registry.json"
+        "openspec/constraint-registry.json",
+        "openspec/changes/spec-gate-slice1/trace.json"
       ],
       "tests": [
         {
@@ -66,7 +67,6 @@
       "requirement": "SGS-REQ-005",
       "scenario": "SGS-SCN-005",
       "implementation": [
-        ".nebflow/branch-policy.json",
         "scripts/run-accept-gate.py",
         "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
       ],

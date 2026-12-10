@@ -60,7 +60,7 @@
         },
         {
           "path": "src/test/scala/nebflow/llm/ModelPricingSpec.scala",
-          "name": "P4 garbage config section decodes to the safe defaults (shadow + cold compaction off)"
+          "name": "P4 garbage config section decodes to the safe defaults (off + cold compaction off)"
         }
       ]
     },

@@ -2,7 +2,7 @@
 
 ### Requirement: [BDB-REQ-001] Manifest-driven ref batch verb
 
-The engine SHALL expose `browser_download_batch` (trusted execution identity, plugin engine-tools whitelist) that downloads files listed in a manifest. Manifest items SHALL be `{id, ref, expect_min_bytes?, expect_prefix?}`; `ref` SHALL be validated against the ref shape and MUST originate from the session's latest `browser_snapshot`. A manifest entry carrying `url` SHALL be rejected wholesale (navigation invalidates refs). Malformed entries (missing id/ref, bad id charset, duplicate ids, empty list) SHALL reject the entire manifest.
+The engine SHALL expose `browser_download_batch` (trusted identity, plugin engine-tools whitelist) to download manifest items `{id, ref, expect_min_bytes?, expect_prefix?}`. `ref` SHALL match the ref shape and MUST come from the session's latest `browser_snapshot`. Any entry carrying `url` or malformed fields (missing id/ref, bad id charset, duplicate ids, empty list) SHALL reject the entire manifest.
 
 #### Scenario: [BDB-SCN-001] Manifest parse is fail-closed
 
@@ -11,7 +11,7 @@ The engine SHALL expose `browser_download_batch` (trusted execution identity, pl
 
 ### Requirement: [BDB-REQ-002] Per-item verification and terminal states
 
-Each item SHALL be downloaded by clicking its ref and waiting for the completed new file (size sampled stable twice, `.crdownload` excluded). A 0-byte file, a size below `expect_min_bytes`, or a head mismatching `expect_prefix` SHALL yield `INVALID_PDF`. After a miss, a fresh page-state probe SHALL classify the item as `NEEDS_LOGIN` (LOGIN), `BLOCKED_ANTIBOT` (ANTIBOT/CAPTCHA) or `DOWNLOAD_FAILED`. A batch started on a LOGIN/ANTIBOT/CAPTCHA page SHALL assign those terminal states without clicking. `NO_PDF` is NOT produced by this verb (seed page-crawl path only).
+Each item SHALL download by clicking its ref and waiting for a new file (size stable twice, excluding `.crdownload`). Zero bytes, size below `expect_min_bytes`, or prefix mismatching `expect_prefix` SHALL yield `INVALID_PDF`. On miss, a fresh page probe SHALL classify `NEEDS_LOGIN` (LOGIN), `BLOCKED_ANTIBOT` (ANTIBOT/CAPTCHA), or `DOWNLOAD_FAILED`; batches started on LOGIN/ANTIBOT/CAPTCHA pages SHALL assign those states without clicking. `NO_PDF` is NOT produced here.
 
 #### Scenario: [BDB-SCN-002] Login wall fails fast and honest
 
@@ -20,7 +20,7 @@ Each item SHALL be downloaded by clicking its ref and waiting for the completed 
 
 ### Requirement: [BDB-REQ-003] Resume and bounded retry
 
-Every attempt SHALL persist per-item records to `downloads/<session>/batch-<batchId>.state.json`; a corrupted or missing state file SHALL start clean (never silently swallow progress errors). Re-running the same `batch_id` SHALL skip only items whose resumed status is SUCCESS; other resumed items SHALL re-run with attempts continuing from the state file. Retryable failures SHALL be attempted at most `retries + 1` times (retries clamped 0–2); NEEDS_LOGIN / BLOCKED_ANTIBOT / INVALID_PDF / SUCCESS SHALL never be retried.
+Every attempt SHALL persist per-item state to `downloads/<session>/batch-<batchId>.state.json`; corrupted or missing state SHALL start clean. Re-running `batch_id` SHALL skip only `SUCCESS` items; others SHALL re-run continuing attempt counts. Retryable failures SHALL run at most `retries + 1` times (clamped 0–2); `NEEDS_LOGIN`, `BLOCKED_ANTIBOT`, `INVALID_PDF`, and `SUCCESS` SHALL never retry.
 
 #### Scenario: [BDB-SCN-003] Resume skips only SUCCESS
 

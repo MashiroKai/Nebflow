@@ -2,14 +2,7 @@
 
 ### Requirement: [LCG-REQ-001] A keep-alive request is default-off and evidence-gated
 
-The engine SHALL treat an upstream prompt-cache renewal as a voluntary cost that is never paid
-by default: with `keepWarm.mode = shadow` (the default) or `off`, the scheduler SHALL compute and
-record the decision but send zero requests, and SHALL start no timer. A renewal request SHALL be
-sent only when the mode is `active` **and** every piece of evidence is present: the price source
-is `config` or `ledger` (a `reference` list price SHALL never drive a real send), the input,
-cache-read and output prices are known, the TTL is known and positive, the cache scheme is not
-absent, and the provider is known to renew a prefix on request. When any item is missing the
-decision SHALL remain `shadow` and SHALL name the blockers.
+With `keepWarm.mode = shadow` (default) or `off`, the scheduler SHALL record the decision but send zero requests and start no timer. A renewal SHALL send only when mode is `active` **and** all evidence holds: price source is `config` or `ledger` (never `reference`), input/cache-read/output prices known, TTL known and positive, cache scheme present, and provider renews on request. Missing items SHALL keep `shadow` and name blockers.
 
 #### Scenario: [LCG-SCN-001] Default mode never sends
 
@@ -76,15 +69,7 @@ rejected SHALL drop the plan instead of retrying.
 
 ### Requirement: [LCG-REQ-004] Cold-state pre-compaction is controlled-off, price-gated and lossless
 
-The engine SHALL consider a small-model pre-compaction only when `coldPreCompact.enabled` is
-explicitly true, the history is cold (idle beyond the provider TTL or the documented default),
-and the history is still above the threshold after the zero-cost L0 pass. It SHALL NOT call the
-small model when either side's price is unknown, when the small model is not cheaper than the
-main model, when the net saving fails the ratio or absolute floor, or when the configured small
-model resolves to the main model. Any failure — timeout, error, empty reply, out-of-window
-summary, broken `tool_use`/`tool_result` pairing — SHALL fall back to the L0 result, never to a
-half-written history; the newest human instruction and pairing SHALL be preserved, and the
-summary SHALL be written to the same history the request is built from.
+The engine SHALL run small-model pre-compaction only when `coldPreCompact.enabled` is true, history is cold, and history exceeds the threshold after L0. It SHALL NOT call the small model if either price is unknown, it is not cheaper than the main model, savings fail the ratio/absolute floor, or it resolves to the main model. Any failure (timeout, error, empty/oversized summary, broken `tool_use`/`tool_result`) SHALL fall back to L0; newest human instruction and pairing SHALL stay intact.
 
 #### Scenario: [LCG-SCN-008] Disabled by default: no assessment cost, no small-model call
 
@@ -114,12 +99,7 @@ summary SHALL be written to the same history the request is built from.
 
 ### Requirement: [LCG-REQ-005] Role gating and static pruning quantities decide eligibility
 
-The engine SHALL apply a role-and-state gate before any economic reasoning: terminal,
-blocked/frozen, an active tool round-trip, a fresh short leaf and an idle main/kernel session
-SHALL never be warmed; an idle persistent bot SHALL never be warmed and SHALL only be registered
-at all when it is explicitly listed in `botAllowlist`. When the static quantities imply that a
-renewal can never pay for itself (`k_max = 0`, which includes high-discount read tiers) the
-engine SHALL take the cold path rather than warm because the discount looks large.
+The engine SHALL gate on role and state before economic checks: terminal, blocked/frozen, active tool round-trips, fresh short leaves, and idle main/kernel sessions SHALL never be warmed; idle persistent bots SHALL never be warmed and register only when in `botAllowlist`. When static quantities imply `k_max = 0` (including high-discount read tiers), the engine SHALL take the cold path rather than warm.
 
 #### Scenario: [LCG-SCN-012] Idle bots and zero-margin tiers are never warmed
 

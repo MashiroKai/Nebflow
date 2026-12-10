@@ -2,7 +2,7 @@
 
 ### Requirement: [BWP-REQ-001] Structured takeover request card
 
-The askhost injection carrying a `[BU-TAKEOVER]` pointer SHALL render as a structured card: header `接管请求 · <agent short name>`, a URL row (single-line ellipsis, verbatim on title) and a reason row (both omitted when their pointer lines are absent), an action button whose label renders from the `takeover.openInCanvas` i18n key (zh-CN verbatim 「在 Canvas 打开」), and a status row. Clicking the button SHALL drive the existing `browserTakeoverTicket` chain with the correlationId from the injection marker; the engine admission function SHALL keep reading only the `session:` line.
+An askhost `[BU-TAKEOVER]` pointer SHALL render as a structured card: header `接管请求 · <agent short name>`, optional URL row (single-line ellipsis, verbatim title) and reason row, action button labeled `takeover.openInCanvas` (「在 Canvas 打开」), and status row. Clicking SHALL drive `browserTakeoverTicket` with the marker's `correlationId`; engine admission SHALL read only the `session:` line.
 
 #### Scenario: [BWP-SCN-001] Card anatomy and ticket-chain identity
 

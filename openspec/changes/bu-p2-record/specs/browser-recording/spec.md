@@ -2,7 +2,7 @@
 
 ### Requirement: [BRE-REQ-001] Start/stop recording verbs with fail-fast encoder
 
-The engine SHALL expose `browser_record_start` and `browser_record_stop` (trusted execution identity, plugin engine-tools whitelist). `browser_record_start` SHALL record the session's active tab via a dedicated CDP screencast subscription (JPEG frames, quality 60, max side 1280 — the takeover picture caps) and SHALL fail fast with an explicit error when no ffmpeg encoder is available (env `NEBFLOW_RECORDER_FFMPEG`, then Playwright browser cache, then PATH); it SHALL refuse a second concurrent recording on the same session.
+The engine SHALL expose `browser_record_start` and `browser_record_stop` (trusted identity, plugin engine-tools whitelist). `browser_record_start` SHALL record the active tab via a dedicated CDP screencast (JPEG, quality 60, max side 1280), SHALL fail fast if no ffmpeg encoder is found (`NEBFLOW_RECORDER_FFMPEG`, Playwright cache, PATH), and SHALL refuse concurrent recording on the same session.
 
 #### Scenario: [BRE-SCN-001] Duplicate and encoder-less starts are refused honestly
 
@@ -20,7 +20,7 @@ Frame storage SHALL be bounded: frames arrive only when the page paints, a per-s
 
 ### Requirement: [BRE-REQ-003] WebM artifact via stand-evidence, no half-written leftovers
 
-`browser_record_stop` SHALL stop and drain the stream, encode the captured frames to WebM (VP8) via ffmpeg (stdin image2pipe, 120s process budget), place the file in a stand-evidence batch (manifest-tracked, TTL-swept; failure also finishes the batch), return a receipt `{recording, frames, duration_ms, bytes, capped, note}`, and delete the intermediate frame directory on every path. Zero captured frames SHALL error (no empty video); a failed evidence copy SHALL keep the original at a reported path with a note.
+`browser_record_stop` SHALL drain the stream, encode frames to WebM (VP8) via ffmpeg (stdin image2pipe, 120s budget), store the artifact in a stand-evidence batch (manifest-tracked, TTL-swept; failure also finishes the batch), return `{recording, frames, duration_ms, bytes, capped, note}`, and delete the frame dir on every path. Zero frames SHALL error; failed evidence copy SHALL keep the original at a reported path with a note.
 
 #### Scenario: [BRE-SCN-003] Honest stop receipt and clean failure paths
 

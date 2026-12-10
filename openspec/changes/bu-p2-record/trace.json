@@ -8,10 +8,15 @@
       "implementation": [
         "src/main/scala/nebflow/core/browser/BrowserRecording.scala",
         "src/main/scala/nebflow/core/browser/BrowserSessions.scala",
-        "src/main/scala/nebflow/core/tools/BrowserTools.scala"
+        "src/main/scala/nebflow/core/tools/BrowserTools.scala",
+        "openspec/changes/bu-p2-record/specs/browser-recording/spec.md",
+        "openspec/changes/bu-p2-record/trace.json"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "编码器解析：env 显式路径优先；playwright 缓存 glob 命中；空目录回退 PATH ffmpeg"}
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "编码器解析：env 显式路径优先；playwright 缓存 glob 命中；空目录回退 PATH ffmpeg"
+        }
       ]
     },
     {
@@ -23,9 +28,18 @@
         "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "帧文件名零填充；缓冲 offer/drainAll 保序；超界显式失败（画面流窗口超限）"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "惰性清扫：超 TTL 残留目录删、新鲜目录留、非目录忽略"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "补帧：恰 1 帧补 1；0 帧不补（调用方显式报错不产空视频）；多帧不补"}
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "帧文件名零填充；缓冲 offer/drainAll 保序；超界显式失败（画面流窗口超限）"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "惰性清扫：超 TTL 残留目录删、新鲜目录留、非目录忽略"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "补帧：恰 1 帧补 1；0 帧不补（调用方显式报错不产空视频）；多帧不补"
+        }
       ]
     },
     {
@@ -37,9 +51,18 @@
         "src/main/scala/nebflow/core/browser/BrowserEvidence.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "回执：session/recording/frames/duration_ms/bytes/capped/note 字段齐"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "帧落盘：合法 base64 写出对应字节；坏 base64 给 Left（不半写）"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "E2E（需 nebflow.browser.e2e=1）：record_start → 画面变化 → record_stop → WebM 产物（EBML 头）"}
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "回执：session/recording/frames/duration_ms/bytes/capped/note 字段齐"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "帧落盘：合法 base64 写出对应字节；坏 base64 给 Left（不半写）"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "E2E（需 nebflow.browser.e2e=1）：record_start → 画面变化 → record_stop → WebM 产物（EBML 头）"
+        }
       ]
     },
     {
@@ -50,11 +73,26 @@
         "src/main/resources/seed/plugins/browser-use/plugin.json"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala", "name": "注册面：browser_record_* 两名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十六名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"}
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserRecordingSpec.scala",
+          "name": "注册面：browser_record_* 两名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala",
+          "name": "注册面：浏览器动词（现十六名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala",
+          "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala",
+          "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala",
+          "name": "注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"
+        }
       ]
     }
   ]

@@ -7,7 +7,9 @@
       "scenario": "SLH-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
-        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/social-local-history-store/specs/social-local-history/spec.md",
+        "openspec/changes/social-local-history-store/trace.json"
       ],
       "tests": [
         {

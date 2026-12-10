@@ -7,7 +7,9 @@
       "scenario": "CA-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/llm/CacheAttribution.scala",
-        "openspec/changes/cache-attribution-openai-face/design.md"
+        "openspec/changes/cache-attribution-openai-face/design.md",
+        "openspec/changes/cache-attribution-openai-face/specs/llm-cache-attribution/spec.md",
+        "openspec/changes/cache-attribution-openai-face/trace.json"
       ],
       "tests": [
         {
@@ -31,7 +33,9 @@
     {
       "requirement": "CA-REQ-001",
       "scenario": "CA-SCN-002",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -46,7 +50,9 @@
     {
       "requirement": "CA-REQ-001",
       "scenario": "CA-SCN-003",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -61,7 +67,9 @@
     {
       "requirement": "CA-REQ-002",
       "scenario": "CA-SCN-004",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -72,7 +80,9 @@
     {
       "requirement": "CA-REQ-002",
       "scenario": "CA-SCN-005",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -91,7 +101,9 @@
     {
       "requirement": "CA-REQ-002",
       "scenario": "CA-SCN-006",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -102,7 +114,9 @@
     {
       "requirement": "CA-REQ-003",
       "scenario": "CA-SCN-007",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -117,7 +131,9 @@
     {
       "requirement": "CA-REQ-003",
       "scenario": "CA-SCN-008",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -128,7 +144,9 @@
     {
       "requirement": "CA-REQ-003",
       "scenario": "CA-SCN-009",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
@@ -180,7 +198,9 @@
     {
       "requirement": "CA-REQ-004",
       "scenario": "CA-SCN-012",
-      "implementation": ["src/main/scala/nebflow/shared/config.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/shared/config.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
@@ -195,7 +215,9 @@
     {
       "requirement": "CA-REQ-005",
       "scenario": "CA-SCN-013",
-      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala"
+      ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",

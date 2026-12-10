@@ -9,11 +9,19 @@
         "src/main/resources/web/js/chat/injectedRows.js",
         "src/main/resources/web/js/locales/zh-CN.js",
         "src/main/resources/web/js/locales/en.js",
-        "src/main/resources/web/css/chat.css"
+        "src/main/resources/web/css/chat.css",
+        "openspec/changes/bu-watch-entry-popcard/specs/takeover-popcard/spec.md",
+        "openspec/changes/bu-watch-entry-popcard/trace.json"
       ],
       "tests": [
-        {"path": "tests/bu-popcard.spec.mjs", "name": "P1+P2 结构卡五件齐（F4 buildFileCard）：地球图标/标题/副行 + 可见「打开接管」按钮"},
-        {"path": "tests/bu-popcard.spec.mjs", "name": "P3 点击「打开接管」按钮 ⇒ 索票帧发出且关联号一致"}
+        {
+          "path": "tests/bu-popcard.spec.mjs",
+          "name": "P1+P2 结构卡五件齐（F4 buildFileCard）：地球图标/标题/副行 + 可见「打开接管」按钮"
+        },
+        {
+          "path": "tests/bu-popcard.spec.mjs",
+          "name": "P3 点击「打开接管」按钮 ⇒ 索票帧发出且关联号一致"
+        }
       ]
     },
     {
@@ -23,7 +31,10 @@
         "src/main/resources/web/js/chat/injectedRows.js"
       ],
       "tests": [
-        {"path": "tests/bu-popcard.spec.mjs", "name": "P5 缺展示行回落；P6 非接管注入零卡"}
+        {
+          "path": "tests/bu-popcard.spec.mjs",
+          "name": "P5 缺展示行回落；P6 非接管注入零卡"
+        }
       ]
     },
     {
@@ -34,7 +45,10 @@
         "src/main/resources/web/js/chat/injectedRows.js"
       ],
       "tests": [
-        {"path": "tests/bu-popcard.spec.mjs", "name": "P3 点击「打开接管」按钮 ⇒ 索票帧发出且关联号一致"}
+        {
+          "path": "tests/bu-popcard.spec.mjs",
+          "name": "P3 点击「打开接管」按钮 ⇒ 索票帧发出且关联号一致"
+        }
       ]
     },
     {
@@ -46,9 +60,18 @@
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
       ],
       "tests": [
-        {"path": "tests/bu-popcard.spec.mjs", "name": "P4 状态翻面：timedOut 原地翻超时文案；其余读数不翻"},
-        {"path": "src/test/scala/nebflow/gateway/ws/AskHostCardStateSpec.scala", "name": "timedOut: 等待窗耗尽 → 卡面翻超时文案的唯一触发态"},
-        {"path": "src/test/scala/nebflow/gateway/ws/AskHostCardStateSpec.scala", "name": "其余终态逐一映射（answered/unavailable/delivered），前端不据此翻面"}
+        {
+          "path": "tests/bu-popcard.spec.mjs",
+          "name": "P4 状态翻面：timedOut 原地翻超时文案；其余读数不翻"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/ws/AskHostCardStateSpec.scala",
+          "name": "timedOut: 等待窗耗尽 → 卡面翻超时文案的唯一触发态"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/ws/AskHostCardStateSpec.scala",
+          "name": "其余终态逐一映射（answered/unavailable/delivered），前端不据此翻面"
+        }
       ]
     }
   ]

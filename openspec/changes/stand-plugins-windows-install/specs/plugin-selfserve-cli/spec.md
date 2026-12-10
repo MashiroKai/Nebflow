@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: [PLUGIN-SELFSERVE-REQ-003] Windows availability with declared, auditable, safely-failing mutations
-Every CLI command SHALL start on Windows. When replacing an existing destination the CLI SHALL use the platform's declared swap mechanism — an atomic directory exchange where the platform provides one (macOS/Linux), otherwise an explicitly named exclusive-window replacement (Windows) — and SHALL name that mechanism in the dry-run preview, the run output, and the audit record. The CLI SHALL serialize its own install/rollback writers per data root and SHALL record every real mutation attempt that passes pre-validation — success, refusal, or failure — as a JSON line under `plugins-backups/`. On failure the CLI SHALL either refuse before any visible change or restore the previous tree; if the restore also fails it SHALL preserve the previous tree and name its location. A dry run SHALL still write nothing, and pre-validation rejections SHALL still create no files.
+Every CLI command SHALL start on Windows. Replacing a destination SHALL use the declared swap (atomic dir exchange on macOS/Linux; exclusive-window replacement on Windows) named in dry-run, output, and audit logs. Writers SHALL serialize per data root and log post-validation attempts under `plugins-backups/`. Failures SHALL refuse cleanly or restore the prior tree (naming it if restore fails); dry-runs and pre-validation rejections write nothing.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-006] Every command starts on Windows
 WHEN any CLI command is invoked on a Windows host THEN the CLI starts without an `fcntl` import error, read-only commands stay read-only, and the writer lock uses the Windows API.

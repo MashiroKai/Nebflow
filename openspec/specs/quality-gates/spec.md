@@ -62,7 +62,7 @@ Every Windows scheduled task registration (`schemas.microsoft.com/windows/2004/0
 
 ### Requirement: [QG-REQ-006] Cross-platform compatibility static gate
 
-Shared scripts, source files, and tests SHALL NOT introduce unguarded OS-specific paths (`/Library/Java/...`, `/Users/...`, `/tmp/...`), bare POSIX-only runtime APIs (`process.getuid()`, `import pwd`), raw backslash/forward-slash path equality checks, or silent `if (!isWindows)` test assertion swallowing. Existing legacy hits SHALL be ratcheted down in `scripts/check-cross-platform.exemptions.json`; any new or unexempted violation or stale exemption SHALL fail `node scripts/check-cross-platform.mjs`.
+Shared scripts, source files, and tests SHALL NOT introduce unguarded OS-specific paths (`/Library/Java/...`, `/Users/...`, `/tmp/...`), POSIX-only runtime APIs (`process.getuid()`, `import pwd`), raw path-separator equality checks, or silent `if (!isWindows)` test swallowing. Existing legacy hits SHALL be ratcheted down in `scripts/check-cross-platform.exemptions.json`; any new violation or stale exemption SHALL fail `node scripts/check-cross-platform.mjs`.
 
 #### Scenario: [QG-SCN-007] Reject unguarded platform-specific patterns
 

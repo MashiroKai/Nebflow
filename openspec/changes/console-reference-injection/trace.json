@@ -6,7 +6,9 @@
       "requirement": "CRI-REQ-001",
       "scenario": "CRI-SCN-001",
       "implementation": [
-        "src/main/scala/nebflow/gateway/ConsoleQuoteResolver.scala"
+        "src/main/scala/nebflow/gateway/ConsoleQuoteResolver.scala",
+        "openspec/changes/console-reference-injection/specs/console-reference/spec.md",
+        "openspec/changes/console-reference-injection/trace.json"
       ],
       "tests": [
         {

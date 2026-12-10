@@ -48,7 +48,7 @@ Remote byte flow SHALL reuse the existing probe → fingerprint → `FileOpenCac
 
 ### Requirement: [RPD-REQ-004] Consumption faces carry provenance and re-verify per render
 
-File cards, media hydration, optimistic Canvas open and history restore SHALL carry `device` + remote path for remote items and SHALL re-request the source (`pop.readFile` with the `device` key and the REMOTE path) on every render before reading bytes through the returned pickup landing. Tab/file identity for remote items SHALL be the pickup landing path, so same-path files from different devices SHALL occupy distinct tabs with their own contents. Source failures SHALL render readable placeholder errors with zero local-read fallback. Local items SHALL keep byte-identical behavior with no `device` key on the wire.
+File cards, media hydration, optimistic Canvas open, and history restore SHALL carry `device` + remote path for remote items and re-request `pop.readFile` per render before reading bytes from the pickup landing. Remote tab/file identity SHALL be the pickup landing path so same-path files from distinct devices stay separate. Source failures SHALL render placeholder errors without local fallback; local items keep byte-identical behavior with no `device` key.
 
 #### Scenario: [RPD-SCN-007] Optimistic open rides the source leg
 

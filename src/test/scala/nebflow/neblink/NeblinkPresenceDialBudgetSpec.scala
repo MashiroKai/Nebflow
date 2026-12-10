@@ -805,7 +805,7 @@ class NeblinkPresenceDialBudgetSpec extends CatsEffectSuite:
     val srv = new PresenceWsFixture()
     val deadPort = closedPort()
     val deadEp = s"http://127.0.0.1:$deadPort"
-    withStack(srv.port) { (_, ps) =>
+    withStack(srv.port, schedule = PresenceDialSchedule.LegacySerial) { (_, ps) =>
       val liveEp = srv.endpoint
       val p = peer("readout", List(deadEp, liveEp))
       val acc = scala.collection.mutable.ListBuffer.empty[PresenceDialRound]

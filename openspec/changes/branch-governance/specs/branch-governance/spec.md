@@ -2,7 +2,7 @@
 
 ### Requirement: [BG-REQ-001] Branch governance guards
 
-New development branches SHALL use feat/* or bug/* and derive from feat/base, except release hotfix bug/* branches may derive from main with target main. MR checks SHALL accept feat/*, bug/* and grandfathered fix/* to feat/base, main to feat/base, feat/base to main, and bug/* to main only with an auditable main baseline SHA that is an ancestor of both main and source HEAD. Hotfixes require author approval; repository checks cannot prove authenticity or grant authority. Missing MR input SHALL fail closed. Push checks SHALL reject main and release/* updates and deletions, and feat/base creation, deletion and non-fast-forward updates, unless explicitly overridden; malformed input SHALL fail closed. Only the author may create or delete feat/base. Server-side permissions, not local checks, enforce release authority.
+New dev branches SHALL use `feat/*` or `bug/*` off `feat/base` (hotfix `bug/*` may derive from `main`). MR checks SHALL accept `feat/*`/`bug/*`/grandfathered `fix/*` -> `feat/base`, `main`<->`feat/base`, and `bug/*` -> `main` with an auditable `main` ancestor SHA; hotfixes need author approval. Push checks SHALL reject `main`/`release/*` updates/deletes and `feat/base` create/delete/non-FF unless overridden. Bad input fails closed; server enforces release authority.
 
 #### Scenario: [BG-SCN-001] branch and MR checks
 
@@ -30,9 +30,7 @@ The author SHALL derive every release branch — release/beta, release/stable, a
 
 ### Requirement: [BG-REQ-003] Worktree lifecycle: one creation entry and reclamation on landing
 
-A development worktree SHALL be created only through the unified entry `scripts/stand-wt.py new <wtname>`, which SHALL place it at `<project>/.stand/worktrees/<wtname>/`; a dispatch brief or a batch MUST NOT hand-write `git worktree add` with a self-chosen path. As soon as a branch has landed on an integration line — its tip is an ancestor of `feat/base` or `main` — its worktree SHALL be reclaimed as part of that landing action, by `git worktree remove <path>` without `--force`. Reclamation SHALL be skipped and the tree named in the landing report when any precondition fails: the tree's `git status --porcelain` is not empty, a process holds it (`lsof +D <path>` returns results), or it carries `MERGE_HEAD`, `rebase-*` or `CHERRY_PICK_HEAD`. The branch SHALL always be kept; `git branch -d` is a separate retirement decision and is not part of this rule. The landing report SHALL record which worktrees were removed, how much was reclaimed, and which were skipped with the reason.
-
-**Verification**: `scripts/check-worktree-cleanup.mjs` judges every linked worktree from `git worktree list --porcelain` against `main` and `feat/base` and reports each merged-but-hanging tree as path, branch and merge criterion; `scripts/merge-sink.py` performs the reclamation under the three preconditions and keeps the branch.
+Dev worktrees SHALL be created only via `scripts/stand-wt.py new <wtname>` at `<project>/.stand/worktrees/<wtname>/`. Once landed on `feat/base` or `main`, the worktree SHALL be removed via `git worktree remove <path>` (no `--force`), unless `git status --porcelain` is non-empty, `lsof +D <path>` is active, or `MERGE_HEAD`/`rebase-*`/`CHERRY_PICK_HEAD` exists. Branches stay; landing reports record removed, reclaimed, and skipped trees.
 
 #### Scenario: [BG-SCN-005] One creation entry
 

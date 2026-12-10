@@ -7,7 +7,9 @@
       "scenario": "OPA-SCN-001",
       "implementation": [
         "src/main/resources/web/js/projectTab.js",
-        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala"
+        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala",
+        "openspec/changes/open-project-in-app/specs/open-project-in-app/spec.md",
+        "openspec/changes/open-project-in-app/trace.json"
       ],
       "tests": [
         {

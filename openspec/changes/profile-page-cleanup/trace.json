@@ -10,7 +10,9 @@
         "src/main/resources/web/js/settingsIdentity.js",
         "src/main/resources/web/css/mobileLayer.css",
         "src/main/resources/web/js/locales/zh-CN.js",
-        "src/main/resources/web/js/locales/en.js"
+        "src/main/resources/web/js/locales/en.js",
+        "openspec/changes/profile-page-cleanup/specs/profile-identity-completion/spec.md",
+        "openspec/changes/profile-page-cleanup/trace.json"
       ],
       "tests": [
         {
@@ -40,9 +42,18 @@
         "src/main/resources/web/js/settingsIdentity.js"
       ],
       "tests": [
-        { "path": "tests/profile-complete.spec.mjs", "name": "Google ${name}：服务端夹具传递到手机和桌面" },
-        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取慢响应时限时回退未知" },
-        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取 HTTP 失败时回退未知" }
+        {
+          "path": "tests/profile-complete.spec.mjs",
+          "name": "Google ${name}：服务端夹具传递到手机和桌面"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala",
+          "name": "status 读取慢响应时限时回退未知"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala",
+          "name": "status 读取 HTTP 失败时回退未知"
+        }
       ]
     }
   ]

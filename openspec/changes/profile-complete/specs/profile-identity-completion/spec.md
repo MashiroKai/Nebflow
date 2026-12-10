@@ -23,7 +23,7 @@ A binding reading that the account service already returns SHALL be rendered by 
 
 ### Requirement: [PIC-REQ-003] Google binding remains visible and shows the real reading or unknown
 
-Both profile surfaces SHALL show the Google binding row, rendering the server's Logto binding reading when available and 「未知」 when unavailable, failed or timed out. Google explanatory copy SHALL NOT appear. The signed-out state produces no binding gap sentence. On 2026-11-21 the author said 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」 and clarified 「谷歌绑定为什么没了？要也显示出来呀」. On 2026-11-26 the author reiterated 「然后个人主页我不是让优化过吗 包括google不显示的问题 怎么没改 是没合并吗」; the bounded fallback implements the accompanying nonblocking acceptance requirement.
+Both profile surfaces SHALL show the Google binding row, rendering the server's Logto reading when available and 「未知」 when unavailable, failed, or timed out. Google explanatory copy SHALL NOT appear, and signed-out state produces no binding gap sentence. The bounded fallback implements the accompanying nonblocking acceptance requirement.
 
 #### Scenario: [PIC-SCN-003] Google binding is visible with a truthful reading
 

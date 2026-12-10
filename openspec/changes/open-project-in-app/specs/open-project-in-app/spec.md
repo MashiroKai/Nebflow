@@ -2,12 +2,7 @@
 
 ### Requirement: [OPA-REQ-001] Opening a registered project in a host application
 
-The project workspace button SHALL offer an accessible destination menu that keeps the built-in
-opening available, including for remote-device projects. Installed host applications SHALL be
-discovered and unavailable ones omitted, and unsupported hosts SHALL retain the built-in option. The
-authenticated launch endpoint SHALL accept a project identity and a destination, SHALL validate the
-requested real absolute path against that local registered project's real workspace, and SHALL
-invoke an argument array without a shell.
+The project workspace button SHALL offer an accessible destination menu keeping built-in opening available (including for remote-device projects). Installed host apps SHALL be discovered and unavailable ones omitted; unsupported hosts retain built-in opening. The authenticated launch endpoint SHALL accept project identity and destination, validate the real absolute path against the registered local project workspace, and invoke an argument array without a shell.
 
 #### Scenario: [OPA-SCN-001] Menu and launch
 

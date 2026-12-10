@@ -7,7 +7,8 @@
       "scenario": "CAE-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
-        "src/main/scala/nebflow/core/ask/AskSessions.scala"
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "openspec/changes/canvas-ask-restricted-edit/specs/canvas-ask-edit/spec.md"
       ],
       "tests": [
         {

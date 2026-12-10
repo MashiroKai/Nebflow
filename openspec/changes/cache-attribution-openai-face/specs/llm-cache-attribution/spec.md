@@ -2,15 +2,7 @@
 
 ### Requirement: [CA-REQ-001] Message-level cache-attribution fingerprint
 
-The engine SHALL fingerprint each outbound candidate request from the **whole wire message** in a
-stable canonical serialization: role, string `content`, block-array `content`, `tool_calls`
-(id, name, arguments), `tool` role messages together with their `tool_call_id` pairing
-identity, `reasoning_content`, and any field the engine does not model explicitly. Key order
-and JSON embedded in string fields SHALL be canonicalized so that a semantically identical
-payload yields one fingerprint; array order and the string-vs-array distinction SHALL be
-preserved. `cache_control` SHALL remain fingerprint-neutral at any depth. A change in any
-covered field SHALL be attributable to the first differing message index; no message text and
-no credential SHALL be retained or logged.
+The engine SHALL fingerprint outbound requests from canonical wire messages: role, string/array `content`, `tool_calls`, `tool`/`tool_call_id`, `reasoning_content`, and unmodeled fields. Key order and embedded JSON SHALL be canonicalized; array order and string-vs-array distinction kept; `cache_control` stays neutral. Differences SHALL attribute to the first differing index without logging text or secrets.
 
 #### Scenario: [CA-SCN-001] String and tool content are visible to the fingerprint
 
@@ -60,12 +52,7 @@ face or for `StablePrefix` / `None_` legs.
 
 ### Requirement: [CA-REQ-003] Missing, unreported and observed cache readings are distinct
 
-The engine SHALL distinguish three reading states and label them distinctly in records,
-counters and the attribution log line: `Missing` (no usage object), `Unreported` (usage
-present but no cache-read field) and `Observed` (a cache-read reading exists; zero is then a
-real zero hit). Only `Observed` readings SHALL be classified as hit or miss; `Missing` and
-`Unreported` SHALL NOT enter the token denominator and SHALL NOT be reported as zero hits.
-`Snapshot` SHALL expose the missing and unreported counts separately from `missCounts`.
+The engine SHALL distinguish three reading states in records, counters and logs: `Missing` (no usage object), `Unreported` (usage present without cache-read field) and `Observed` (cache-read exists; 0 is a real zero hit). Only `Observed` SHALL be classified as hit or miss; `Missing` and `Unreported` SHALL NOT enter the token denominator or count as zero hits. `Snapshot` SHALL expose missing and unreported counts separately from `missCounts`.
 
 #### Scenario: [CA-SCN-007] Missing usage is not a zero hit
 

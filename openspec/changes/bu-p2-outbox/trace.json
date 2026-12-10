@@ -6,10 +6,15 @@
       "requirement": "ATO-REQ-001",
       "scenario": "ATO-SCN-001",
       "implementation": [
-        "src/main/scala/nebflow/core/tools/AskHostTools.scala"
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala",
+        "openspec/changes/bu-p2-outbox/specs/browser-takeover-outbox/spec.md",
+        "openspec/changes/bu-p2-outbox/trace.json"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"
+        }
       ]
     },
     {
@@ -20,7 +25,10 @@
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "outbox drain dedupes against an already delivered root late reply"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "outbox drain dedupes against an already delivered root late reply"
+        }
       ]
     },
     {
@@ -31,7 +39,10 @@
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"
+        }
       ]
     },
     {
@@ -41,7 +52,10 @@
         "src/main/scala/nebflow/core/tools/AskHostTools.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"
+        }
       ]
     },
     {
@@ -51,7 +65,10 @@
         "src/main/scala/nebflow/core/tools/AskHostTools.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "requestState.lateReplyDelivered keys on real delivery rows, not the claim marker"}
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala",
+          "name": "requestState.lateReplyDelivered keys on real delivery rows, not the claim marker"
+        }
       ]
     }
   ]

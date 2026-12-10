@@ -11,7 +11,7 @@ The takeover completion bridge's timed-out claim (`takeover-late-claimed`) SHALL
 
 ### Requirement: [ATO-REQ-002] Single drain with honest settlement and dedupe
 
-Delivery of an outboxed late reply SHALL go only through the drain single point `drainOutboxedTakeoverReply`: an unknown correlation id settles the outbox (no poison re-scan); a real delivery row (`late-reply`, from the root late-reply leg or a previous drain) settles idempotently WITHOUT a second delivery; otherwise it delivers via `deliverLateReply` and marks done only on persisted success — a failed delivery stays in the outbox for the next sweep. The completion-bridge call site SHALL NOT call `deliverLateReply` directly.
+Outboxed late-reply delivery SHALL go only through `drainOutboxedTakeoverReply`: an unknown correlation id settles the outbox; a `late-reply` delivery row settles idempotently without re-delivery; otherwise it delivers via `deliverLateReply` and marks done only on persisted success (failures stay for the next sweep). The completion bridge SHALL NOT call `deliverLateReply` directly.
 
 #### Scenario: [ATO-SCN-002] Root late reply arriving first is deduped
 

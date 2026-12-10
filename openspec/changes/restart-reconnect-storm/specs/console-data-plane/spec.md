@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: [CDP-REQ-001] Bulk summary face for chain reads
-The engine SHALL expose one authenticated read face (`GET /api/chain-digests`) that summarises every chain key in a **single** response — `{v, fingerprint, count, digests:{key: digest}}` — so a console client can decide which keys need a detail read without issuing one request per key. The face SHALL hash file bytes only (no JSON parsing, no writes), SHALL skip unreadable or oversized files rather than dropping their keys from the tree, and SHALL answer the conditional-request discipline (`ETag`/`If-None-Match`/`304`) already used by the row face.
+The engine SHALL expose `GET /api/chain-digests` returning `{v, fingerprint, count, digests:{key: digest}}` in one response so clients fetch only changed keys. It SHALL hash file bytes only (no JSON parse, no writes), skip unreadable or oversized files without dropping their keys, and honor `ETag`/`If-None-Match`/`304`.
 
 #### Scenario: [CDP-SCN-001] One request covers every key
 - **WHEN** a client asks `GET /api/chain-digests` on an installation holding N chain records
@@ -38,7 +38,7 @@ When the engine answers `429`, the console SHALL back off per route class (not p
 - **THEN** the console's detail attempts SHALL be grouped into bursts no wider than the concurrency limit, spaced by the backoff window, and the row face SHALL keep advancing.
 
 ### Requirement: [CDP-REQ-004] The tunnel budget suits the data plane and is readable
-The tunnel guard's default per-envelope-IP budget SHALL admit a legitimate cold console load of a large installation, SHALL keep a finite cross-IP total, and SHALL give the `chains` route class its own configurable bucket. Every effective cap (general and per class, plus the window length) SHALL appear on the startup line, in the periodic snapshot line and in the health payload. The loopback exemption SHALL remain absent on this face and admission SHALL remain "strictly above the cap is refused".
+The tunnel guard's default per-envelope-IP budget SHALL admit a legitimate cold console load of a large installation, keep a finite cross-IP total, and give `chains` its own configurable bucket. Every effective cap (general, per-class, and window length) SHALL appear on startup, periodic snapshots, and health payload. Loopback SHALL remain unexempted and admission SHALL stay strictly above-cap refused.
 
 #### Scenario: [CDP-SCN-008] Operators can read the budget they are being held to
 - **WHEN** an instance starts with defaults, or a period snapshot / health read is taken

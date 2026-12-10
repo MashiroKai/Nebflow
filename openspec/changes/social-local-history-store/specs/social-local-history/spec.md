@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: [SLH-REQ-001] Local store is the sole history truth
-The engine MUST persist every delivered friend, group, and device conversation message into a single local store at `<dataRoot>/social-db/social.db` before acknowledging delivery, with one append-only `messages` table keyed by `(conversation_id, message_id)` and server-issued ids making upserts idempotent. The store MUST be the only source used for history reads, search, deletion, and migration. Local deletion (clear conversation / delete history) MUST take effect in the store without any server round-trip and MUST NOT require tombstones.
+The engine MUST persist every delivered friend, group, and device message into `<dataRoot>/social-db/social.db` before ack, using an append-only `messages` table keyed by `(conversation_id, message_id)` with idempotent server-issued upserts. This store MUST be the sole source for reads, search, deletion, and migration. Local deletion MUST apply without server round-trips or tombstones.
 
 #### Scenario: [SLH-SCN-001] Delivered message is durable before ack
 - **WHEN** a message arrives via relay push or the delivery-window fetch
@@ -70,7 +70,7 @@ Inbound social attachments MUST be downloaded into `<dataRoot>/social-media/` at
 - **THEN** the UI shows an explicit placeholder with the failure reason
 
 ### Requirement: [SLH-REQ-006] Migration bundle carries social data
-`stand pack` MUST include the social history store as Tier A via a transactional SQLite snapshot (`VACUUM INTO`, `-wal`/`-shm` excluded, sha256 recorded in the manifest) and `profile-descriptions.json` in the config allowlist, alongside the already-packed `friend-remarks.json`. The mirrored media directory MUST be includable as Tier B data riding the "包含全部历史后台会话" switch. `stand apply` MUST restore these without server involvement, and the existing unknown-top-level-directory inventory test MUST stay green.
+`stand pack` MUST include the social store as Tier A via transactional SQLite snapshot (`VACUUM INTO`, excluding `-wal`/`-shm`, sha256 in manifest) and `profile-descriptions.json` alongside `friend-remarks.json`. Mirrored media MUST be includable as Tier B via "包含全部历史后台会话". `stand apply` MUST restore without server involvement, keeping the unknown-top-level-dir test green.
 
 #### Scenario: [SLH-SCN-014] Pack contains a consistent snapshot
 - **WHEN** `stand pack` runs with social history present

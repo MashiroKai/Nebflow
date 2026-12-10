@@ -7,7 +7,9 @@
       "scenario": "AMC-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala",
-        "src/main/scala/nebflow/shared/askUser.scala"
+        "src/main/scala/nebflow/shared/askUser.scala",
+        "openspec/changes/askuser-merge-card/specs/askuser-merge-card/spec.md",
+        "openspec/changes/askuser-merge-card/trace.json"
       ],
       "tests": [
         {
