@@ -19,7 +19,8 @@
 // 可测性：解析纯函数（palmDocLz77Decode / parsePalmDb / findEmbeddedZip /
 // parseMobiBook）全部导出，tests/reader-p3.spec.mjs 页内直引钉扎。
 
-import { escapeHtml, parseZipEntries } from './shared.js';
+import { parseZipEntries } from './shared.js';
+import { renderCanvasError } from '../canvasNotify.js';
 import { mountReader } from './readerChrome.js';
 import { renderEpubBuffer, resetBookBlobUrls, sanitizeInlineStyles } from './epub.js';
 import { reMint } from '../nfTicket.js';
@@ -277,27 +278,24 @@ export function mobiChaptersFromHtml(html, fallbackTitle) {
 /** 「仅下载」降级面（设计稿 §3.1：加密书不给解析）。字节已在手——直接
  *  object URL 触发下载，零服务端新增面。 */
 function renderDownloadOnly(pane, bytes, fileName, messageKey) {
-  const box = document.createElement('div');
-  box.className = 'canvas-error';
-  const msg = document.createElement('div');
-  msg.textContent = t(messageKey);
-  box.appendChild(msg);
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'canvas-button viewer-retry-btn';
-  btn.textContent = t('mobi.download');
-  btn.setAttribute('data-nf-download', '1');
-  btn.addEventListener('click', () => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName || 'book';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  renderCanvasError(pane, {
+    kind: 'viewer-error',
+    tone: 'warn',
+    title: t(messageKey),
+    detail: fileName || '',
+    actions: [{
+      label: t('mobi.download'),
+      attrs: { 'data-nf-download': '1' },
+      onClick: () => {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || 'book';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      },
+    }],
   });
-  box.appendChild(btn);
-  pane.innerHTML = '';
-  pane.appendChild(box);
 }
 
 // ── Viewer 入口 ─────────────────────────────────────────────────────────────
@@ -309,9 +307,13 @@ async function viewMobi(pane, ctx) {
     try { /** @type {any} */ (pane)._nfReaderTeardown(); } catch { /* 卸载容错 */ }
     /** @type {any} */ (pane)._nfReaderTeardown = null;
   }
-  pane.innerHTML = `<div class="canvas-md-viewer" style="display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);opacity:0.5;">Loading ebook...</div>`;
+  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading ebook...</div>`;
   if (!absPath && !objectUrl) {
-    pane.innerHTML = `<div class="canvas-error">No file path provided for MOBI viewer.</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'No file path provided for MOBI viewer.',
+    });
     return;
   }
   // 切书统一 revoke（与 epub.js 同账本纪律）。
@@ -335,7 +337,12 @@ async function viewMobi(pane, ctx) {
       buffer = await fetchBytes(await reMint(absPath));
     }
   } catch (err) {
-    pane.innerHTML = `<div class="canvas-error">Failed to render MOBI: ${escapeHtml(err && err.message ? err.message : String(err))}</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: `Failed to render MOBI: ${err && err.message ? err.message : String(err)}`,
+      detail: absPath || fileName || '',
+    });
     return;
   }
 

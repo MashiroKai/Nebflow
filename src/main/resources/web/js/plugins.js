@@ -153,6 +153,7 @@ import { notifyAuthRequired } from './friendsApi.js';
 import { createPlusIcon } from './components/createFab.js';
 import { nfIconHtml } from './iconButtons.js';
 import { isMobileLayer } from './mobile/popSheet.js';
+import { renderCanvasError } from './canvasNotify.js';
 
 // ── Helpers ────────────────────────────────────────────────
 function esc(s) { return escapeHtml(s); }
@@ -920,7 +921,12 @@ export function renderPlugins() {
     if (err?.status === 401 || err?.status === 403) {
       renderAuthRequired(content);
     } else if (!hasCached || !content.querySelector('#plugins-section-plugins .plugins-card-list')) {
-      content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loadFailed', { error: err?.message || err }))}</div>`;
+      renderCanvasError(/** @type {HTMLElement} */ (content.closest('.canvas-tab-pane') || content), {
+        kind: 'plugins-error',
+        tone: 'error',
+        title: t('plugins.loadFailed', { error: err?.message || err }),
+        clearPane: !content.closest('.canvas-tab-pane'),
+      });
     }
   });
 }

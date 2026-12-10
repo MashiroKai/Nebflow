@@ -2,6 +2,8 @@
 // Migrated verbatim from fileViewers.js (viewMonaco). Full editing, not read-only.
 // Used for all text-based file types without a dedicated viewer.
 
+import { publish as publishCanvasNotice } from '../canvasNotify.js';
+
 /** Monaco editor viewer — replaces read-only code viewer with full editing.
  *  Used for all text-based file types (code, markdown, json, csv, etc.) */
 async function viewMonaco(pane, ctx) {
@@ -17,13 +19,15 @@ async function viewMonaco(pane, ctx) {
   container.style.width = '100%';
   container.style.height = '100%';
   pane.innerHTML = '';
-  if (isRemote) {
-    const notice = document.createElement('div');
-    notice.className = 'notice-card notice-info';
-    notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
-    pane.appendChild(notice);
-  }
   pane.appendChild(container);
+  if (isRemote) {
+    publishCanvasNotice({
+      kind: 'remote-readonly',
+      tone: 'info',
+      title: '暂不支持在控制台编辑远端文件，请让 agent 改',
+      paneEl: pane,
+    });
+  }
 
   const handle = await createEditor(container, {
     path: ctx.path || ctx.fileName,

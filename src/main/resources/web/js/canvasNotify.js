@@ -458,6 +458,58 @@ export function hasNotice(kind, paneEl = undefined) {
   return false;
 }
 
+/**
+ * Canvas 渲染器 / 查看器统一错误与提示出口（单点收口）：
+ *  - `.canvas-tab-pane` 页签内一律经 `#canvas-notify-host`（.cnx-pill.nf-glass）
+ *    顶槽/底槽发布，自动避让顶栏浮标胶囊与底栏浮钮，禁止落文档流 `.canvas-error`；
+ *  - 非 `.canvas-tab-pane` 容器（如独立探针页）复用同一 `buildPill` 形态并挂 `.cv-safe-pad`。
+ * @param {HTMLElement|null|undefined} paneEl
+ * @param {{ kind?: string, tone?: string, title?: string, detail?: string, actions?: Array<any>, attrs?: Record<string, string>, clearPane?: boolean }} [opts]
+ * @returns {string|null}
+ */
+export function renderCanvasError(paneEl, opts = {}) {
+  const kind = String(opts.kind || 'viewer-error');
+  const tone = TONE_SPEC[opts.tone || 'error'] ? (opts.tone || 'error') : 'error';
+  const title = String(opts.title || '');
+  const detail = opts.detail ? String(opts.detail) : '';
+  const actions = Array.isArray(opts.actions) ? opts.actions : [];
+  const attrs = opts.attrs || { 'data-nf-error': '1' };
+  const clearPane = opts.clearPane !== false;
+
+  if (paneEl && !paneEl.isConnected) return null;
+  if (paneEl && clearPane) {
+    paneEl.replaceChildren();
+  }
+  if (paneEl && paneEl.classList?.contains('canvas-tab-pane')) {
+    dismissKind(kind, paneEl);
+    return publish({ kind, tone, title, detail, paneEl, attrs, actions });
+  }
+  if (paneEl) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cv-safe-pad cnx-inline-wrap';
+    const rec = {
+      id: 'cnx-inline-' + (++seq),
+      kind,
+      tone,
+      slot: 'top',
+      paneEl,
+      title,
+      detail,
+      actions,
+      items: [{ title, detail, actions }],
+      count: 1,
+      timer: null,
+      seq,
+      el: null,
+    };
+    const pill = buildPill(rec, { attrs });
+    wrap.appendChild(pill);
+    paneEl.appendChild(wrap);
+    return rec.id;
+  }
+  return publish({ kind, tone, title, detail, paneEl: null, attrs, actions });
+}
+
 /** 读数面（回归 spec：包围盒零相交断言用）。 */
 export function geometrySnapshot() {
   if (!host || !host.isConnected) return null;
@@ -483,7 +535,7 @@ export function geometrySnapshot() {
 
 /** 初始化 Canvas 通知宿主层（canvas.js initCanvas 顶部常态调用）。 */
 export function initCanvasNotify() {
-  const api = { publish, dismiss, dismissKind, hasNotice, syncActivePane, geometrySnapshot, ensureHost };
+  const api = { publish, dismiss, dismissKind, hasNotice, renderCanvasError, syncActivePane, geometrySnapshot, ensureHost };
   /** @type {any} */ (window).__canvasNotify = api;
   ensureHost();
 }

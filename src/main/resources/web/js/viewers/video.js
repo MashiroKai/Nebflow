@@ -41,6 +41,7 @@
 // 走 aria-label/title（无障碍面，不是页面文案面）。
 
 import { h } from '../dom.js';
+import { renderCanvasError } from '../canvasNotify.js';
 import { reMint } from '../nfTicket.js';
 import { nfViewerUrl, nfCacheDrop } from '../nfFileCache.js';
 import { t } from '../i18n.js';
@@ -326,9 +327,11 @@ async function viewVideo(pane, { absPath, fileName, size, objectUrl }) {
   //   `objectUrl` = 字节已在页面里（附件预览 blob 腿）—— 不需要路径、不铸票；
   //   `absPath`   = Pop / 文件树 / 设备保存路径 —— 本查看器自己铸每打开一次的票据 URL。
   if (!absPath && !objectUrl) {
-    pane.classList.add('scrollable');
-    pane.textContent = '';
-    pane.appendChild(h('div', { class: 'canvas-error', text: 'Cannot play video: no absolute path available.' }));
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'Cannot play video: no absolute path available.',
+    });
     return;
   }
 
@@ -400,12 +403,12 @@ async function viewVideo(pane, { absPath, fileName, size, objectUrl }) {
     controls.destroy();
     if (cover) cover.destroy();
     video.removeEventListener('loadedmetadata', onMeta);
-    pane.classList.add('scrollable');
-    pane.textContent = '';
-    pane.appendChild(h('div', { class: 'canvas-error' }, [
-      h('div', { text: 'Cannot play video: the file may be corrupted or the browser lacks a codec for it.' }),
-      h('div', { text: `Path: ${absPath || fileName || ''}` }),
-    ]));
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'Cannot play video: the file may be corrupted or the browser lacks a codec for it.',
+      detail: absPath || fileName || '',
+    });
   };
   let rerolls = 0;
   const onError = () => {

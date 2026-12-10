@@ -214,3 +214,11 @@
 /* 排队中被挤出的胶囊（溢出策略②：优先级弃低）或非当前活动页签胶囊 —— 不显示 */
 .cnx-pill.cnx-queued,
 .cnx-pill.cnx-inactive { display: none; }
+
+/* 非 .canvas-tab-pane 兜底容器（如独立探针页）：复用同一胶囊形态与 .cv-safe-pad 留白 */
+.cnx-inline-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+}

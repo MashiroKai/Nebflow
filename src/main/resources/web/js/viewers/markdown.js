@@ -12,6 +12,7 @@
 //     and "open in wiki graph".
 
 import { addSourceToggle, addFindToggle, routeLocalHref, openLocalFileTab, openExternalUrlTab } from './shared.js';
+import { publish as publishCanvasNotice } from '../canvasNotify.js';
 import { showDocumentTermCard } from '../documentTermCard.js';
 //（readerChrome 挂载已随 Canvas 改造批⑦退役：2026-10-31 作者令「阅读器视角
 //  仅电子书格式生效（epub/mobi/azw3 等）」——md 退出统一阅读 chrome，正文
@@ -1808,13 +1809,15 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     });
     const scroller = pane.querySelector('.canvas-md-scroll');
     const host = scroller || pane;
-    if (remoteSaveDisabled) {
-      const notice = document.createElement('div');
-      notice.className = 'notice-card notice-info';
-      notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
-      host.prepend(notice);
-    }
     host.prepend(sourceBadge);
+    if (remoteSaveDisabled) {
+      publishCanvasNotice({
+        kind: 'remote-readonly',
+        tone: 'info',
+        title: '暂不支持在控制台编辑远端文件，请让 agent 改',
+        paneEl: pane,
+      });
+    }
     resolveDeviceName(device).then((resolved) => {
       if (!resolved || !deviceEl.isConnected) return;
       const clean = stripIsoNameSuffix(resolved) || resolved;

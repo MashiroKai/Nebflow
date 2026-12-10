@@ -1,7 +1,7 @@
 // viewers/docx.js — DOCX viewer (mammoth.js, lazily loaded).
 // Migrated verbatim from fileViewers.js (viewDocx).
 
-import { escapeHtml } from './shared.js';
+import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNotify.js';
 import { reMint } from '../nfTicket.js';
 import { nfViewerUrl } from '../nfFileCache.js';
 import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
@@ -16,9 +16,13 @@ import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
  *  **同构**（T3/T4 纪律）——票据腿取件失败 ⇒ 恰好一次 reMint 重取票＋重试；第二败
  *  即定局，落既有错误面板。blob 腿无可刷新的凭据 ⇒ 不重试（image.js 同守卫）。 */
 async function viewDocx(pane, { absPath, fileName, objectUrl }) {
-  pane.innerHTML = `<div class="canvas-md-viewer" style="display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);opacity:0.5;">Loading document...</div>`;
+  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading document...</div>`;
   if (!absPath && !objectUrl) {
-    pane.innerHTML = `<div class="canvas-error">No file path provided for DOCX viewer.</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'No file path provided for DOCX viewer.',
+    });
     return;
   }
   revokePaneBlobUrls(pane);
@@ -89,11 +93,24 @@ async function viewDocx(pane, { absPath, fileName, objectUrl }) {
         })
       }
     );
-    const html = result.value || '<p style="color:var(--color-text-muted)">Document is empty.</p>';
-    pane.innerHTML = `${fallback ? '<div class="notice-card notice-info" role="status">PDF preview unavailable; showing simplified document view.</div>' : ''}<div class="canvas-md-viewer">${html}</div>`;
+    const html = result.value || '<p data-cv-hint="empty">Document is empty.</p>';
+    pane.innerHTML = `<div class="canvas-md-viewer">${html}</div>`;
     pane.classList.add('scrollable', 'canvas-viewer-safe-top');
+    if (fallback) {
+      publishCanvasNotice({
+        kind: 'viewer-fallback',
+        tone: 'info',
+        title: 'PDF preview unavailable; showing simplified document view.',
+        paneEl: pane,
+      });
+    }
   } catch (err) {
-    pane.innerHTML = `<div class="canvas-error">Failed to render DOCX: ${escapeHtml(err.message)}</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: `Failed to render DOCX: ${err && err.message ? err.message : err}`,
+      detail: absPath || fileName || '',
+    });
   }
 }
 

@@ -18,6 +18,7 @@ import { observeBottomClearance } from './viewers/shared.js';
 // viewer 的唯一渲染入口 ⇒ 占位解除挂在这里（叶子模块，无环：progressPane 只
 // import i18n）。
 import { dismissProgressPane, renderProgressPane, renderProgressFailure } from './progressPane.js';
+import { renderCanvasError, dismissKind as dismissCanvasNoticeKind } from './canvasNotify.js';
 import codeViewer, { jsonViewer, csvViewer } from './viewers/monaco.js';
 import markdownViewer from './viewers/markdown.js';
 import textReaderViewer from './viewers/textReader.js';
@@ -149,25 +150,21 @@ export function itemTypeForFileName(fileName) {
  * 动态文本（err.message）一律 textContent 防 XSS。
  */
 function renderViewerError(pane, ctx, err) {
-  pane.classList.add('scrollable');
-  pane.innerHTML = '';
-  const box = document.createElement('div');
-  box.className = 'canvas-error';
-  const msg = document.createElement('div');
-  msg.textContent = `Failed to render: ${err && err.message ? err.message : err}`;
-  box.appendChild(msg);
-  const retry = document.createElement('button');
-  retry.type = 'button';
-  retry.className = 'viewer-retry-btn';
-  retry.textContent = t('canvas.retry');
-  retry.setAttribute('data-nf-retry', '1');
-  retry.addEventListener('click', () => {
-    if (!pane.isConnected) return;
-    pane.innerHTML = '';
-    renderFile(pane, ctx).catch(() => {});
+  renderCanvasError(pane, {
+    kind: 'viewer-error',
+    tone: 'error',
+    title: `Failed to render: ${err && err.message ? err.message : err}`,
+    detail: ctx.fileName || ctx.remotePath || '',
+    attrs: { 'data-nf-error': '1' },
+    actions: [{
+      label: t('canvas.retry'),
+      attrs: { 'data-nf-retry': '1' },
+      onClick: () => {
+        if (!pane.isConnected) return;
+        renderFile(pane, ctx).catch(() => {});
+      },
+    }],
   });
-  box.appendChild(retry);
-  pane.appendChild(box);
 }
 
 /**
@@ -181,6 +178,9 @@ export async function renderFile(pane, ctx) {
   // 上一个 viewer 的资源先卸（重渲/切格式都会走到这里）：协议新增的可选
   // dispose(pane) 是唯一出口，未实现的 viewer 等于「pane 之外无残留」。
   disposeViewer(pane);
+  dismissCanvasNoticeKind('viewer-error', pane);
+  dismissCanvasNoticeKind('viewer-fallback', pane);
+  dismissCanvasNoticeKind('remote-readonly', pane);
   pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom', 'scrollable', 'takeover-viewer');
   pane.style.backgroundColor = '';
   // ── Single-point stream branch (project rule: unified factory + one renderer) ──

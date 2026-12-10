@@ -52,6 +52,7 @@ import {
   publish as publishCanvasNotice,
   dismissKind as dismissCanvasNoticeKind,
   hasNotice as hasCanvasNotice,
+  renderCanvasError,
 } from './canvasNotify.js';
 // keyboard-first 三期：叠卡/胶囊环/卡窗的键位搬进规则表（keyRules.js），本模块
 // 提供三件事——① 状态 → 上下文键（派生，无推送）② 动作函数（deckKeyAction 等）
@@ -2584,31 +2585,14 @@ function readErrorHint(errorMsg) {
   return t('canvas.unreadableHint');
 }
 function renderFilePlaceholder(paneEl, errorMsg, absPath) {
-  paneEl.innerHTML = '';
-  paneEl.classList.add('scrollable', 'canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
-  const wrap = document.createElement('div');
-  wrap.className = 'file-unreadable';
-  wrap.style.cssText = [
-    'display:flex',
-    'flex-direction:column',
-    'gap:var(--ds-space-2)',
-    'align-items:flex-start',
-    'justify-content:center',
-    'height:100%',
-    'padding:var(--ds-space-6)',
-    'color:var(--color-text-muted)',
-    'font-size:var(--ds-fs-subtitle)',
-  ].join(';');
-  const iconRow = document.createElement('div');
-  iconRow.textContent = t('canvas.unreadableTitle');
-  iconRow.style.cssText = 'font-weight:600;color:var(--color-text);font-size:var(--ds-fs-title);';
-  const path = document.createElement('div');
-  path.textContent = absPath || '';
-  path.style.cssText = 'font-family:var(--font-mono,monospace);font-size:var(--ds-fs-hint);word-break:break-all;';
-  const hint = document.createElement('div');
-  hint.textContent = `${readErrorHint(errorMsg)}${errorMsg ? ' ' + errorMsg : ''}`;
-  wrap.append(iconRow, path, hint);
-  paneEl.appendChild(wrap);
+  const hintText = `${readErrorHint(errorMsg)}${errorMsg ? ' ' + errorMsg : ''}`.trim();
+  const detail = [absPath || '', hintText].filter(Boolean).join(' — ');
+  renderCanvasError(paneEl, {
+    kind: 'viewer-error',
+    tone: 'error',
+    title: t('canvas.unreadableTitle'),
+    detail,
+  });
 }
 
 /** canvas-reg 批（2026-12-01 · 审计 §5-P1-4 并入②）：懒 chunk 拒绝腿的失败终态。
@@ -2894,20 +2878,25 @@ export async function openWorkspaceItem(item) {
       if (lazyEntry._lazyState === 'loading') {
         lazyEntry._lazyState = 'error';
         if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'error';
-        lazyEntry.paneEl.textContent = `读取失败：${item.error}`;
-        const retry = document.createElement('button');
-        retry.className = 'viewer-retry-btn';
-        retry.textContent = '重试';
-        retry.addEventListener('click', () => {
-          lazyEntry._lazyState = 'loading';
-          if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'loading';
-          // spinner 复用批：重试腿同款 Pop 进度占位（单源 progressPane.js）。
-          void import('./progressPane.js').then(({ renderProgressPane }) => {
-            if (lazyEntry._lazyState === 'loading') renderProgressPane(lazyEntry.paneEl, t('canvas.loadingFile'));
-          }).catch(() => { lazyEntry.paneEl.textContent = '加载中…'; });
-          sendFileRestoreRequests([lazyEntry]);
+        renderCanvasError(lazyEntry.paneEl, {
+          kind: 'load-error',
+          tone: 'error',
+          title: `读取失败：${item.error}`,
+          attrs: { 'data-nf-error': '1' },
+          actions: [{
+            label: '重试',
+            attrs: { 'data-nf-retry': '1' },
+            onClick: () => {
+              lazyEntry._lazyState = 'loading';
+              if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'loading';
+              // spinner 复用批：重试腿同款 Pop 进度占位（单源 progressPane.js）。
+              void import('./progressPane.js').then(({ renderProgressPane }) => {
+                if (lazyEntry._lazyState === 'loading') renderProgressPane(lazyEntry.paneEl, t('canvas.loadingFile'));
+              }).catch(() => { lazyEntry.paneEl.textContent = '加载中…'; });
+              sendFileRestoreRequests([lazyEntry]);
+            },
+          }],
         });
-        lazyEntry.paneEl.appendChild(retry);
         return;
       }
       // 手动刷新收到错误应答（文件此刻不可读）：原内容照旧保留（F3 纪律），
