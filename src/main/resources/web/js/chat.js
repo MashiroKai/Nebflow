@@ -3715,6 +3715,7 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     }
     bubble.appendChild(badge);
   }
+  const followAfterRender = existingCards.length === 0 && shouldFollowBottom(targetView, chat);
   if (existingCards.length > 0) {
     const anchorRow = existingCards[0].closest('.row.ai') || existingCards[0];
     anchorRow.replaceWith(row);
@@ -3756,6 +3757,7 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
       unsubProbe();
       if (ok) {
         viewBtn.style.display = '';
+        if (shouldFollowBottom(targetView, chat)) pinChatToBottom(targetView, chat);
       } else {
         console.warn('[askUser] canvas file missing or unreadable:', canvasPath);
         viewBtn.remove();
@@ -3830,6 +3832,12 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     if (typeof window.__perceptionEnhanceAskCard === 'function') {
       try { window.__perceptionEnhanceAskCard(bubble, items, requestId, targetSid); }
       catch (e) { console.warn('[askUser] perception enhance skipped:', e); }
+    }
+    if (followAfterRender) {
+      pinChatToBottom(targetView, chat);
+      requestAnimationFrame(() => {
+        if (shouldFollowBottom(targetView, chat)) pinChatToBottom(targetView, chat);
+      });
     }
   } catch (e) {
     console.error('[askUser] render failed:', e);

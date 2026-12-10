@@ -2138,7 +2138,33 @@ onMessage('askUser', (msg, view) => {
   // 恢复卡（旧 .ui.json 行不落 requestId ⇒ 只能靠形态兜底）。案 B 落盘 requestId 后
   // ①路径对**新旧**历史卡都成立。案 C：重放帧带 `replaces:true`（替代语义标），与
   // `replayed:true` 同帧 ⇒ 两标皆认。
+  const flushAskBoundary = () => {
+    if (sid && !view && state.sessionTexts[sid]) {
+      const thinkingText = state.sessionThinkingBuffers[sid] || '';
+      if (!state.sessionPendingAiMessages[sid]) state.sessionPendingAiMessages[sid] = [];
+      state.sessionPendingAiMessages[sid].push({
+        type: 'ai',
+        text: state.sessionTexts[sid],
+        thinking: thinkingText || undefined
+      });
+      delete state.sessionTexts[sid];
+      if (state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
+    }
+    if (view && !hasLiveOrAnsweredAskCard(view.dom.chat, msg.requestId)) {
+      if (view.stream.currentThinkingBubble) finishThinking();
+      const tThinking = (sid && state.sessionThinkingBuffers[sid]) || '';
+      if (sid && state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
+      if (view.stream.currentAiBubble) {
+        const prevData = finishAi();
+        if (prevData) {
+          prevData.thinking = tThinking || undefined;
+          saveMsg(prevData, sid);
+        }
+      }
+    }
+  };
   if (msg.replayed || msg.replaces) {
+    flushAskBoundary();
     if (view) {
       const rdata = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
       if (rdata) saveAskMsgDedup(rdata, msg.sessionId, msg.requestId);
@@ -2148,14 +2174,8 @@ onMessage('askUser', (msg, view) => {
     }
     return;
   }
+  flushAskBoundary();
   if (view) {
-    // Defensive: finalize any in-flight AI bubble before rendering the question.
-    // Normally roundComplete (sent before askUser by the backend) handles this,
-    // but guard against edge cases where the bubble is still pending.
-    if (activeView.stream.currentAiBubble && !hasLiveOrAnsweredAskCard(view.dom.chat, msg.requestId)) {
-      const prevData = finishAi();
-      if (prevData) saveMsg(prevData, sid);
-    }
     const data = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
     if (data) saveAskMsgDedup(data, msg.sessionId, msg.requestId);
   } else if (sid) {
@@ -5352,6 +5372,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // +2px: minimal breathing room so the last message sits flush above the
     // chrome without touching the glass edge.
     chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
+    chat.style.setProperty('scroll-padding-bottom', `${inputHeight + 2}px`);
     // Only re-scroll if the user was already near the bottom — don't yank
     // them away from history they're reading (shared NEAR_BOTTOM_PX unit).
     // This runs *after* the write, so the pin lands on the grown reserve.
@@ -5442,11 +5463,35 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   // 单一真值 bandBottom()（手机层 = 顶缘渐隐带 88 底缘 ⇒ reserve 96，与四种会话
   // 身份头的可视足迹 96 同值；会话页面壳侧由 CSS 直接给同一 96）。  // chat.css's #chat padding-top (the no-overlay breathing room baseline).
   const BASE_TOP_PAD = 8;
-  const bandBottom = () => Math.max(
-    header.getBoundingClientRect().bottom,
-    overlays.getBoundingClientRect().bottom,
-    edgeFade ? edgeFade.getBoundingClientRect().bottom : 0,
-  );
+  const headerBottomChrome = (mobileLayer) => {
+    if (mobileLayer) {
+      const mhIdHead = document.querySelector('#main .mh-idhead');
+      const mhName = mhIdHead ? mhIdHead.querySelector('.mh-idhead-name, #session-name') : null;
+      const mhRect = mhIdHead ? mhIdHead.getBoundingClientRect() : null;
+      const mhNameRect = mhName ? mhName.getBoundingClientRect() : null;
+      return Math.max(
+        edgeFade ? edgeFade.getBoundingClientRect().bottom : 0,
+        (mhRect && mhRect.height > 0) ? mhRect.bottom : 0,
+        (mhNameRect && mhNameRect.height > 0) ? mhNameRect.bottom : 0,
+      );
+    }
+    const center = header.querySelector('.header-center');
+    const sessionName = header.querySelector('#session-name');
+    const centerRect = center ? center.getBoundingClientRect() : null;
+    const nameRect = sessionName ? sessionName.getBoundingClientRect() : null;
+    return Math.max(
+      header.getBoundingClientRect().bottom,
+      (centerRect && centerRect.height > 0) ? centerRect.bottom : 0,
+      (nameRect && nameRect.height > 0) ? nameRect.bottom : 0,
+    );
+  };
+  const bandBottom = () => {
+    const mobileLayer = document.body.classList.contains('mobile-layer');
+    return Math.max(
+      headerBottomChrome(mobileLayer),
+      overlays.getBoundingClientRect().bottom,
+    );
+  };
   const syncTopReserve = () => {
     const chatBox = chat.getBoundingClientRect();
     // Not laid out yet (zero-size box) — the observer fires again as soon as it is.
@@ -5473,6 +5518,17 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
        #g2-edge-fade 自带「滚入渐隐」语义（先糊后没），chat 顶部**不需要**再挂
        mask ⇒ 手机层 clip 恒 0。桌面公式不变。 */
     const mobileLayer = document.body.classList.contains('mobile-layer');
+    const headerRealBottom = headerBottomChrome(mobileLayer);
+    const overlaysHost = overlays.offsetParent || document.getElementById('main') || chat;
+    const hostTop = overlaysHost ? overlaysHost.getBoundingClientRect().top : chatTop;
+    const minOverlaysTop = mobileLayer ? 96 : 68;
+    const desiredOverlaysTop = headerRealBottom > 0
+      ? Math.max(minOverlaysTop, Math.ceil(headerRealBottom - hostTop) + BASE_TOP_PAD)
+      : minOverlaysTop;
+    const prevOverlaysTop = parseFloat(getComputedStyle(overlays).top) || minOverlaysTop;
+    if (Math.abs(prevOverlaysTop - desiredOverlaysTop) >= 0.5) {
+      overlays.style.setProperty('top', `${desiredOverlaysTop}px`, 'important');
+    }
     const clipTop = mobileLayer
       ? 0
       : Math.max(0, Math.ceil(header.getBoundingClientRect().top - chatTop));
@@ -5494,6 +5550,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     const st = chat.scrollTop;
     const nearBottom = isNearBottom(chat);
     chat.style.setProperty('padding-top', `${reserve}px`, 'important');
+    chat.style.setProperty('scroll-padding-top', `${reserve}px`);
     if (st === 0) return;
     // Bottom-following wins over position-keeping while at the bottom (shared
     // NEAR_BOTTOM_PX intent) — re-pinned every observer tick, so a task list
@@ -5515,10 +5572,12 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
      轻写），只是把写动作移出 RO 投递周期，浏览器不再判为环。 */
   const ro = new ResizeObserver(() => { requestAnimationFrame(syncTopReserve); });
   ro.observe(header);
+  const headerCenter = header.querySelector('.header-center');
+  if (headerCenter) ro.observe(headerCenter);
+  const mhIdHead = document.querySelector('#main .mh-idhead');
+  if (mhIdHead) ro.observe(mhIdHead);
   ro.observe(overlays);
-  // 手机端白屏批：渐隐带 #g2-edge-fade 是 bandBottom() 的成员且随手机层
-  // 显隐（display 切换 = 尺寸 88↔0 变化）——把它也挂进观察器，层翻转/带显隐
-  // 后 reserve/clip 必有一拍重测，不依赖「resize 恰好也来」的时序。
+  ro.observe(chat);
   if (edgeFade) ro.observe(edgeFade);
   // 顶部消失点批（2026-10-22，原 UI 批⑦ resize 兜底）：桌面⇄手机层翻转
   // （matchMedia 768px，mobile/bootstrap.js）走窗口 resize 兜底重算——層翻转时

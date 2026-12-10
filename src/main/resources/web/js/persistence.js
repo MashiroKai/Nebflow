@@ -1543,10 +1543,17 @@ function buildHistoryRow(m, i, ctx) {
       // （beforeIndex 非空、不清 DOM）与「重放帧先到、历史后到」两个竞态都靠这一步
       // 收口；禁在这里开 `legacyTwin`（那是替换腿的口子，历史腿开了会把任何遗留
       // 未作答卡后面的历史卡静默跳过）。
-      const dupLive = m.requestId
-        ? (sameAskCards(chatEl, m.requestId).length > 0 || sameAskCards(fragment, m.requestId).length > 0)
-        : false;
-      if (dupLive) return;
+      if (m.requestId && sameAskCards(fragment, m.requestId).length > 0) return;
+      const existingLiveCards = m.requestId ? sameAskCards(chatEl, m.requestId) : [];
+      if (existingLiveCards.length > 0) {
+        const existingRow = existingLiveCards[0].closest('.row.ai') || existingLiveCards[0];
+        existingLiveCards.slice(1).forEach((b) => {
+          const r = b.closest('.row.ai');
+          (r || b).remove();
+        });
+        fragment.appendChild(existingRow);
+        return;
+      }
       // Same card component as the live renderAskUser path (chat.js
       // showOptions) + the terminal lock state of the live confirm/cancel
       // paths — restored answered cards are structurally identical to live
