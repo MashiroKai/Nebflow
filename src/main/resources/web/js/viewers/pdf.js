@@ -12,7 +12,7 @@
 // 可断言护栏（下方常量，改值必须连测试一起改：tests/pdf-lazy-render.spec.mjs）。
 
 import { escapeHtml } from './shared.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
 
 /** @type {Promise<any>|null} */
@@ -80,13 +80,26 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
   let pdfjsLib;
   try {
     pdfjsLib = await loadPdfJs();
-    // One ticket covers the whole document: pdf.js issues a Range request per
-    // chunk/page, and R4 keeps tickets valid for unlimited reads inside the
-    // TTL — a one-shot ticket would break page 2 onwards (and every seek).
-    // M2 账本接缝：票据腿经 nfViewerUrl——`nf:<absPath>` 命中 = blob URL 直开
-    // （第二次打开零取数；blob 后端同样支持 pdf.js 的取数路径，附件腿先例）。
-    const url = await nfViewerUrl({ absPath, objectUrl, pane });
-    doc = await pdfjsLib.getDocument({ url }).promise;
+    // 直接取 Blob（needUrl: false）并在本端读出独立 ArrayBuffer 副本传给
+    // pdf.js `getDocument({ data })`：
+    //   1. 规避 `blob:` URL 在 CSP `connect-src` / 代理域 / tab 生命周期撤销下的
+    //      `Unexpected server response (0)` 失败；
+    //   2. `blob.arrayBuffer()` 每次产出全新 ArrayBuffer，pdf.js worker transfer/detach
+    //      不会污染账本缓存，切 tab / 进出叠卡 / 重载均稳定二次渲染；
+    //   3. `objectUrl`（附件预览 / remotePointer 腿）若为 `blob:` 则先 fetch 读入
+    //      独立副本，非 `blob:` 远程 URL 仍走 `getDocument({ url })`。
+    const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+    let docSource;
+    if (src.blob) {
+      docSource = { data: new Uint8Array(await src.blob.arrayBuffer()) };
+    } else if (src.url && src.url.startsWith('blob:')) {
+      const resp = await fetch(src.url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      docSource = { data: new Uint8Array(await resp.arrayBuffer()) };
+    } else {
+      docSource = { url: src.url };
+    }
+    doc = await pdfjsLib.getDocument(docSource).promise;
   } catch (e) {
     if (!pane.isConnected) return;
     wrap.innerHTML = `<div class="canvas-error">Cannot display PDF: ${escapeHtml(String(e && e.message || e))}<br>Path: ${escapeHtml(absPath || fileName || '')}</div>`;

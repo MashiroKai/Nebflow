@@ -3932,6 +3932,10 @@ body.mobile-layer .canvas-ref-select {
   color: rgb(239, 68, 68);
   font-size: var(--ds-fs-body);
 }
+.canvas-tab-pane .canvas-error {
+  padding-top: 56px;
+  padding-top: var(--cv-safe-top, 56px);
+}
 /* ── Streamed-open progress pane (imgdoor #542 档3) ──
    Tab-first open: the pane shows a determinate ring (Content-Length known →
    `data-nf-progress="determinate"`, `data-nf-pct` 0..100) or an indeterminate

@@ -659,14 +659,19 @@ export function nfViewerSourceSync(p) {
 
 /**
  * viewer 取数单点（**字节路由零新增**：票据腿仍走 `/api/nf-file?path&ticket`）。
- * @param {{ absPath: ?string, objectUrl: ?string, onProgress?: ((loaded: number, total: number) => void)|null, pane?: Element, width?: number }} p
- * @returns {Promise<{ url: string, cached: boolean }>} `url` = objectUrl（腿A 原样 /
- *   账本命中新建 / 票据腿取回新建）；`cached` = 本次是否走了账本字节（诊断读数）。
+ * @param {{ absPath: ?string, objectUrl: ?string, onProgress?: ((loaded: number, total: number) => void)|null, pane?: Element, width?: number, needUrl?: boolean }} p
+ * @returns {Promise<{ url: string, cached: boolean, blob?: Blob|null }>} `url` = objectUrl（腿A 原样 /
+ *   账本命中新建 / 票据腿取回新建；`needUrl: false` 时为空串）；`cached` = 本次是否走了账本字节（诊断读数）；`blob` = 账本/取数得到的 Blob（直传 viewer，免二次 blob: fetch）。
  */
 export async function nfViewerSource(p) {
-  const { absPath, objectUrl, onProgress, pane, width } = p || {};
-  if (objectUrl) return { url: objectUrl, cached: false };
-  if (!absPath) return { url: '', cached: false };
+  const { absPath, objectUrl, onProgress, pane, width, needUrl = true } = p || {};
+  if (objectUrl) return { url: objectUrl, cached: false, blob: null };
+  if (!absPath) return { url: '', cached: false, blob: null };
+  const finish = (blob, cached) => {
+    const typed = ensureBlobType(blob, absPath);
+    const url = needUrl ? trackViewerUrl(pane || document.body, URL.createObjectURL(typed)) : '';
+    return { url, cached, blob: typed };
+  };
   // 预览腿（媒体加载慢批 2026-11-19 · 作者裁定 D5-A）：调用方给 `width` ⇒ 取
   // **缩略**（服务端 `/api/nf-obj/<cid>/<name>?w=<px>`；同 (cid,w) 第二次是浏览器
   // 缓存命中）。预览与原件是**两个不同的账本键**（`nf:<path>@w<w>` vs `nf:<path>`）：
@@ -701,11 +706,7 @@ export async function nfViewerSource(p) {
     // 已核权且版本已知：先查浏览器缓存（仅当 contentCid 与 sha256 均匹配当前权威版本才算命中）
     if (item.cid) {
       const browserHit = await nfCachedBlob(cacheKey, item.cid);
-      if (browserHit) {
-        const typed = ensureBlobType(browserHit, absPath);
-        const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
-        return { url, cached: true };
-      }
+      if (browserHit) return finish(browserHit, true);
     }
     // 浏览器未命中（如清除了站点数据）→ 跨标签合并锁内优先读 B 引擎持久盘，未命中再向 A 取并写入 B
     if (item.sha256) {
@@ -736,9 +737,7 @@ export async function nfViewerSource(p) {
         });
         return { blob: fetched.blob, cached: false };
       });
-      const typed = ensureBlobType(result.blob, absPath);
-      const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
-      return { url, cached: result.cached };
+      return finish(result.blob, result.cached);
     }
     // 超大件（sha256 为空）诚实降级走原票据/Range 路径
   }
@@ -746,11 +745,7 @@ export async function nfViewerSource(p) {
   const nfTicket = await import('./nfTicket.js');
   let currentCid = nfTicket.cidOf(absPath);
   const fastHit = await nfCachedBlob(cacheKey, currentCid);
-  if (fastHit) {
-    const typed = ensureBlobType(fastHit, absPath);
-    const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
-    return { url, cached: true };
-  }
+  if (fastHit) return finish(fastHit, true);
   const ticketedUrl = await nfTicket.contentAddressedUrl(
     absPath,
     previewW || undefined,
@@ -758,11 +753,7 @@ export async function nfViewerSource(p) {
   );
   currentCid = nfTicket.cidOf(absPath);
   const hit = currentCid ? await nfCachedBlob(cacheKey, currentCid) : null;
-  if (hit) {
-    const typed = ensureBlobType(hit, absPath);
-    const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
-    return { url, cached: true };
-  }
+  if (hit) return finish(hit, true);
   let shared = viewerFetchInFlight.get(cacheKey);
   if (!shared) {
     shared = (async () => {
@@ -821,9 +812,7 @@ export async function nfViewerSource(p) {
     shared.then(settle, settle);
   }
   const blob = await shared;
-  const typed = ensureBlobType(blob, absPath);
-  const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
-  return { url, cached: false };
+  return finish(blob, false);
 }
 
 /**
