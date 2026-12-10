@@ -17,10 +17,10 @@ Currently, multiple paths can mutate Git refs or delete worktrees without unifie
 ## Intended Behavior
 - **P0**: Complete bypass/permission matrix, plugin contract matrix, and formal OpenSpec (`proposal.md`, `design.md`, `tasks.md`, `specs/change-acceptance/spec.md`, `trace.json`).
 - **P1**: Unified `TaskBinding`, `ChangeRequest`/`ChangeRevision` with idempotency keys, shadow queue keyed by `(repoId, fullTargetRef)`, and `OpenSpec <-> Test <-> Evidence` mapping (`GIT-HANDOFF-01`).
-- **P2**: Single-writer OS lock, checked-out target occupancy guard (blocking when primary checkout holds `feat/base`), `strict` vs `no-new-red` with spec-weakening guard, durable `LandIntent` + crash recovery, and orthogonal recoverable `CleanupJob` with dry-run `cleanup plan`.
+- **P2**: Single-writer OS lock, checked-out target occupancy guard (blocking whenever any worktree holds `feat/base`; primary checkout switched to `dev/main`), `strict` vs `no-new-red` with spec-weakening guard, durable `LandIntent` + crash recovery, and orthogonal recoverable `CleanupJob` with dry-run `cleanup plan`.
 - **P3–P5**: Gated on user confirmation of the two-panel HTML preview (`20261208_181323_Stand.html`) and explicit authorization before switching any live integration ref or deleting any historical worktree.
 
 ## Non-Goals
 - Forking Git, rewriting the merge engine, introducing a VFS in v1, or auto-deleting historical worktrees.
-- Modifying `main`, `release/*`, or `feat/base` in the primary checkout (`D:/stand/stand`).
+- Modifying `main`, `release/*`, or `feat/base` directly in the primary checkout (`D:/stand/stand`, now on `dev/main`).
 - Implementing frontend panel UI changes before user visual confirmation.

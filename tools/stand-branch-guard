@@ -41,7 +41,7 @@ case "${1:-}" in
     if [ "$mode" = --check-pr-source ]; then
       case "$branch" in feat/*|bug/*) exit 0;; esac
     else
-      case "$branch" in main|feat/*|bug/*|achieve/*|release/beta|release/stable) exit 0;; esac
+      case "$branch" in main|dev/main|feat/*|bug/*|achieve/*|release/beta|release/stable) exit 0;; esac
     fi
     error "Branch not permitted for $mode: $branch"; exit 1 ;;
   --check-mr)

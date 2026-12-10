@@ -111,7 +111,7 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 
 两条裁定收住一棵工作树的两端，是一对：**建树统一、清树统一**。
 
-1. **建工作树只走统一入口（建树统一）。** 开发用工作树一律由主 checkout 里的
+1. **建工作树只走统一入口（建树统一）。** 开发用工作树一律由主 checkout（主目录常驻 `dev/main`，`feat/base` 仅作为隔离整合线不被检出）里的
    `python3 scripts/stand-wt.py new <wtname> [--branch <branch>] [--base feat/base]` 创建。该入口把树放在
    `<project>/.stand/worktrees/<wtname>/`，校验分支名与对 `feat/base` 的 merge-base，并建出配套的
    `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。用途、task、owner、session 必须在建树时登记；配套清单由 `new` 写入

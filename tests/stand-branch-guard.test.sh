@@ -14,14 +14,14 @@ expect() {
   count=$((count + 1))
 }
 # branch and MR fixtures
-for branch in main feat/example bug/example achieve/JeV release/beta release/stable feat/nested/name; do
+for branch in main dev/main feat/example bug/example achieve/JeV release/beta release/stable feat/nested/name; do
   expect 0 "$guard" --check-branch "$branch"
 done
 for branch in fix/legacy release/other 'release:beta' 'feat/' 'feat/a..b' 'feat/-bad.lock' ''; do
   expect 1 "$guard" --check-branch "$branch"
 done
 for branch in feat/example bug/example; do expect 0 "$guard" --check-pr-source "$branch"; done
-for branch in main achieve/JeV fix/legacy 'feat/a..b' release/beta; do expect 1 "$guard" --check-pr-source "$branch"; done
+for branch in main dev/main achieve/JeV fix/legacy 'feat/a..b' release/beta; do expect 1 "$guard" --check-pr-source "$branch"; done
 # merge-direction fixtures: --check-mr needs both source and target (fail closed on a missing side)
 for pair in 'feat/example feat/base' 'bug/example feat/base' 'fix/legacy feat/base' 'feat/nested/name feat/base' 'feat/base main' 'main feat/base'; do
   expect 0 "$guard" --check-mr $pair

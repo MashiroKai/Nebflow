@@ -24,5 +24,5 @@
 
 ## P3–P5: Live Switch, Two-Panel UI & Historical Cleanup (Gated)
 - [ ] **GATE (User Confirmation Required)**: Confirm two-panel HTML preview (`20261208_181323_Stand.html`) before any frontend UI implementation (P4)
-- [ ] **GATE (Authorization Required)**: Authorize dedicated un-checked-out integration target or primary checkout switch before enabling live single-writer landing on `feat/base` (P3)
+- [x] **GATE (Authorization Required)**: Authorize dedicated un-checked-out integration target or primary checkout switch before enabling live single-writer landing on `feat/base` (P3) — primary checkout `D:/stand/stand` switched to `dev/main` (2026-12-10)
 - [ ] **GATE (Authorization Required)**: Authorize batch deletion list from dry-run `cleanup plan` before removing any historical worktree (P5)

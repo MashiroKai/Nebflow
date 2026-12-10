@@ -284,7 +284,7 @@ class BranchGovernanceTests(unittest.TestCase):
             init_repo(run, repo)
 
             # 1. Normal feature worktree: dry-run, failing gate, then passing gate.
-            # Keep main checked out at feat/base; land must never switch it or run merge there.
+            # Keep primary checked out at its baseline (e.g. dev/main or feat/base); land must never switch it or run merge there.
             primary_branch = run('git', 'branch', '--show-current').strip()
             main_worktree_path = run('git', 'worktree', 'list', '--porcelain').splitlines()[0][9:]
             run('python3', TOOL, '--root', str(repo), 'new', 'feat-a', '--purpose', 'deliver feature A', '--task', 'task-1', *REQUIRED)

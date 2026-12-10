@@ -217,7 +217,7 @@ reclaim in one step**.
 
 1. **Create only through the unified entry (建树统一).** A development worktree is created by
    `python3 scripts/stand-wt.py new <wtname> [--branch <branch>] [--base feat/base]` run in the
-   primary checkout. That entry is what puts the tree at `<project>/.stand/worktrees/<wtname>/`,
+   primary checkout (which stays on `dev/main` so `feat/base` remains an isolated, un-checked-out integration line). That entry is what puts the tree at `<project>/.stand/worktrees/<wtname>/`,
    validates the branch name and the merge-base against `feat/base`, and creates the matching
    `.stand/tmp/<wtname>/{delivery,evidence}/` artifact roots. A dispatch brief or a batch must
    **never** hand-write `git worktree add <self-chosen path>`: hand-rolled trees scatter over
@@ -257,7 +257,7 @@ judge.
 
 Author ruling, verbatim: 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
 
-1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `develop`,
+1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `dev/main`, `develop`,
    `release/*` — sit outside the cap. Every other local branch that has a linked worktree is an
    「在用」 worktree branch.
 2. **Cap: at most 10 in-use worktree branches.** When the count exceeds 10, each excess branch must
