@@ -3,7 +3,7 @@ import state, { uiBridge } from './state.js';
 import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
-import { saveSessionScrollState } from './chat/sessionHistoryCache.js';
+import { saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
 import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
@@ -603,6 +603,7 @@ export async function clearBotSessionHistory(sessionMeta) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json().catch(() => ({ ok: true }));
   clearBotUnread(sid);
+  evictSessionHistoryCache(sid);
   if (Array.isArray(state.sessions)) {
     state.sessions = state.sessions.map((s) => (
       s && s.id === sid
