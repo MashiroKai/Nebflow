@@ -390,6 +390,7 @@ function ensureShell() {
 /** 内容重建（每次 open 都重建：主体可换，禁跨主体复用旧输入框值）。 */
 function renderBody() {
   const ov = ensureShell();
+  ov.dataset.pfKind = current?.kind || '';
   const label = current?.kind === 'group' ? t('profile.groupTitle') : t('profile.friendTitle');
   const modal = el('div', 'cfg-modal pf-modal sp-panel sp-panel-body');
   modal.setAttribute('role', 'dialog');
@@ -461,7 +462,9 @@ function renderBody() {
     }
   });
   bar.append(cancel, saveAll);
-  ov.replaceChildren(modal, bar);
+  const frame = el('div', 'pf-modal-frame');
+  frame.append(modal, bar);
+  ov.replaceChildren(frame);
   return { ov, body };
 }
 
@@ -697,6 +700,7 @@ export async function openGroupProfile(conv) {
 export function closeProfile() {
   if (overlay) {
     overlay.hidden = true;
+    delete overlay.dataset.pfKind;
     overlay.replaceChildren();
   }
   current = null;

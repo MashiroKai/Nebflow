@@ -1885,12 +1885,95 @@ body:not(.mobile-layer) #profile-face-overlay {
   align-items: stretch;
   justify-content: stretch;
 }
+.pf-modal-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 #profile-face-overlay .pf-modal {
   width: 100%;
   max-width: none;
   height: 100%;
   max-height: none;
   border-radius: 0;
+}
+/* 好友资料页桌面端对齐 Bot 资料弹窗（居中卡片 + 遮罩 + 圆角实底 + 居中标题） */
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] {
+  z-index: 10050;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border-radius: var(--ds-radius-none);
+  background: var(--ds-overlay);
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal-frame {
+  width: min(560px, 92vw);
+  height: auto;
+  max-height: 88vh;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: 88vh;
+  overflow-y: auto;
+  border-radius: var(--ds-radius-card-lg);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-pop);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--color-text);
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal::before {
+  display: none;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal > .sp-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  margin-bottom: 4px;
+  border-bottom: none;
+  font-size: 17px;
+  font-weight: 600;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal > .sp-panel-header > span {
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--fab-size, 40px);
+  color: var(--color-text);
+  text-align: center;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-hero.sp-identity {
+  padding: 4px 0 8px;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-fields {
+  padding: 0;
+  gap: 14px;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-note {
+  padding: 0;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-danger-section {
+  padding: 6px 0 0;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-edit-bar.ds-chrome-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 var(--ds-space-4) var(--ds-space-4);
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal.pf-has-pending {
+  padding-bottom: 76px;
+}
+body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pending .pf-fields {
+  padding-bottom: 0;
 }
 .pf-edit-bar.ds-chrome-band {
   top: auto;
