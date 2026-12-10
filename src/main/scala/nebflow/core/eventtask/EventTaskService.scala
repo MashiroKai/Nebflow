@@ -12,6 +12,7 @@ import nebflow.shared.{NebflowLogger, UiMessage}
 
 import java.time.format.DateTimeFormatter
 import java.time.{Instant, ZoneId}
+
 import scala.concurrent.duration.*
 
 class EventTaskService(

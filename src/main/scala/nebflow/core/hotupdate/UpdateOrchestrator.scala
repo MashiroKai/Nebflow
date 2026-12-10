@@ -328,7 +328,9 @@ class UpdateOrchestrator(
     } *>
       (if phase == UpdatePhase.Completed then run.markFinished(nowMs)
        else IO.unit) *>
-      logger.info(s"[hotupdate] phase=${phase.wire} step=${mappedStep.wire} key=${run.key} source=${run.source.wire}: $detail") *>
+      logger.info(
+        s"[hotupdate] phase=${phase.wire} step=${mappedStep.wire} key=${run.key} source=${run.source.wire}: $detail"
+      ) *>
       // 旁路观察（fleet 批）：**只读**——失败只记日志，绝不改变相位推进结果。
       onPhase(phase, progress, detail)
         .handleErrorWith(e => logger.warn(s"[hotupdate] phase observer failed (ignored): ${msg(e)}")) *>

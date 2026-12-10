@@ -263,8 +263,16 @@ class WikiTermsRoutesSpec extends CatsEffectSuite:
       assertEquals(s1, Status.Ok)
       assertEquals(lst[Json](b1, "terms").length, 0, "默认排除 document_summary")
       assertEquals(s2, Status.Ok)
-      assertEquals(lst[Json](b2, "terms").flatMap(t => str(t, "name")), List("SummaryOnlyTerm"), "include_summaries=1 命中定义内文")
+      assertEquals(
+        lst[Json](b2, "terms").flatMap(t => str(t, "name")),
+        List("SummaryOnlyTerm"),
+        "include_summaries=1 命中定义内文"
+      )
       assertEquals(s3, Status.Ok)
-      assertEquals(lst[Json](b3, "terms").flatMap(t => str(t, "name")), List("SummaryOnlyTerm"), "source=document_summary 显式命中")
+      assertEquals(
+        lst[Json](b3, "terms").flatMap(t => str(t, "name")),
+        List("SummaryOnlyTerm"),
+        "source=document_summary 显式命中"
+      )
   }
 end WikiTermsRoutesSpec

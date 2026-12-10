@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core
 
 import io.circe.Json
@@ -7,8 +8,9 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.StandardOpenOption
-import java.time.{OffsetDateTime, ZoneOffset}
 import java.time.format.DateTimeFormatter
+import java.time.{OffsetDateTime, ZoneOffset}
+
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.util.matching.Regex
@@ -36,6 +38,7 @@ object ProfileEngine:
   private val DumpQuoteRe: Regex = """[:#\[\]{}&*!|>'\"%@`,]|^[-?]""".r
 
   final case class Observation(date: String, certificate: String, claim: String, quote: String, ptr: String):
+
     def asJson: Json = Json.obj(
       "date" -> date.asJson,
       "certificate" -> certificate.asJson,
@@ -150,8 +153,7 @@ object ProfileEngine:
             }
           }
         }
-      else
-        sb.append(s"$k: ${dumpScalar(fm.topScalars.getOrElse(k, ""))}\n")
+      else sb.append(s"$k: ${dumpScalar(fm.topScalars.getOrElse(k, ""))}\n")
     }
     sb.append("---\n")
     sb.toString
@@ -190,8 +192,7 @@ object ProfileEngine:
     val out = ListBuffer.empty[Observation]
     var inObs = false
     body.split("\r?\n", -1).foreach { line =>
-      if line.startsWith("## ") then
-        inObs = line.startsWith("## 待裁定观测")
+      if line.startsWith("## ") then inObs = line.startsWith("## 待裁定观测")
       else if inObs then
         line match
           case ObsRe(date, cert, claim, quote, ptr) =>
@@ -260,7 +261,8 @@ object ProfileEngine:
     val files = dimFiles(dataRoot)
     val eqIdx = pattern.indexOf('=')
     val (keyOpt, needle) =
-      if eqIdx >= 0 then (Some(pattern.substring(0, eqIdx).trim.toLowerCase), pattern.substring(eqIdx + 1).trim.toLowerCase)
+      if eqIdx >= 0 then
+        (Some(pattern.substring(0, eqIdx).trim.toLowerCase), pattern.substring(eqIdx + 1).trim.toLowerCase)
       else (None, pattern.trim.toLowerCase)
 
     val hits = ListBuffer.empty[String]
@@ -295,7 +297,8 @@ object ProfileEngine:
     val maybeExactDim = findDim(dataRoot, target)
     if maybeExactDim.isDefined then
       val (_, fm, body, _) = maybeExactDim.get
-      val out = ListBuffer(s"== ${fm.getTop("dim")} (${fm.getTop("name")}) ==", s"updated_at: ${fm.getTop("updated_at")}")
+      val out =
+        ListBuffer(s"== ${fm.getTop("dim")} (${fm.getTop("name")}) ==", s"updated_at: ${fm.getTop("updated_at")}")
       fm.fieldsOrder.foreach { fk =>
         fm.fields.get(fk).foreach { attrs =>
           out += s"  $fk = ${attrs.getOrElse("value", "")} [${attrs.getOrElse("certificate", "")}/${attrs.getOrElse("confidence", "")}/${attrs.getOrElse("source", "")}]"
@@ -358,7 +361,10 @@ object ProfileEngine:
     else
       val lines =
         if items.isEmpty then List("(no pending observations)")
-        else items.map { case (dim, o) => s"$dim | ${o.date} [${o.certificate}] ${o.claim} — quote:「${o.quote}」 ptr:${o.ptr}" }
+        else
+          items.map { case (dim, o) =>
+            s"$dim | ${o.date} [${o.certificate}] ${o.claim} — quote:「${o.quote}」 ptr:${o.ptr}"
+          }
       (false, lines)
 
   def decide(
@@ -372,17 +378,14 @@ object ProfileEngine:
     certificateOpt: Option[String],
     note: Option[String]
   ): Either[String, String] =
-    if quote.trim.isEmpty then
-      return Left("judge 协议：裁定入库必须带 --quote（原文摘录），拒绝空 quote")
+    if quote.trim.isEmpty then return Left("judge 协议：裁定入库必须带 --quote（原文摘录），拒绝空 quote")
     val cert = certificateOpt.filter(_.nonEmpty).getOrElse(if source == "explicit" then "verified" else "supported")
-    if !Certificates.contains(cert) then
-      return Left(s"certificate 必须是 ${Certificates.toList.sorted.mkString("/")} 之一")
+    if !Certificates.contains(cert) then return Left(s"certificate 必须是 ${Certificates.toList.sorted.mkString("/")} 之一")
     if source == "inferred" && cert == "verified" then
       return Left("四值证书纪律：推断封顶 supported——source=inferred 不得给 verified（要 verified 请走显式裁定路）")
     if !ConfidenceRank.contains(confidence) then
       return Left(s"confidence 必须是 ${ConfidenceRank.keys.toList.sorted.mkString("/")} 之一")
-    if !Sources.contains(source) then
-      return Left(s"source 必须是 ${Sources.toList.sorted.mkString("/")} 之一")
+    if !Sources.contains(source) then return Left(s"source 必须是 ${Sources.toList.sorted.mkString("/")} 之一")
 
     findDim(dataRoot, dimId) match
       case None => Left(s"未找到维度：$dimId")
@@ -514,8 +517,10 @@ object ProfileEngine:
               }
               val cert = fv.getOrElse("certificate", "")
               val src = fv.getOrElse("source", "")
-              if cert.nonEmpty && !Certificates.contains(cert) then problems += s"$tag: $dimId.$fk certificate=$cert 非四值之一"
-              if src.nonEmpty && !Sources.contains(src) then problems += s"$tag: $dimId.$fk source=$src 非 explicit/inferred 之一"
+              if cert.nonEmpty && !Certificates.contains(cert) then
+                problems += s"$tag: $dimId.$fk certificate=$cert 非四值之一"
+              if src.nonEmpty && !Sources.contains(src) then
+                problems += s"$tag: $dimId.$fk source=$src 非 explicit/inferred 之一"
               if src == "inferred" && cert == "verified" then problems += s"$tag: $dimId.$fk 推断封顶 supported，不得 verified"
               val v = fv.getOrElse("value", "")
               val dimDomains = domains.getOrElse(dimId, Map.empty)

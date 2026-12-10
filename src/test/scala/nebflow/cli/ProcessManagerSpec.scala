@@ -920,7 +920,9 @@ class ProcessManagerSpec extends FunSuite:
 
   // ── hosted-tree suicide guard (2026-12-06 crash fix) ───────────────────
 
-  test("hosted-tree suicide guard: target pid is an ancestor of current process ⇒ Refused, zero signals, .pid & watchdog-paused untouched") {
+  test(
+    "hosted-tree suicide guard: target pid is an ancestor of current process ⇒ Refused, zero signals, .pid & watchdog-paused untouched"
+  ) {
     import scala.jdk.OptionConverters.*
     val ancestorPid = java.lang.ProcessHandle.current().parent().toScala.map(_.pid()).getOrElse {
       fail("expected current test JVM to have a parent process")
@@ -935,11 +937,16 @@ class ProcessManagerSpec extends FunSuite:
         case other => fail(s"expected Refused(HOST-TREE-SUICIDE-REFUSED), got $other")
       assertEquals(rec.destroyed.toList, Nil)
       assert(os.exists(PathUtil.dataRoot / ".pid"), ".pid must remain untouched on refusal")
-      assert(!os.exists(nebflow.core.GuardPlan.pauseFlagPath(PathUtil.dataRoot)), "watchdog-paused must NOT be created on refusal")
+      assert(
+        !os.exists(nebflow.core.GuardPlan.pauseFlagPath(PathUtil.dataRoot)),
+        "watchdog-paused must NOT be created on refusal"
+      )
     }
   }
 
-  test("hosted-tree suicide guard: injected STAND_HOST_PID / hostedAncestors refuses even with --force and unread cmdline") {
+  test(
+    "hosted-tree suicide guard: injected STAND_HOST_PID / hostedAncestors refuses even with --force and unread cmdline"
+  ) {
     withTempRoot {
       launcherOwned(selfPid())
       val (deps, rec) = stubDeps(
@@ -982,7 +989,8 @@ class ProcessManagerSpec extends FunSuite:
     withTempRoot {
       val pid = selfPid()
       ProcessManager.writePid(pid)
-      val daemonCmd = s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
+      val daemonCmd =
+        s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
       val (deps, rec) = stubDeps(readCmd = _ => Some(daemonCmd))
       runStop(ProcessManager.StopOptions(), deps) match
         case ProcessManager.StopOutcome.Stopped(_) => ()
@@ -996,7 +1004,8 @@ class ProcessManagerSpec extends FunSuite:
       val pid = selfPid()
       ProcessManager.writePid(pid)
       os.write.over(PathUtil.dataRoot / ".pid.meta", """{"startedBy":"sbt","mode":"foreground"}""")
-      val daemonCmd = s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
+      val daemonCmd =
+        s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
       val (deps, rec) = stubDeps(readCmd = _ => Some(daemonCmd))
       val out = runStop(ProcessManager.StopOptions(), deps)
       assert(out.isInstanceOf[ProcessManager.StopOutcome.Refused], out.toString)

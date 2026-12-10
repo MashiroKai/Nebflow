@@ -27,10 +27,12 @@ class WikiSourceCheckSpec extends munit.FunSuite:
       Files.writeString(file, "# Guide\n")
 
       val pd = ProjectDef(name = "demo", workspace = ws.toString, agentFile = "agent.md", createdAt = 0L)
-      val res = WikiSourceCheck.check(
-        WikiSourceCheck.Request(Some("demo"), None, Some("docs/guide.md#section"), None),
-        projectsIO = IO.pure(List(pd))
-      ).unsafeRunSync()
+      val res = WikiSourceCheck
+        .check(
+          WikiSourceCheck.Request(Some("demo"), None, Some("docs/guide.md#section"), None),
+          projectsIO = IO.pure(List(pd))
+        )
+        .unsafeRunSync()
 
       val c = res.hcursor
       assertEquals(c.downField("status").as[String], Right("allowed"))
@@ -48,10 +50,12 @@ class WikiSourceCheckSpec extends munit.FunSuite:
       Files.writeString(secret, "secret")
 
       val pd = ProjectDef(name = "demo", workspace = inner.toString, agentFile = "agent.md", createdAt = 0L)
-      val res = WikiSourceCheck.check(
-        WikiSourceCheck.Request(Some("demo"), None, Some("../outside.txt"), None),
-        projectsIO = IO.pure(List(pd))
-      ).unsafeRunSync()
+      val res = WikiSourceCheck
+        .check(
+          WikiSourceCheck.Request(Some("demo"), None, Some("../outside.txt"), None),
+          projectsIO = IO.pure(List(pd))
+        )
+        .unsafeRunSync()
 
       val c = res.hcursor
       assertEquals(c.downField("status").as[String], Right("outside_scope"))
@@ -63,10 +67,12 @@ class WikiSourceCheckSpec extends munit.FunSuite:
   test("returns not_found for missing file") {
     withTempWorkspace { ws =>
       val pd = ProjectDef(name = "demo", workspace = ws.toString, agentFile = "agent.md", createdAt = 0L)
-      val res = WikiSourceCheck.check(
-        WikiSourceCheck.Request(Some("demo"), None, Some("missing.md"), None),
-        projectsIO = IO.pure(List(pd))
-      ).unsafeRunSync()
+      val res = WikiSourceCheck
+        .check(
+          WikiSourceCheck.Request(Some("demo"), None, Some("missing.md"), None),
+          projectsIO = IO.pure(List(pd))
+        )
+        .unsafeRunSync()
 
       val c = res.hcursor
       assertEquals(c.downField("status").as[String], Right("not_found"))
@@ -83,10 +89,12 @@ class WikiSourceCheckSpec extends munit.FunSuite:
         createdAt = 0L,
         device = Some("peer-device-1")
       )
-      val res = WikiSourceCheck.check(
-        WikiSourceCheck.Request(Some("remote-demo"), None, Some("a.md"), None),
-        projectsIO = IO.pure(List(pd))
-      ).unsafeRunSync()
+      val res = WikiSourceCheck
+        .check(
+          WikiSourceCheck.Request(Some("remote-demo"), None, Some("a.md"), None),
+          projectsIO = IO.pure(List(pd))
+        )
+        .unsafeRunSync()
 
       val c = res.hcursor
       assertEquals(c.downField("status").as[String], Right("indeterminate"))

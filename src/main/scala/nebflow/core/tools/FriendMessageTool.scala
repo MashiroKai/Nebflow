@@ -373,7 +373,9 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
             else
               s"已发送给 ${recipientLabel(friend)}（${LocalTime.now().format(TimeFormat)}）— ${attachments.size} 件附件已上传并随消息送达（分块 + 整件 sha256 由服务端校验）。"
           val displayName =
-            friend.remark.map(_.trim).filter(_.nonEmpty)
+            friend.remark
+              .map(_.trim)
+              .filter(_.nonEmpty)
               .orElse(Option(friend.displayName).map(_.trim).filter(_.nonEmpty))
               .getOrElse(friend.username)
           Right(
@@ -739,9 +741,13 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
           case Right(ToKind.Local) => copyLocal(attachments, targetDir, overwrite)
           case Right(ToKind.Bot(q)) =>
             if !HandoffToBotTool.isAuthorizedSession(ctx) then
-              bad("SendMessage(to=bot:...) is only available in Root, Bot, Temp, and Canvas Ask sessions. (HANDOFF_TO_BOT_FORBIDDEN)")
+              bad(
+                "SendMessage(to=bot:...) is only available in Root, Bot, Temp, and Canvas Ask sessions. (HANDOFF_TO_BOT_FORBIDDEN)"
+              )
             else if attachments.nonEmpty then
-              bad("A `bot:` target does not support `attachments` directly — reference file paths in `message` or `contextRefs`.")
+              bad(
+                "A `bot:` target does not support `attachments` directly — reference file paths in `message` or `contextRefs`."
+              )
             else
               message match
                 case None => bad("Missing required parameter 'message'.")

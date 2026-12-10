@@ -2,13 +2,14 @@ package nebflow.cli
 
 import cats.effect.IO
 import io.circe.syntax.*
-import nebflow.core.migration.{HostMigrationPack, SessionRetentionPolicy}
 import nebflow.core.migration.MigrationManifest.*
+import nebflow.core.migration.{HostMigrationPack, SessionRetentionPolicy}
 import nebflow.shared.PathUtil
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneId}
 import java.util.Arrays
 
 /**

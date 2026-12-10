@@ -1,13 +1,13 @@
 package nebflow.gateway
 
 import cats.effect.IO
-import scala.concurrent.duration.*
-
 import nebflow.core.root.{LoginGuard, Refusal}
 import nebflow.neblink.core.NeblinkService
 import nebflow.neblink.identity.{DeviceCredential, EnrollGuard}
 import nebflow.neblink.logto.PkceLoginSession
 import nebflow.shared.{Branding, NebflowLogger}
+
+import scala.concurrent.duration.*
 
 /**
  * Boot 登录腿（登录架构落地批 L1，2026-12-02）。

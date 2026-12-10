@@ -38,10 +38,24 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       lock.synchronized {
         val etag = s"\"v$rev\""
         if ifNoneMatch.contains(etag) then
-          Right(CloudSyncPullResult(notModified = true, etag = Some(etag), serverTime = System.currentTimeMillis(), items = Nil))
+          Right(
+            CloudSyncPullResult(
+              notModified = true,
+              etag = Some(etag),
+              serverTime = System.currentTimeMillis(),
+              items = Nil
+            )
+          )
         else
           val items = blobs.values.filter(i => family.forall(_ == i.family)).toList.sortBy(_.revision)
-          Right(CloudSyncPullResult(notModified = false, etag = Some(etag), serverTime = System.currentTimeMillis(), items = items))
+          Right(
+            CloudSyncPullResult(
+              notModified = false,
+              etag = Some(etag),
+              serverTime = System.currentTimeMillis(),
+              items = items
+            )
+          )
       }
     }
 
@@ -51,7 +65,9 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
         var applied = 0
         items.foreach { in =>
           val cur = blobs.get(in.itemKey)
-          val wins = cur.forall(c => AccountCloudSyncService.compareRank(in.updatedAt, in.deviceId, in.idem, c.updatedAt, c.deviceId, c.idem) > 0)
+          val wins = cur.forall(c =>
+            AccountCloudSyncService.compareRank(in.updatedAt, in.deviceId, in.idem, c.updatedAt, c.deviceId, c.idem) > 0
+          )
           if wins then
             rev += 1L
             blobs = blobs.updated(
@@ -99,7 +115,9 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     assertEquals(pulled.items.head.payload.flatMap(_.hcursor.downField("name").as[String].toOption), Some("oss"))
   }
 
-  test("Two-device automatic silent sync (no master password): LLM config + account secrets sync, device-scoped secrets stay isolated") {
+  test(
+    "Two-device automatic silent sync (no master password): LLM config + account secrets sync, device-scoped secrets stay isolated"
+  ) {
     val cloud = new InMemoryManagedSyncServer
     val rootA = mkTempDir("sync-dev-a-")
     val rootB = mkTempDir("sync-dev-b-")
@@ -126,7 +144,15 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       _ <- storeA.create("shared-oss-key", "oss-secret-value")
       _ <- storeA.setMetadata("shared-oss-key", None, Some("Shared OSS"), List("cloud"), Some("account"), None, None)
       _ <- storeA.create("dev-a-local-ssh", "ssh-key-only-for-A")
-      _ <- storeA.setMetadata("dev-a-local-ssh", None, Some("Device A only"), List("local"), Some("device"), Some("dev-A"), Some("Laptop-A"))
+      _ <- storeA.setMetadata(
+        "dev-a-local-ssh",
+        None,
+        Some("Device A only"),
+        List("local"),
+        Some("device"),
+        Some("dev-A"),
+        Some("Laptop-A")
+      )
 
       svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
       svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
@@ -143,19 +169,39 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       // Verify Device B received LLM config & account-scoped secrets, NOT dev-a-local-ssh
       cfgB = io.circe.parser.parse(os.read(nebflow.shared.PathUtil.configJsonReadPath(rootB))).toOption.get
       _ = assertEquals(
-        cfgB.hcursor.downField("llm").downField("providers").downField("openai-main").downField("baseUrl").as[String].toOption,
+        cfgB.hcursor
+          .downField("llm")
+          .downField("providers")
+          .downField("openai-main")
+          .downField("baseUrl")
+          .as[String]
+          .toOption,
         Some("https://api.openai.com/v1")
       )
       _ = assertEquals(ConfigCredentialStore.resolveManaged(rootB, credRef, "test"), "sk-llm-provider-key-A")
       _ = assertEquals(os.read(rootB / "secrets" / "shared-oss-key"), "oss-secret-value")
-      _ = assert(!os.exists(rootB / "secrets" / "dev-a-local-ssh"), "Device A exclusive secret must NOT land on Device B")
+      _ = assert(
+        !os.exists(rootB / "secrets" / "dev-a-local-ssh"),
+        "Device A exclusive secret must NOT land on Device B"
+      )
 
       // Device B creates its own device-exclusive secret -> Device A must NOT receive it
       _ <- storeB.create("dev-b-gpu-token", "gpu-token-B-only")
-      _ <- storeB.setMetadata("dev-b-gpu-token", None, Some("Device B only"), Nil, Some("device"), Some("dev-B"), Some("Desktop-B"))
+      _ <- storeB.setMetadata(
+        "dev-b-gpu-token",
+        None,
+        Some("Device B only"),
+        Nil,
+        Some("device"),
+        Some("dev-B"),
+        Some("Desktop-B")
+      )
       _ <- svcB.syncNow()
       _ <- svcA.syncNow()
-      _ = assert(!os.exists(rootA / "secrets" / "dev-b-gpu-token"), "Device B exclusive secret must NOT land on Device A")
+      _ = assert(
+        !os.exists(rootA / "secrets" / "dev-b-gpu-token"),
+        "Device B exclusive secret must NOT land on Device A"
+      )
     yield ()
   }
 

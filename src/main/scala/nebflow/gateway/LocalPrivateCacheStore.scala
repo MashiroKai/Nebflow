@@ -165,7 +165,8 @@ final class LocalPrivateCacheStore(
             saveIndexLocked(root)
             cDiskHits.incrementAndGet()
             cDiskHitBytes.addAndGet(m.size)
-            val stream = fs2.io.file.Files[IO].readAll(fs2.io.file.Path(blob.toString), 64 * 1024, fs2.io.file.Flags.Read)
+            val stream =
+              fs2.io.file.Files[IO].readAll(fs2.io.file.Path(blob.toString), 64 * 1024, fs2.io.file.Flags.Read)
             Some((updated, stream))
           else
             // 磁盘文件损坏/丢失：立即清理条目，绝不返回半件
@@ -189,8 +190,7 @@ final class LocalPrivateCacheStore(
     mimeType: String,
     body: fs2.Stream[IO, Byte]
   ): IO[Either[String, CacheMeta]] =
-    if !key.sha256.matches("^[0-9a-f]{64}$") then
-      IO.pure(Left("invalid-sha256"))
+    if !key.sha256.matches("^[0-9a-f]{64}$") then IO.pure(Left("invalid-sha256"))
     else if expectedSize <= 0L || expectedSize > maxEntryBytes || expectedSize > budgetBytes then
       IO.pure(Left("size-out-of-budget"))
     else
@@ -213,7 +213,9 @@ final class LocalPrivateCacheStore(
               case AlreadyDone(m: CacheMeta)
             val role = lock.synchronized {
               val root = ensureLoadedLocked()
-              index.get(ck).filter(m => os.exists(blobsDir(root) / m.file) && os.size(blobsDir(root) / m.file) == m.size) match
+              index
+                .get(ck)
+                .filter(m => os.exists(blobsDir(root) / m.file) && os.size(blobsDir(root) / m.file) == m.size) match
                 case Some(m) => PutRole.AlreadyDone(m)
                 case None =>
                   inFlightPuts.get(ck) match
@@ -374,6 +376,7 @@ final class LocalPrivateCacheStore(
 end LocalPrivateCacheStore
 
 object LocalPrivateCacheStore:
+
   final case class CacheKey(
     authorityId: String,
     accountSub: String,

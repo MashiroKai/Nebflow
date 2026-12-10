@@ -101,14 +101,13 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
         )
       )
       _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-      messages <- {
+      messages <-
         def waitMsgs(rem: Int): IO[List[AgentCommand]] =
           received.get.flatMap {
             case ms if ms.nonEmpty || rem <= 0 => IO.pure(ms)
-            case _                             => IO.sleep(10.millis) *> waitMsgs(rem - 1)
+            case _ => IO.sleep(10.millis) *> waitMsgs(rem - 1)
           }
         waitMsgs(200)
-      }
       _ <- store.flushPendingUiWrites
     yield
       val texts = messages.collect { case u: AgentCommand.UserInput =>
@@ -191,14 +190,13 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
           .obj("clientId" -> "fixture-client".asJson, "platform" -> "phone".asJson, "browser" -> "Chrome".asJson)
       )
       _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-      messages <- {
+      messages <-
         def waitMsgs(rem: Int): IO[List[AgentCommand]] =
           received.get.flatMap {
             case ms if ms.nonEmpty || rem <= 0 => IO.pure(ms)
-            case _                             => IO.sleep(10.millis) *> waitMsgs(rem - 1)
+            case _ => IO.sleep(10.millis) *> waitMsgs(rem - 1)
           }
         waitMsgs(200)
-      }
       _ <- store.flushPendingUiWrites
       rows <- store.getUiMessages(sid, 0, 100)
     yield

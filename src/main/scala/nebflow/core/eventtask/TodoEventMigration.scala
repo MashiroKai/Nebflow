@@ -9,9 +9,8 @@ import nebflow.core.todo.{HumanTodo, HumanTodoStore}
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.file.{Files, StandardCopyOption}
-import java.time.Instant
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneOffset}
 
 final case class MigrationClassification(
   sourceFile: String,

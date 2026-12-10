@@ -127,6 +127,7 @@ class ConsoleQuoteResolverSpec extends CatsEffectSuite:
       }
       .guarantee(IO.blocking(os.remove.all(root)))
   }
+
   test("temp-session @project expansion resolves longest project name to workspace path without breaking emails") {
     val projects = List(
       ProjectDef(name = "stand", workspace = """D:\stand\stand""", agentFile = "AGENTS.md", createdAt = 1L),

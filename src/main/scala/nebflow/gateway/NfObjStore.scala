@@ -73,13 +73,19 @@ final class NfObjStore private (
   def register(realPath: String, size: Long, mtimeMs: Long): IO[Option[String]] =
     registerWithHash(realPath, size, mtimeMs).map(_.map(_._1))
 
-  def registerWithHash(realPath: String, size: Long, mtimeMs: Long, forceRehash: Boolean = false): IO[Option[(String, String)]] =
+  def registerWithHash(
+    realPath: String,
+    size: Long,
+    mtimeMs: Long,
+    forceRehash: Boolean = false
+  ): IO[Option[(String, String)]] =
     if size <= 0L || size > MaxCidBytes then IO.pure(None)
     else
       IO.realTime.map(_.toMillis).flatMap { now =>
         ref.get.flatMap { st =>
           st.byPath.get(realPath) match
-            case Some((cid, knownSize, knownMtime, fullHex)) if !forceRehash && knownSize == size && knownMtime == mtimeMs =>
+            case Some((cid, knownSize, knownMtime, fullHex))
+                if !forceRehash && knownSize == size && knownMtime == mtimeMs =>
               // Unchanged file: reuse the cid, refresh only the TTL anchor.
               ref
                 .update(s =>

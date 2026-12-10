@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "change": "account-e2ee-llm-secret-sync",
+  "mappings": [
+    {
+      "requirement": "E2EE-REQ-001",
+      "scenario": "E2EE-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala",
+        "src/main/scala/nebflow/gateway/AccountCloudSyncRoutes.scala",
+        "src/main/scala/nebflow/neblink/core/CloudSyncTransport.scala",
+        "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "AccountCloudSyncSpec"
+        }
+      ]
+    },
+    {
+      "requirement": "E2EE-REQ-002",
+      "scenario": "E2EE-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/secrets/SecretsStore.scala",
+        "src/main/scala/nebflow/core/secrets/SecretsCatalog.scala",
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "AccountCloudSyncSpec"
+        }
+      ]
+    }
+  ]
+}

@@ -44,7 +44,7 @@ class ToolForwarderSpec extends FunSuite:
     finally
       prev match
         case Some(v) => sys.props(key) = v
-        case None    => sys.props.remove(key)
+        case None => sys.props.remove(key)
 
   test("CommandRegistry registers terms, messages, plugins, profile as offline RawCliCommands"):
     for name <- List("terms", "messages", "plugins", "profile") do
@@ -147,7 +147,9 @@ class ToolForwarderSpec extends FunSuite:
       val nonExistent = (missingPath / "no-such-script").toString
       withSysProp("nebflow.cli.profile.toolPath", nonExistent) {
         val output = capture {
-          val ec = ToolForwarder.forward("profile", "nonexistent-stand-profile", ToolRuntime.Python3, List("list")).unsafeRunSync()
+          val ec = ToolForwarder
+            .forward("profile", "nonexistent-stand-profile", ToolRuntime.Python3, List("list"))
+            .unsafeRunSync()
           assertEquals(ec.code, 1)
         }
         assert(output.contains("not found"), output)

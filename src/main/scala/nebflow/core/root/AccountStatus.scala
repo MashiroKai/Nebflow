@@ -180,8 +180,7 @@ object IsolationGuards:
     var out = s.replace('\\', '/')
     while out.contains("//") do out = out.replace("//", "/")
     if out.length > 1 && out.endsWith("/") then out = out.dropRight(1)
-    if out.length >= 2 && out.charAt(1) == ':' then
-      out = out.charAt(0).toUpper.toString + out.substring(1)
+    if out.length >= 2 && out.charAt(1) == ':' then out = out.charAt(0).toUpper.toString + out.substring(1)
     out
 
   /**

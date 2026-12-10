@@ -615,7 +615,9 @@ class SessionResumptionSpec extends CatsEffectSuite:
     exercise.guarantee(system.stopAll)
   }
 
-  test("missing history refuses Mail (RECOVERY_UNVERIFIED), while unresolved tool call rolls back to verified checkpoint") {
+  test(
+    "missing history refuses Mail (RECOVERY_UNVERIFIED), while unresolved tool call rolls back to verified checkpoint"
+  ) {
     val system = ActorSystem("unverified-continuation")
     val id = "delegate-nebflow-unverified-mail"
     val ws = workspaceOf("unverified-mail")
@@ -646,12 +648,15 @@ class SessionResumptionSpec extends CatsEffectSuite:
       assert(resumed.isRight, s"expected checkpoint rollback to resume, got $resumed")
       assertEquals(after, before)
       assert(saved.headOption.contains(checkpointMsg), s"expected checkpointMsg at head, got $saved")
-      val injected = reqs.flatMap(_.messages).collect {
-        case m if m.role == nebflow.shared.MessageRole.User =>
-          m.content match
-            case Left(text) => text
-            case Right(blocks) => blocks.collect { case nebflow.shared.ContentBlock.Text(t) => t }.mkString("\n")
-      }.mkString("\n")
+      val injected = reqs
+        .flatMap(_.messages)
+        .collect {
+          case m if m.role == nebflow.shared.MessageRole.User =>
+            m.content match
+              case Left(text) => text
+              case Right(blocks) => blocks.collect { case nebflow.shared.ContentBlock.Text(t) => t }.mkString("\n")
+        }
+        .mkString("\n")
       assert(injected.contains("Bash"), s"expected unknown tool name in notice, got: $injected")
       assert(injected.contains("write-outcome-unknown"), s"expected toolUseId in notice, got: $injected")
       assert(injected.contains("检查点"), s"expected checkpoint notice, got: $injected")

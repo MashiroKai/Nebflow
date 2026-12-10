@@ -769,7 +769,10 @@ class AllowedToolSetSpec extends FunSuite:
     val withTail = CoreProbe.allowedWithDelegateSession(probe, delegateSession = true)
     val plain = CoreProbe.allowedWithDelegateSession(probe, delegateSession = false)
     Set("NodeEdit", "NodeList", "NodeCancel", "ChainWrite").foreach { t =>
-      assert(!withTail.contains(t), s"retired node/chain tool must not be on delegate face: $t (got: ${withTail.toList.sorted})")
+      assert(
+        !withTail.contains(t),
+        s"retired node/chain tool must not be on delegate face: $t (got: ${withTail.toList.sorted})"
+      )
     }
     assert(withTail.contains("Mail"), "S6=C: the delegate face carries Mail")
     assert(!plain.contains("Mail"), "non-delegate nebflow sessions gain nothing (no over-grant)")
@@ -897,7 +900,9 @@ class AllowedToolSetSpec extends FunSuite:
     assert(CoreProbe.allowedForStandaloneBot(customBot, imagegenEnabled = true).contains("GenerateImage"))
     assert(!CoreProbe.allowedForStandaloneBot(customBot, imagegenEnabled = false).contains("GenerateImage"))
 
-  test("tempSession prompt isolation: defaults non-modification tasks to self-handling & restricts HandoffToBot, excludes root routing & memory"):
+  test(
+    "tempSession prompt isolation: defaults non-modification tasks to self-handling & restricts HandoffToBot, excludes root routing & memory"
+  ):
     val ctx = PromptSections.PromptContext(
       availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools,
       agentName = BotIdentityResolver.TempSessionAgentName,
@@ -946,7 +951,9 @@ class AllowedToolSetSpec extends FunSuite:
 
     // Background workers, subagents, flow nodes, delegates, and Canvas Ask must NOT gain AskUserQuestion
     assert(!CoreProbe.allowed(mkDef("nebflow", Nil), isFlowNode = true).contains("AskUserQuestion"))
-    assert(!CoreProbe.allowedWithDelegateSession(mkDef("nebflow", Nil), delegateSession = true).contains("AskUserQuestion"))
+    assert(
+      !CoreProbe.allowedWithDelegateSession(mkDef("nebflow", Nil), delegateSession = true).contains("AskUserQuestion")
+    )
     assert(!CoreProbe.allowed(mkDef("subagent", Nil)).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(mkDef("subagent-worker", Nil)).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(minimalCustomBot, depth = 1).contains("AskUserQuestion"))

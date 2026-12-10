@@ -31,14 +31,17 @@ object BotMainUnifyMigration:
     val agentJson = dataRoot / "agents" / RootAgentIdentity.Name / "agent.json"
     if !os.isFile(agentJson) then None
     else
-      scala.util.Try {
-        io.circe.parser
-          .parse(os.read(agentJson))
-          .toOption
-          .flatMap(_.hcursor.downField("displayName").as[Option[String]].toOption.flatten)
-          .map(_.trim)
-          .filter(_.nonEmpty)
-      }.toOption.flatten
+      scala.util
+        .Try {
+          io.circe.parser
+            .parse(os.read(agentJson))
+            .toOption
+            .flatMap(_.hcursor.downField("displayName").as[Option[String]].toOption.flatten)
+            .map(_.trim)
+            .filter(_.nonEmpty)
+        }
+        .toOption
+        .flatten
 
   private def copySoulIfNeeded(dataRoot: os.Path, targetSoul: os.Path): Boolean =
     if os.isFile(targetSoul) && os.stat(targetSoul).size > 0 then false

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "change": "memory-index-layer",
+  "mappings": [
+    {
+      "requirement": "MIL-REQ-001",
+      "scenario": "MIL-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/memory/MemoryIndexSeed.scala",
+        "src/test/scala/nebflow/core/memory/MemoryIndexSeedAndGuardSpec.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/memory/MemoryIndexSeedAndGuardSpec.scala", "name": "MemoryIndexSeedAndGuardSpec"}
+      ]
+    }
+  ]
+}

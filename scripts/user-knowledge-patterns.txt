@@ -33,7 +33,7 @@
 \b107\b
 # 用户所属机构网关（中国科大，能命中 ustc 词根；会误中 rustc 类词根，
 # 但 src/main 当前零命中，属可接受信噪比）
-ustc
+\bustc\b
 # 用户名/设备名独立词（kai/Kai/KAI；词边界，不误中 MashiroKai——GitHub
 # repo URL，功能性地址，rebrand 批4 随仓库迁移更换；不命中 kaiyu，后者
 # 由下一模式覆盖）

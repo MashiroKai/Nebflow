@@ -60,7 +60,12 @@ class RemoteGitGraphSpec extends CatsEffectSuite:
     os.proc("git", "add", "README.md").call(cwd = dir)
     os.proc("git", "commit", "-m", "init").call(cwd = dir)
 
-  private def registerProject(name: String, ws: os.Path, device: Option[String], origin: Option[ProjectOrigin]): IO[Unit] =
+  private def registerProject(
+    name: String,
+    ws: os.Path,
+    device: Option[String],
+    origin: Option[ProjectOrigin]
+  ): IO[Unit] =
     val pd = ProjectDef(
       name = name,
       workspace = ws.toString,
@@ -253,8 +258,7 @@ class RemoteGitGraphSpec extends CatsEffectSuite:
   test("GitGraphAction 安全边界：白名单之外路径一律拒绝，零执行"):
     val outside = tmpDir / "outside-secret-repo"
     initGitRepo(outside)
-    for
-      res <- nebflow.neblink.misc.GitGraphAction.handle(
+    for res <- nebflow.neblink.misc.GitGraphAction.handle(
         io.circe.JsonObject(
           "project" -> "evil".asJson,
           "workspace" -> outside.toString.asJson

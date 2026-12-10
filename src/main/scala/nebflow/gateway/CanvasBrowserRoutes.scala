@@ -1,16 +1,16 @@
 package nebflow.gateway
 
-import java.net.{InetAddress, URI}
-import java.util.UUID
-import java.util.concurrent.{Executors, TimeUnit}
-
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.browser.{BrowserSessions, BrowserTabPool, BrowserTakeoverTickets}
-import org.http4s.{HttpRoutes, MediaType, Response, Status}
 import org.http4s.dsl.io.*
 import org.http4s.headers.`Content-Type`
+import org.http4s.{HttpRoutes, MediaType, Response, Status}
+
+import java.net.{InetAddress, URI}
+import java.util.UUID
+import java.util.concurrent.{Executors, TimeUnit}
 
 /**
  * Canvas `url` 页签内置浏览器会话受控路由：
@@ -28,16 +28,12 @@ object CanvasBrowserRoutes:
       t.setDaemon(true)
       t
     }
-    exec.scheduleWithFixedDelay(
-      () =>
-        try
-          BrowserSessions.reapIdleTabs(CanvasSessionName, BrowserTabPool.IdleTtlMs)
-          ()
-        catch case _: Throwable => (),
-      60L,
-      60L,
-      TimeUnit.SECONDS
-    )
+    val reapTask: Runnable = () =>
+      try
+        BrowserSessions.reapIdleTabs(CanvasSessionName, BrowserTabPool.IdleTtlMs)
+        ()
+      catch case _: Throwable => ()
+    exec.scheduleWithFixedDelay(reapTask, 60L, 60L, TimeUnit.SECONDS)
 
   /**
    * 仅允许 `http://` / `https://`；拒绝 `file://`、`javascript:`、userinfo、
@@ -73,10 +69,9 @@ object CanvasBrowserRoutes:
   def routes(
     ctx: RestApiCtx,
     tickets: BrowserTakeoverTickets,
-    openTabFn: String => (String, String, String) =
-      url => BrowserSessions.openCanvasTab(CanvasSessionName, CanvasOwner, url),
-    closeTabFn: String => Boolean =
-      tabId => BrowserSessions.closeCanvasTab(CanvasSessionName, tabId),
+    openTabFn: String => (String, String, String) = url =>
+      BrowserSessions.openCanvasTab(CanvasSessionName, CanvasOwner, url),
+    closeTabFn: String => Boolean = tabId => BrowserSessions.closeCanvasTab(CanvasSessionName, tabId),
     resolveHost: String => List[InetAddress] = ExternalOpenPolicy.resolveHost,
     startReaper: Boolean = true
   ): HttpRoutes[IO] =
@@ -108,14 +103,16 @@ object CanvasBrowserRoutes:
                         askHost = false
                       )
                       Ok(
-                        Json.obj(
-                          "ok" -> true.asJson,
-                          "session" -> CanvasSessionName.asJson,
-                          "tabId" -> tabId.asJson,
-                          "ticket" -> ticket.asJson,
-                          "url" -> finalUrl.asJson,
-                          "title" -> title.asJson
-                        ).noSpaces,
+                        Json
+                          .obj(
+                            "ok" -> true.asJson,
+                            "session" -> CanvasSessionName.asJson,
+                            "tabId" -> tabId.asJson,
+                            "ticket" -> ticket.asJson,
+                            "url" -> finalUrl.asJson,
+                            "title" -> title.asJson
+                          )
+                          .noSpaces,
                         `Content-Type`(MediaType.application.json)
                       )
                   }

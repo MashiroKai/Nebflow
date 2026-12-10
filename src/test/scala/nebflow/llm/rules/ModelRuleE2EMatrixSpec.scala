@@ -218,15 +218,21 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
     val script = parseOk(src)
     val t = LocalDateTime.of(2026, 12, 4, 15, 0)
 
-    val rootOut = ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t), allCandidates)
+    val rootOut =
+      ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t), allCandidates)
     assertEquals(rootOut.matched, List("主会话走Claude"))
     assertEquals(rootOut.head, Some("anthropic/claude-sonnet"))
 
-    val delOut = ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("subtask"), Some("subagent"), "delegate", t), allCandidates)
+    val delOut = ModelRuleDsl.evaluate(
+      script,
+      ModelRuleDsl.Session(Some("subtask"), Some("subagent"), "delegate", t),
+      allCandidates
+    )
     assertEquals(delOut.matched, List("子会话走DeepSeek"))
     assertEquals(delOut.head, Some("deepseek/deepseek-chat"))
 
-    val nodeOut = ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("node"), Some("node"), "main-chat", t), allCandidates)
+    val nodeOut =
+      ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("node"), Some("node"), "main-chat", t), allCandidates)
     assertEquals(nodeOut.matched, List("节点走Local"))
     assertEquals(nodeOut.head, Some("local/qwen-72b"))
   }
@@ -243,8 +249,7 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
       "rule r1 { queue-seconds 9999 }",
       "rule r1 { when time 12:00..12:00 freeze }"
     )
-    for bad <- badCases do
-      assert(ModelRuleDsl.check(bad, catalog).isLeft, clue(s"expected Left for: $bad"))
+    for bad <- badCases do assert(ModelRuleDsl.check(bad, catalog).isLeft, clue(s"expected Left for: $bad"))
   }
 
   // ── B10：单次求值耗时与多线程并发求值零串扰 ─────────────────────────────────
@@ -260,7 +265,9 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
 
     // Warmup & single-eval timing check (< 50ms generous CI bound)
     val t0 = System.nanoTime()
-    val _ = (1 to 100).map(_ => ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t), allCandidates))
+    val _ = (1 to 100).map(_ =>
+      ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t), allCandidates)
+    )
     val elapsedMs = (System.nanoTime() - t0) / 1e6
     assert(elapsedMs < 1000.0, clue(s"100 evals took ${elapsedMs}ms"))
 
@@ -269,10 +276,18 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
       IO.blocking {
         (0 until 100).foreach { _ =>
           if idx % 2 == 0 then
-            val r = ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t), allCandidates)
+            val r = ModelRuleDsl.evaluate(
+              script,
+              ModelRuleDsl.Session(Some("root"), Some("main"), "main-chat", t),
+              allCandidates
+            )
             assertEquals(r.head, Some("anthropic/claude-sonnet"))
           else
-            val r = ModelRuleDsl.evaluate(script, ModelRuleDsl.Session(Some("subtask"), Some("subagent"), "delegate", t), allCandidates)
+            val r = ModelRuleDsl.evaluate(
+              script,
+              ModelRuleDsl.Session(Some("subtask"), Some("subagent"), "delegate", t),
+              allCandidates
+            )
             assertEquals(r.head, Some("deepseek/deepseek-chat"))
         }
       }
@@ -346,8 +361,7 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
         List(c1, c2),
         c =>
           tried.update(_ :+ s"${c.providerId}/${c.model}") *> {
-            if c.providerId == "deepseek" then
-              IO.raiseError(new RuntimeException("HTTP 500 internal server error"))
+            if c.providerId == "deepseek" then IO.raiseError(new RuntimeException("HTTP 500 internal server error"))
             else IO.pure("ok-from-openai")
           }
       )

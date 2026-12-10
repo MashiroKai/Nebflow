@@ -33,17 +33,21 @@ final class SocialReadToolSpec extends munit.FunSuite:
         new InvocationHandler:
           override def invoke(proxy: Any, method: Method, args: Array[AnyRef]): AnyRef =
             method.getName match
-              case "friendService"  => fs
+              case "friendService" => fs
               case "neblinkService" => ns
               case "dropboxService" => dbx
-              case _                => null
+              case _ => null
       )
       .asInstanceOf[AgentRuntimePort]
 
   private def mkFriendService(store: SocialHistoryStore, remarks: Map[String, String]): FriendServicePort =
     new FriendServicePort:
       override def searchUser(q: String): IO[Either[String, Json]] = IO.pure(Right(Json.Null))
-      override def sendAsAgent(friendUserId: String, body: String, attachments: List[os.Path]): IO[Either[String, String]] =
+      override def sendAsAgent(
+        friendUserId: String,
+        body: String,
+        attachments: List[os.Path]
+      ): IO[Either[String, String]] =
         IO.pure(Right("ok"))
       override def refreshFriends(): IO[FriendListResponse] = IO.pure(FriendListResponse(Nil, Nil, Nil))
       override def listGroups: IO[Either[String, List[GroupSummary]]] = IO.pure(Right(Nil))
@@ -97,14 +101,16 @@ final class SocialReadToolSpec extends munit.FunSuite:
           case Right(hits) =>
             val enriched = hits.map { h =>
               val key = if h.peerId.nonEmpty then h.peerId else h.conversationId
-              val remarked = remarks.get(key).orElse(remarks.get(h.conversationId)).filter(_.nonEmpty).getOrElse(h.sourceName)
+              val remarked =
+                remarks.get(key).orElse(remarks.get(h.conversationId)).filter(_.nonEmpty).getOrElse(h.sourceName)
               h.copy(sourceName = remarked)
             }
             val filtered = targetName match
               case None => enriched
               case Some(needle) =>
                 val low = needle.toLowerCase
-                enriched.filter(h => h.sourceName.toLowerCase.contains(low) || h.conversationId.toLowerCase.contains(low))
+                enriched
+                  .filter(h => h.sourceName.toLowerCase.contains(low) || h.conversationId.toLowerCase.contains(low))
             Right(SocialSearchScanOutcome(filtered, pages = 1, truncated = false, failed = false))
         }
 
@@ -153,7 +159,9 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assert(res.left.toOption.exists(_.message.contains("SOCIAL_READ_FORBIDDEN")))
     }
 
-  test("SocialRead list_conversations, read_messages (keyset around/before/after + locator), search_messages, and audit log"):
+  test(
+    "SocialRead list_conversations, read_messages (keyset around/before/after + locator), search_messages, and audit log"
+  ):
     withTempDir("social-read-spec-") { root =>
       val store = new SocialHistoryStore(() => root)
       val friendMsgs = (1L to 7L).map { i =>
@@ -178,7 +186,11 @@ final class SocialReadToolSpec extends munit.FunSuite:
       )
 
       val fs = mkFriendService(store, Map("u-alice" -> "AliceRemark"))
-      val ns = mkNeblinkService(List(PeerInfo(deviceId = "dev-win", deviceName = "WinPC", platform = "windows", address = "", deviceSecret = "")))
+      val ns = mkNeblinkService(
+        List(
+          PeerInfo(deviceId = "dev-win", deviceName = "WinPC", platform = "windows", address = "", deviceSecret = "")
+        )
+      )
       val dbx = mkDropboxService(Map("dev-win" -> devMsgs))
       val runtime = mkRuntime(Some(fs), Some(ns), Some(dbx))
 
@@ -217,7 +229,10 @@ final class SocialReadToolSpec extends munit.FunSuite:
       val readLocJson = parse(readLocRes.toOption.get).toOption.get
       val locMsgs = readLocJson.hcursor.downField("messages").as[List[Json]].toOption.get
       assertEquals(locMsgs.map(_.hcursor.get[String]("messageId").toOption.get), List("3", "4", "5"))
-      assertEquals(locMsgs.map(_.hcursor.get[String]("locator").toOption.get), List("nfmsg://friend/conv-alice?m=3", "nfmsg://friend/conv-alice?m=4", "nfmsg://friend/conv-alice?m=5"))
+      assertEquals(
+        locMsgs.map(_.hcursor.get[String]("locator").toOption.get),
+        List("nfmsg://friend/conv-alice?m=3", "nfmsg://friend/conv-alice?m=4", "nfmsg://friend/conv-alice?m=5")
+      )
       assertEquals(readLocJson.hcursor.get[Boolean]("hasBefore").toOption, Some(true))
       assertEquals(readLocJson.hcursor.get[Boolean]("hasAfter").toOption, Some(true))
 
@@ -236,7 +251,12 @@ final class SocialReadToolSpec extends munit.FunSuite:
         .unsafeRunSync()
       assert(beforeRes.isRight, clue(beforeRes))
       val beforeJson = parse(beforeRes.toOption.get).toOption.get
-      val beforeIds = beforeJson.hcursor.downField("messages").as[List[Json]].toOption.get.map(_.hcursor.get[String]("messageId").toOption.get)
+      val beforeIds = beforeJson.hcursor
+        .downField("messages")
+        .as[List[Json]]
+        .toOption
+        .get
+        .map(_.hcursor.get[String]("messageId").toOption.get)
       assertEquals(beforeIds, List("1", "2"))
       assertEquals(beforeJson.hcursor.get[Boolean]("hasBefore").toOption, Some(false))
       assertEquals(beforeJson.hcursor.get[Boolean]("hasAfter").toOption, Some(true))
@@ -255,7 +275,12 @@ final class SocialReadToolSpec extends munit.FunSuite:
         )
         .unsafeRunSync()
       assert(afterRes.isRight, clue(afterRes))
-      val afterIds = parse(afterRes.toOption.get).toOption.get.hcursor.downField("messages").as[List[Json]].toOption.get.map(_.hcursor.get[String]("messageId").toOption.get)
+      val afterIds = parse(afterRes.toOption.get).toOption.get.hcursor
+        .downField("messages")
+        .as[List[Json]]
+        .toOption
+        .get
+        .map(_.hcursor.get[String]("messageId").toOption.get)
       assertEquals(afterIds, List("6", "7"))
 
       // 5. read_messages on device locator
@@ -271,7 +296,8 @@ final class SocialReadToolSpec extends munit.FunSuite:
         )
         .unsafeRunSync()
       assert(devReadRes.isRight, clue(devReadRes))
-      val devMsgsRead = parse(devReadRes.toOption.get).toOption.get.hcursor.downField("messages").as[List[Json]].toOption.get
+      val devMsgsRead =
+        parse(devReadRes.toOption.get).toOption.get.hcursor.downField("messages").as[List[Json]].toOption.get
       assertEquals(devMsgsRead.map(_.hcursor.get[String]("messageId").toOption.get), List("d-1", "d-2", "d-3"))
 
       // 6. search_messages across all (friend + group + device), verifying remark & locator
@@ -298,14 +324,17 @@ final class SocialReadToolSpec extends munit.FunSuite:
       val lines = os.read.lines(auditFile).filter(_.trim.nonEmpty).toList
       assertEquals(lines.size, 6)
       val parsedRows = lines.map(l => parse(l).toOption.get)
-      assertEquals(parsedRows.map(_.hcursor.get[String]("action").toOption.get), List(
-        "list_conversations",
-        "read_messages",
-        "read_messages",
-        "read_messages",
-        "read_messages",
-        "search_messages"
-      ))
+      assertEquals(
+        parsedRows.map(_.hcursor.get[String]("action").toOption.get),
+        List(
+          "list_conversations",
+          "read_messages",
+          "read_messages",
+          "read_messages",
+          "read_messages",
+          "search_messages"
+        )
+      )
       assert(parsedRows.forall(_.hcursor.get[String]("sessionId").toOption.contains("main-session-01")))
       assert(parsedRows.forall(_.hcursor.get[String]("botId").toOption.contains("bot-helper")))
       assert(parsedRows.forall(_.hcursor.get[String]("status").toOption.contains("ok")))

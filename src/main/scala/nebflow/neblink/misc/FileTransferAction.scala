@@ -454,8 +454,7 @@ object FileTransferAction:
     windowsRoots: () => Seq[String]
   ): IO[Either[String, Json]] =
     val trimmed = pathStr.trim
-    if isWindows && (trimmed == "/" || trimmed == "\\") then
-      handleWindowsDriveRoots(scope, params, windowsRoots)
+    if isWindows && (trimmed == "/" || trimmed == "\\") then handleWindowsDriveRoots(scope, params, windowsRoots)
     else
       val rawExpanded = PathUtil.expandTilde(trimmed)
       // Bare drive letter (e.g. "C:") must normalize to "C:\" on Windows so

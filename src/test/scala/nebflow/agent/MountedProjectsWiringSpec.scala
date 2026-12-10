@@ -209,7 +209,9 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
           s"expected projects reminder in requestOnlyContext:\n${contextTextOf(req2)}"
         )
         assert(
-          contextTextOf(req2).linesIterator.exists(l => l.startsWith("+ voice-recognition-test (") && l.endsWith("— STT")),
+          contextTextOf(req2).linesIterator.exists(l =>
+            l.startsWith("+ voice-recognition-test (") && l.endsWith("— STT")
+          ),
           s"expected + delta line:\n${contextTextOf(req2)}"
         )
         assert(

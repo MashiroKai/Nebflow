@@ -45,7 +45,8 @@ class UploadRoutesSpec extends CatsEffectSuite:
       api = new RestApiRoutes(
         tokenRef = Ref.unsafe[IO, String]("fixture-token"),
         sessions = sessions,
-        configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+        configRef =
+          Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
         sharedResources = resources,
         sessionStore = null,
         wsRoutes = null
@@ -66,7 +67,14 @@ class UploadRoutesSpec extends CatsEffectSuite:
         anonResp <- api(anonReq).value
         _ = assertEquals(anonResp.map(_.status), Some(Status.Unauthorized))
         initReq = Request[IO](Method.POST, Uri.unsafeFromString("/uploads/init"))
-          .withEntity(Json.obj("sessionId" -> "s1".asJson, "name" -> "big.bin".asJson, "size" -> 1000000L.asJson, "chunkSize" -> 524288.asJson))
+          .withEntity(
+            Json.obj(
+              "sessionId" -> "s1".asJson,
+              "name" -> "big.bin".asJson,
+              "size" -> 1000000L.asJson,
+              "chunkSize" -> 524288.asJson
+            )
+          )
           .addCookie(GatewaySessionStore.CookieName, accA.sessionId)
         initResp <- api(initReq).value
         initJson <- initResp.get.as[Json]
@@ -228,7 +236,9 @@ class UploadRoutesSpec extends CatsEffectSuite:
         rawName = "截屏2026-12-08 14.53.28.png"
         req = Request[IO](
           Method.POST,
-          Uri.unsafeFromString(s"/uploads/single?sessionId=$sid&name=${Uri.encode(rawName)}&mimeType=${Uri.encode("image/png")}&sha256=$expectedSha")
+          Uri.unsafeFromString(
+            s"/uploads/single?sessionId=$sid&name=${Uri.encode(rawName)}&mimeType=${Uri.encode("image/png")}&sha256=$expectedSha"
+          )
         )
           .withBodyStream(fs2.Stream.emits(payload).covary[IO])
           .addCookie(GatewaySessionStore.CookieName, acc.sessionId)

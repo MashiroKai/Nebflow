@@ -60,8 +60,7 @@ class WsSessionDeviceZoneSpec extends CatsEffectSuite:
                 received.update(_ :+ msg) *>
                   (msg match
                     case _: AgentCommand.UserInput => gotUserInput.complete(()).void
-                    case _                         => IO.unit
-                  ) *>
+                    case _ => IO.unit) *>
                   IO.pure(loop)
               }
               loop

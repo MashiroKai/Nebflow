@@ -30,7 +30,8 @@ class ProjectsCommandSpec extends FunSuite:
       "createdAt" -> 1000L.asJson
     )
     val withId = id.map(i => "id" -> i.asJson).toList ++ base
-    val withUnmount = if unmounted then withId ++ List("unmounted" -> true.asJson, "unmountedAt" -> 2000L.asJson) else withId
+    val withUnmount =
+      if unmounted then withId ++ List("unmounted" -> true.asJson, "unmountedAt" -> 2000L.asJson) else withId
     os.write.over(pDir / "project.json", Json.fromFields(withUnmount).spaces2)
 
   private def writeBots(dataRoot: os.Path, bots: List[BotRecord]): Unit =

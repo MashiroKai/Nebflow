@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "change": "msg-search-recall-fix-20261209",
+  "mappings": [
+    {
+      "requirement": "MSRF-REQ-001",
+      "scenario": "MSRF-SCN-001",
+      "implementation": [
+        "src/test/scala/nebflow/core/MemoryRecallDaemonSpec.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/MemoryRecallDaemonSpec.scala", "name": "MemoryRecallDaemonSpec"}
+      ]
+    },
+    {
+      "requirement": "MSRF-REQ-002",
+      "scenario": "MSRF-SCN-002",
+      "implementation": [
+        "src/test/scala/nebflow/neblink/social/SocialSearchScanSpec.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/neblink/social/SocialSearchScanSpec.scala", "name": "SocialSearchScanSpec"}
+      ]
+    },
+    {
+      "requirement": "MSRF-REQ-002",
+      "scenario": "MSRF-SCN-003",
+      "implementation": [
+        "src/test/scala/nebflow/neblink/social/SocialSearchScanSpec.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/neblink/social/SocialSearchScanSpec.scala", "name": "SocialSearchScanSpec"}
+      ]
+    },
+    {
+      "requirement": "MSRF-REQ-003",
+      "scenario": "MSRF-SCN-004",
+      "implementation": [
+        "src/test/scala/nebflow/gateway/session/SessionStoreHistorySpec.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/gateway/session/SessionStoreHistorySpec.scala", "name": "SessionStoreHistorySpec"}
+      ]
+    }
+  ]
+}

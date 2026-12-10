@@ -8,8 +8,8 @@ import io.circe.{Codec, Decoder, Encoder}
 import nebflow.core.project.BootDispatcherWake
 import nebflow.shared.NebflowLogger
 
-import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneId}
 import java.util.concurrent.TimeUnit
 
 /**
@@ -65,6 +65,7 @@ object RestartNotice:
     def evidence: String
 
   object RestartCause:
+
     final case class Upgrade(detail: String) extends RestartCause:
       val label: String = "升级／热重启"
       val evidence: String = detail
@@ -87,6 +88,7 @@ object RestartNotice:
 
     final case class PostBoot(osBootTimeMs: Long, prevLastActiveAtMs: Long) extends RestartCause:
       val label: String = "非优雅停机后开机自启（疑似蓝屏／断电／整机重启）"
+
       val evidence: String =
         s"无优雅停机标记、无看门狗通知；系统开机时刻（${formatTs(osBootTimeMs)}）晚于上一实例最后活动时刻（${formatTs(prevLastActiveAtMs)}）"
 
@@ -248,10 +250,13 @@ object RestartNotice:
     val p = os.Path("/proc/stat")
     if !os.exists(p) then None
     else
-      os.read.lines(p).collectFirst {
-        case line if line.startsWith("btime ") =>
-          line.stripPrefix("btime ").trim.toLongOption.map(_ * 1000L)
-      }.flatten
+      os.read
+        .lines(p)
+        .collectFirst {
+          case line if line.startsWith("btime ") =>
+            line.stripPrefix("btime ").trim.toLongOption.map(_ * 1000L)
+        }
+        .flatten
 
   private def queryMacBootTimeMs(): Option[Long] =
     val pb = new ProcessBuilder("sysctl", "-n", "kern.boottime")

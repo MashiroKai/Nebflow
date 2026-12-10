@@ -54,6 +54,7 @@ object MemoryDbCommand extends CliCommand:
   private object Backfill extends CliSubcommand:
     def name = "backfill"
     def description = "对 memory.db 副本按窗口幂等回填结构化记忆库（默认 dry-run；写生产根需显式 --force-live）"
+
     def params = List(
       CliParam("recall-db", description = "源 memory.db 副本路径（默认 <data-root>/memory-db/memory.db）"),
       CliParam("data-root", description = "目标数据根目录（structured-memory.db 所在目录，默认当前 dataRoot）"),
@@ -123,6 +124,7 @@ object MemoryDbCommand extends CliCommand:
   private object InitIndex extends CliSubcommand:
     def name = "init-index"
     def description = "幂等初始化或补齐 Memory.md（15+4 起始 case，绝不覆盖用户既有条目；默认 dry-run）"
+
     def params = List(
       CliParam("file", description = "目标 Memory.md 路径（默认 <dataRoot>/Memory.md）"),
       CliParam("dry-run", description = "仅预览差异，不写盘（默认开启，除非传 --apply）", isFlag = true),
@@ -155,6 +157,7 @@ object MemoryDbCommand extends CliCommand:
   private object ProposedList extends CliSubcommand:
     def name = "proposed-list"
     def description = "列出待审 proposed_cases 队列"
+
     def params = List(
       CliParam("data-root", description = "数据根目录（默认当前 dataRoot）"),
       CliParam("limit", description = "最多返回条数", default = Some("50"))
@@ -193,6 +196,7 @@ object MemoryDbCommand extends CliCommand:
   private object ProposedApprove extends CliSubcommand:
     def name = "proposed-approve"
     def description = "审批通过指定 proposed_case（经守卫白名单校验后合入 Memory.md）"
+
     def params = List(
       CliParam("id", description = "待审 caseId", required = true),
       CliParam("data-root", description = "数据根目录（默认当前 dataRoot）"),
@@ -210,21 +214,25 @@ object MemoryDbCommand extends CliCommand:
           val indexFile = ctx.args.get("index-file").map(resolvePath).getOrElse(dataRoot / "Memory.md")
           val dryRun = isFlagSet(ctx, "dry-run") || !isFlagSet(ctx, "apply")
           val forceLive = isFlagSet(ctx, "force-live")
-          val touchesLive = isSamePath(dataRoot, PathUtil.dataRoot) || isSamePath(indexFile, PathUtil.dataRoot / "Memory.md")
+          val touchesLive =
+            isSamePath(dataRoot, PathUtil.dataRoot) || isSamePath(indexFile, PathUtil.dataRoot / "Memory.md")
 
-          if !dryRun && touchesLive && !forceLive then
-            CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产库或生产 Memory.md。")
+          if !dryRun && touchesLive && !forceLive then CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产库或生产 Memory.md。")
           else
             MemoryIndexSeed.approveProposedCase(dataRoot, indexFile, caseId, dryRun = dryRun) match
               case Left(err) => CliResult.Error(err)
               case Right(res) =>
                 if ctx.json then CliResult.Json(res.toJson)
-                else CliResult.Text(List(s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}"))
+                else
+                  CliResult.Text(
+                    List(s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}")
+                  )
     }
 
   private object ProposedReject extends CliSubcommand:
     def name = "proposed-reject"
     def description = "拒绝指定 proposed_case（标记为 rejected，不写入 Memory.md）"
+
     def params = List(
       CliParam("id", description = "待审 caseId", required = true),
       CliParam("data-root", description = "数据根目录（默认当前 dataRoot）"),

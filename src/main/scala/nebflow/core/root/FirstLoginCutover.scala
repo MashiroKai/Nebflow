@@ -1,9 +1,9 @@
 package nebflow.core.root
 
-import io.circe.{Codec, Decoder, Encoder}
 import io.circe.generic.semiauto.*
 import io.circe.parser.decode
 import io.circe.syntax.*
+import io.circe.{Codec, Decoder, Encoder}
 import nebflow.core.AtomicJson
 import nebflow.shared.NebflowLogger
 

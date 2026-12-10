@@ -86,7 +86,9 @@ class ProjectPluginCacheSpec extends CatsEffectSuite:
       assertEquals(r1, Nil)
       assertEquals(p1.map(_.name), List("demo-plugin"))
       val m1 = PluginRegistry.approvalManifest(p1.head)
-      assert(m1.hcursor.downField("skills").downArray.downField("preview").as[String].getOrElse("").contains("Hello world"))
+      assert(
+        m1.hcursor.downField("skills").downArray.downField("preview").as[String].getOrElse("").contains("Hello world")
+      )
 
       // Cache hit stays fast and consistent
       val (p2, _) = PluginRegistry.listWithRejected().unsafeRunSync()
@@ -97,7 +99,9 @@ class ProjectPluginCacheSpec extends CatsEffectSuite:
       os.write.over(skillDir / "SKILL.md", "---\nname: s1\ndescription: Skill one\n---\nUpdated body")
       val (p3, _) = PluginRegistry.listWithRejected().unsafeRunSync()
       val m3 = PluginRegistry.approvalManifest(p3.head)
-      assert(m3.hcursor.downField("skills").downArray.downField("preview").as[String].getOrElse("").contains("Updated body"))
+      assert(
+        m3.hcursor.downField("skills").downArray.downField("preview").as[String].getOrElse("").contains("Updated body")
+      )
     }
   }
 
@@ -124,7 +128,10 @@ class ProjectPluginCacheSpec extends CatsEffectSuite:
         val nmDir = pDir / "node_modules" / "pkg"
         os.makeDir.all(sDir)
         os.makeDir.all(nmDir)
-        os.write.over(pDir / "plugin.json", s"""{"$$schema":"${PluginRegistry.CanonicalSchema}","name":"plug-$i","version":"1.0.0","description":"Plug $i"}""")
+        os.write.over(
+          pDir / "plugin.json",
+          s"""{"$$schema":"${PluginRegistry.CanonicalSchema}","name":"plug-$i","version":"1.0.0","description":"Plug $i"}"""
+        )
         os.write.over(sDir / "SKILL.md", s"---\nname: s1\ndescription: Skill $i\n---\nBody $i")
         os.write.over(nmDir / "index.js", "export default 1;")
       }
@@ -140,6 +147,8 @@ class ProjectPluginCacheSpec extends CatsEffectSuite:
       val plugWarmMs = (System.nanoTime() - plugWarmT0) / 1e6
       assertEquals(mWarm.size, 8)
       assertEquals(mCold.size, 8)
-      println(f"BACKEND_PERF: projects_cold_ms=$projColdMs%.2f projects_warm_ms=$projWarmMs%.2f plugins_cold_ms=$plugColdMs%.2f plugins_warm_ms=$plugWarmMs%.2f")
+      println(
+        f"BACKEND_PERF: projects_cold_ms=$projColdMs%.2f projects_warm_ms=$projWarmMs%.2f plugins_cold_ms=$plugColdMs%.2f plugins_warm_ms=$plugWarmMs%.2f"
+      )
     }
   }

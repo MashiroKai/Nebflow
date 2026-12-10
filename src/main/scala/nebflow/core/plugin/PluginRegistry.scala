@@ -243,6 +243,7 @@ object PluginRegistry:
     case Bot extends PluginType("bot")
 
   object PluginType:
+
     def parse(raw: String): Option[PluginType] =
       raw.trim.toLowerCase match
         case "project" => Some(Project)
@@ -331,21 +332,13 @@ object PluginRegistry:
      * `plugin_<p>_engine` 前缀来源），缺键 = Nil（旧插件逐字节不变）。
      */
     engineTools: List[String] = Nil,
-    /**
-     * Bot 型插件分类（2026-12-07）：`Project`（默认，向后兼容所有老插件）或 `Bot`（专用于创建/分配给 Bot）。
-     */
+    /** Bot 型插件分类（2026-12-07）：`Project`（默认，向后兼容所有老插件）或 `Bot`（专用于创建/分配给 Bot）。 */
     pluginType: PluginType = PluginType.Project,
-    /**
-     * Bot 型插件专用提示词声明（`extensions["org.nebflow/bot"].prompt`）。
-     */
+    /** Bot 型插件专用提示词声明（`extensions["org.nebflow/bot"].prompt`）。 */
     botPrompt: Option[String] = None,
-    /**
-     * Bot 型插件专用能力声明列表（`extensions["org.nebflow/bot"].capabilities`）。
-     */
+    /** Bot 型插件专用能力声明列表（`extensions["org.nebflow/bot"].capabilities`）。 */
     botCapabilities: List[String] = Nil,
-    /**
-     * manifest `plugin.json` 中声明的默认归属项目列表（缺省 Nil = 通用插件）。
-     */
+    /** manifest `plugin.json` 中声明的默认归属项目列表（缺省 Nil = 通用插件）。 */
     manifestProjects: List[String] = Nil,
     /**
      * 有效归属项目列表（持久化 `plugins.projects.<name>` 优先，否则回落 `manifestProjects`；
@@ -1067,11 +1060,16 @@ object PluginRegistry:
         else PluginProjectScopePolicy.effectiveProjects(name0, manifestProjects)
       botExt = c.downField("extensions").downField("org.nebflow/bot")
       botPrompt =
-        if botExt.succeeded then botExt.downField("prompt").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+        if botExt.succeeded then
+          botExt.downField("prompt").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
         else None
       botCapabilities =
         if botExt.succeeded then
-          botExt.downField("capabilities").as[Option[List[String]]].toOption.flatten
+          botExt
+            .downField("capabilities")
+            .as[Option[List[String]]]
+            .toOption
+            .flatten
             .map(_.map(_.trim).filter(_.nonEmpty).distinct)
             .getOrElse(Nil)
         else Nil
@@ -1242,7 +1240,8 @@ object PluginRegistry:
                 (Right(Some(vjson)): Either[(String, String), Option[Json]])
 
       // 装载校验（裁定 12）：skills 与 mcp 至少其一（Bot 型插件亦允许声明 bot prompt/capabilities 或工具扩展）
-      hasBotContent = pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
+      hasBotContent =
+        pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
       _ <- pass(
         skills.nonEmpty || mcpServers.nonEmpty || hasBotContent,
         pname -> "plugin has neither skills/ nor mcp.json — nothing to allocate (refused at load)"

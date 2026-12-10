@@ -31,8 +31,10 @@ class BotsCommandSpec extends FunSuite:
       "createdAt" -> 1000L.asJson
     )
     val withId = id.map(i => "id" -> i.asJson).toList ++ base
-    val withUnmount = if unmounted then withId ++ List("unmounted" -> true.asJson, "unmountedAt" -> 2000L.asJson) else withId
-    val withArchive = if archived then withUnmount ++ List("archived" -> true.asJson, "archivedAt" -> 3000L.asJson) else withUnmount
+    val withUnmount =
+      if unmounted then withId ++ List("unmounted" -> true.asJson, "unmountedAt" -> 2000L.asJson) else withId
+    val withArchive =
+      if archived then withUnmount ++ List("archived" -> true.asJson, "archivedAt" -> 3000L.asJson) else withUnmount
     os.write.over(pDir / "project.json", Json.fromFields(withArchive).spaces2)
 
   private def writeBots(dataRoot: os.Path, bots: List[BotRecord]): Unit =
@@ -193,7 +195,9 @@ class BotsCommandSpec extends FunSuite:
             "local" -> true.asJson,
             "botIds" -> List("bot-rt").asJson,
             "botNames" -> List("RuntimeBot").asJson,
-            "bots" -> Json.arr(Json.obj("id" -> "bot-rt".asJson, "name" -> "RuntimeBot".asJson, "isDefault" -> true.asJson))
+            "bots" -> Json.arr(
+              Json.obj("id" -> "bot-rt".asJson, "name" -> "RuntimeBot".asJson, "isDefault" -> true.asJson)
+            )
           )
         ),
         "unmounted" -> Json.arr()

@@ -116,8 +116,7 @@ object MemoryDirectWriteGuard:
   /** Memory.md accepts only one-line trigger → memory-source cases with whitelisted sources. */
   def validateIndex(content: String): Either[String, Unit] =
     val lines = content.linesIterator.map(_.trim).filter(_.nonEmpty).toList
-    if lines.isEmpty then
-      Left("Memory.md 只能包含 case 行。请按「- 场景 → 记忆来源」逐行改写；不得写记忆事实、摘要或经历。")
+    if lines.isEmpty then Left("Memory.md 只能包含 case 行。请按「- 场景 → 记忆来源」逐行改写；不得写记忆事实、摘要或经历。")
     else
       lines.collectFirst {
         case line if !CaseLine.matches(line) =>

@@ -345,7 +345,7 @@ object SessionResumption:
           transcriptAttempt <-
             if bindingCheck.isLeft then IO.pure(Right(Nil))
             else deps.resources.sessionStore.loadMessagesForSession(id).attempt
-          result: Either[String, InPlaceOutcome] <- {
+          result: Either[String, InPlaceOutcome] <-
             def runResume(
               transcript: List[nebflow.shared.Message],
               effectiveMessage: String
@@ -522,15 +522,15 @@ object SessionResumption:
                     s"scopeMounted=${mounted.isDefined}, title='$title') — same session id, chain ownership untouched"
                 )
               yield Right(
-                  InPlaceOutcome(
-                    delegateId = id,
-                    parentSessionId = parentSid,
-                    transcriptMessages = transcript.size,
-                    displayTitle = title,
-                    parentLive = parentRef.isDefined,
-                    scopeMounted = mounted.isDefined
-                  )
+                InPlaceOutcome(
+                  delegateId = id,
+                  parentSessionId = parentSid,
+                  transcriptMessages = transcript.size,
+                  displayTitle = title,
+                  parentLive = parentRef.isDefined,
+                  scopeMounted = mounted.isDefined
                 )
+              )
             (bindingCheck, transcriptAttempt) match
               case (Left(msg), _) =>
                 IO.pure(Left(msg))
@@ -553,7 +553,6 @@ object SessionResumption:
                         .durableSwapMessages(id, rollback.verifiedMessages) *>
                         runResume(rollback.verifiedMessages, combinedMsg)
                   }
-          }
         yield result
 
       val failed = cleanup.get.flatten *> DelegateFlowHosts.unmount(id) *>

@@ -7,12 +7,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Each optimization can be disabled independently for fallback verification.
  */
 object SubscriptionReadFlags:
+
   private val snapshotWeakEtag = new AtomicBoolean(
     !sys.props.get("stand.subscription.snapshotWeakEtag").contains("false")
   )
+
   private val snapshotFastPath = new AtomicBoolean(
     !sys.props.get("stand.subscription.snapshotFastPath").contains("false")
   )
+
   private val remoteLogStream = new AtomicBoolean(
     !sys.props.get("stand.subscription.remoteLogStream").contains("false")
   )

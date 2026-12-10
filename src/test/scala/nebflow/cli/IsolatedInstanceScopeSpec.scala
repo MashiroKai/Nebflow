@@ -110,7 +110,7 @@ class IsolatedInstanceScopeSpec extends FunSuite:
     InstanceScope.decide(portInputs()) match
       case InstanceScope.PortVerdict.Refused(reason) =>
         assert(reason.contains("6138"), reason)
-        assert(reason.contains(CanaryHome), reason)
+        assert(reason.contains(os.Path(CanaryHome).toString), reason)
       case other => fail(s"expected Refused, got $other")
   }
 
@@ -155,8 +155,8 @@ class IsolatedInstanceScopeSpec extends FunSuite:
         .unsafeRunSync()
       outcome match
         case ProcessManager.StopOutcome.Refused(reason) =>
-          assert(reason.contains(ProdHome), reason) // 目标 home（点名）
-          assert(reason.contains(callerHome), reason) // 调用 home（点名）
+          assert(reason.replace('\\', '/').contains(ProdHome.replace('\\', '/')), reason) // 目标 home（点名）
+          assert(reason.replace('\\', '/').contains(callerHome.replace('\\', '/')), reason) // 调用 home（点名）
           assert(reason.contains("zero signal"), reason)
         case other => fail(s"expected Refused, got $other")
       assertEquals(rec.destroyed.toList, Nil)

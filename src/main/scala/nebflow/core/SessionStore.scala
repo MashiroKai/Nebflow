@@ -63,6 +63,7 @@ object Folder:
 end Folder
 
 object SessionStore:
+
   final case class HistoryReadUnconfirmedException(sessionId: String, reason: String)
       extends RuntimeException(s"History read unconfirmed for $sessionId: $reason")
 
@@ -288,7 +289,10 @@ class SessionStore(
               logger.warnSync(
                 s"db-wiring(D-5): db ui shadow itself corrupt ($kind @ ${ev.getFileName}) — proceeding without shadow"
               )
-              Left(SessionStore.HistoryReadUnconfirmedException(sessionId, s"corrupt ui.json and corrupt db shadow ($kind)"))
+              Left(
+                SessionStore
+                  .HistoryReadUnconfirmedException(sessionId, s"corrupt ui.json and corrupt db shadow ($kind)")
+              )
             case ReadResult.Absent() => Right(None)
           }
           .handleErrorWith(e =>
@@ -395,11 +399,13 @@ class SessionStore(
     def getVec(id: String): Option[Vector[UiMessage]] = entries.get(id).map(_.vec)
     def revisionOf(id: String): Long = revisions.getOrElse(id, 0L)
     def trimVersionOf(id: String): Long = trimVersions.getOrElse(id, 0L)
+
     def bumpTrimVersion(id: String): UiCacheState =
       copy(trimVersions = trimVersions.updated(id, trimVersions.getOrElse(id, 0L) + 1L))
     def markUnconfirmedCorrupt(id: String): UiCacheState = copy(unconfirmedCorruptUi = unconfirmedCorruptUi + id)
     def clearUnconfirmedCorrupt(id: String): UiCacheState = copy(unconfirmedCorruptUi = unconfirmedCorruptUi - id)
     def isUnconfirmedCorrupt(id: String): Boolean = unconfirmedCorruptUi.contains(id)
+
     private def bumpRev(revs: Map[String, Long], id: String): Map[String, Long] =
       revs.updated(id, revs.getOrElse(id, 0L) + 1L)
 
@@ -409,6 +415,7 @@ class SessionStore(
 
     def markDirty(id: String): UiCacheState = copy(dirty = dirty + id)
     def clearDirty(id: String): UiCacheState = copy(dirty = dirty - id)
+
     def ensureRevision(id: String): UiCacheState =
       if revisions.getOrElse(id, 0L) > 0L then this
       else copy(revisions = revisions.updated(id, 1L))
@@ -849,7 +856,9 @@ class SessionStore(
     IO.blocking {
       val f = metaSidecarFile(id)
       val old = readMetaSidecarJson(id)
-      val fields = old.asObject.toList.flatMap(_.toList).filterNot { case (key, _) => key == "folderId" || key == "slotModelPin" } ++
+      val fields = old.asObject.toList.flatMap(_.toList).filterNot { case (key, _) =>
+        key == "folderId" || key == "slotModelPin"
+      } ++
         folderId.map(v => "folderId" -> v.asJson).toList ++ pin.map(v => "slotModelPin" -> v.asJson).toList
       if fields.nonEmpty then AtomicJson.writeSync(f, Json.obj(fields*).noSpaces)
       else if os.exists(f) then os.remove(f)
@@ -874,9 +883,8 @@ class SessionStore(
   def endSlotModelRun(id: String, runId: String): IO[Unit] =
     readSlotModelPin(id).flatMap {
       case Some(pin) if pin.runId == runId =>
-        IO.blocking(readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption).flatMap(folder =>
-          writeMetaSidecar(id, folder, Some(pin.copy(running = false)))
-        )
+        IO.blocking(readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption)
+          .flatMap(folder => writeMetaSidecar(id, folder, Some(pin.copy(running = false))))
       case _ => IO.unit
     }
 
@@ -1629,7 +1637,8 @@ class SessionStore(
                                         else IO.unit) *> TurnStateStore.clear(id) *> saveIndex
       }
 
-  /** Clear a session's messages, UI history, turn state, and conversation context
+  /**
+   * Clear a session's messages, UI history, turn state, and conversation context
    *  while preserving the SessionMeta entry (used by resident Bot clear-history).
    */
   def clearSessionHistory(id: String): IO[Unit] =
@@ -1693,8 +1702,7 @@ class SessionStore(
                   archived = Some(true),
                   archivedAt = s.archivedAt.filter(_ => s.archived.contains(true)).orElse(Some(nowMs))
                 )
-              else
-                s.copy(archived = None, archivedAt = None)
+              else s.copy(archived = None, archivedAt = None)
             matched = Some(next)
             next
           else s
@@ -1812,7 +1820,10 @@ class SessionStore(
           s.agentName.forall(_ == nebflow.actor.RootAgentIdentity.Name)
 
       val byPreferred = preferredId.flatMap(pid => sessions.find(s => s.id == pid && isLegacyMain(s)))
-      val byActive = Option(activeId).map(_.trim).filter(_.nonEmpty).flatMap(aid => sessions.find(s => s.id == aid && isLegacyMain(s)))
+      val byActive = Option(activeId)
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .flatMap(aid => sessions.find(s => s.id == aid && isLegacyMain(s)))
       byPreferred.orElse(byActive).orElse(sessions.find(isLegacyMain))
     }
 
@@ -2096,7 +2107,9 @@ class SessionStore(
       .flatMap {
         case (Some(cached), _) => IO.pure(cached)
         case (None, true) if strict =>
-          IO.raiseError(SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined without shadow recovery"))
+          IO.raiseError(
+            SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined without shadow recovery")
+          )
         case (None, _) =>
           cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]].flatMap { fresh =>
             inFlightUiLoads
@@ -2112,7 +2125,10 @@ class SessionStore(
                       uiCacheState.get.flatMap { st =>
                         if st.isUnconfirmedCorrupt(id) then
                           IO.raiseError(
-                            SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined without shadow recovery")
+                            SessionStore.HistoryReadUnconfirmedException(
+                              id,
+                              "corrupt ui.json quarantined without shadow recovery"
+                            )
                           )
                         else IO.pure(msgs)
                       }
@@ -2137,12 +2153,15 @@ class SessionStore(
       val f = uiFile(id)
       if !os.exists(f) then
         if strict && hasQuarantinedUiFile(id) then
-          Left(Some(SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence")))
+          Left(
+            Some(SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence"))
+          )
         else Right((Nil, true))
       else
         scala.util.Try(os.read(f)) match
           case scala.util.Failure(readErr) =>
-            if strict then Left(Some(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}")))
+            if strict then
+              Left(Some(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}")))
             else
               quarantineEvidence(f, s"ui-messages $id", s"read: ${readErr.getMessage}")
               Left(None)
@@ -2167,14 +2186,18 @@ class SessionStore(
             uiCacheState.update(_.markUnconfirmedCorrupt(id)) *>
               (if strict then
                  IO.raiseError(
-                   SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined and no db shadow available")
+                   SessionStore
+                     .HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined and no db shadow available")
                  )
                else IO.pure(Nil))
           case Left(shadowErr) =>
             uiCacheState.update(_.markUnconfirmedCorrupt(id)) *>
               (if strict then
                  IO.raiseError(
-                   SessionStore.HistoryReadUnconfirmedException(id, s"corrupt ui.json and shadow recovery failed: ${shadowErr.getMessage}")
+                   SessionStore.HistoryReadUnconfirmedException(
+                     id,
+                     s"corrupt ui.json and shadow recovery failed: ${shadowErr.getMessage}"
+                   )
                  )
                else IO.pure(Nil))
         }
@@ -2708,10 +2731,8 @@ class SessionStore(
                 else
                   depth -= 1
                   i += 1
-              else if b == ',' && depth == 0 then
-                elemDone = true
-              else
-                i += 1
+              else if b == ',' && depth == 0 then elemDone = true
+              else i += 1
             if !elemDone then invalid = true
             else
               var elemEnd = i
@@ -2744,7 +2765,7 @@ class SessionStore(
             k += 1
           Some((out, total))
 
-  private val UiSidecarMagic: Int = 0x4E464958
+  private val UiSidecarMagic: Int = 0x4e464958
   private val UiSidecarVersion: Int = 1
 
   /**
@@ -2769,7 +2790,7 @@ class SessionStore(
       def nextByte(): Int =
         if bufPos >= bufLen && !refill() then -1
         else
-          val b = buf(bufPos) & 0xFF
+          val b = buf(bufPos) & 0xff
           bufPos += 1
           fileOffset += 1L
           b
@@ -2838,8 +2859,7 @@ class SessionStore(
                     depth -= 1
                     lastNonWs = fileOffset
                     b = nextByte()
-                else if b == ',' && depth == 0 then
-                  elemDone = true
+                else if b == ',' && depth == 0 then elemDone = true
                 else
                   if !isWs(b) then lastNonWs = fileOffset
                   b = nextByte()
@@ -2849,8 +2869,7 @@ class SessionStore(
                 if elemEnd <= elemStart then invalid = true
                 else
                   appendRange(elemStart, elemEnd)
-                  if b == ',' then
-                    b = nextByte()
+                  if b == ',' then b = nextByte()
                   else if b == ']' then
                     b = nextByte()
                     while b >= 0 && isWs(b) do b = nextByte()
@@ -2867,30 +2886,33 @@ class SessionStore(
   ): Option[(Array[Long], Array[Long], Int)] =
     if !java.nio.file.Files.isRegularFile(idxPath) then None
     else
-      scala.util.Try {
-        val raw = java.nio.file.Files.readAllBytes(idxPath)
-        if raw.length < 28 then None
-        else
-          val bb = java.nio.ByteBuffer.wrap(raw)
-          val magic = bb.getInt()
-          val ver = bb.getInt()
-          val fSize = bb.getLong()
-          val fMtime = bb.getLong()
-          val count = bb.getInt()
-          if magic != UiSidecarMagic || ver != UiSidecarVersion ||
-            fSize != expectedSize || fMtime != expectedMtime ||
-            count < 0 || raw.length != 28 + count * 16
-          then None
+      scala.util
+        .Try {
+          val raw = java.nio.file.Files.readAllBytes(idxPath)
+          if raw.length < 28 then None
           else
-            val starts = new Array[Long](count)
-            val ends = new Array[Long](count)
-            var i = 0
-            while i < count do
-              starts(i) = bb.getLong()
-              ends(i) = bb.getLong()
-              i += 1
-            Some((starts, ends, count))
-      }.toOption.flatten
+            val bb = java.nio.ByteBuffer.wrap(raw)
+            val magic = bb.getInt()
+            val ver = bb.getInt()
+            val fSize = bb.getLong()
+            val fMtime = bb.getLong()
+            val count = bb.getInt()
+            if magic != UiSidecarMagic || ver != UiSidecarVersion ||
+              fSize != expectedSize || fMtime != expectedMtime ||
+              count < 0 || raw.length != 28 + count * 16
+            then None
+            else
+              val starts = new Array[Long](count)
+              val ends = new Array[Long](count)
+              var i = 0
+              while i < count do
+                starts(i) = bb.getLong()
+                ends(i) = bb.getLong()
+                i += 1
+              Some((starts, ends, count))
+        }
+        .toOption
+        .flatten
 
   private def writeUiSidecarBestEffort(
     idxPath: java.nio.file.Path,
@@ -2900,27 +2922,30 @@ class SessionStore(
     ends: Array[Long],
     count: Int
   ): Unit =
-    scala.util.Try {
-      val bb = java.nio.ByteBuffer.allocate(28 + count * 16)
-      bb.putInt(UiSidecarMagic)
-      bb.putInt(UiSidecarVersion)
-      bb.putLong(fileSize)
-      bb.putLong(fileMtime)
-      bb.putInt(count)
-      var i = 0
-      while i < count do
-        bb.putLong(starts(i))
-        bb.putLong(ends(i))
-        i += 1
-      val tmp = idxPath.resolveSibling(idxPath.getFileName.toString + s".tmp-${java.util.UUID.randomUUID().toString.take(8)}")
-      java.nio.file.Files.write(tmp, bb.array())
-      java.nio.file.Files.move(
-        tmp,
-        idxPath,
-        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-      )
-    }.recover { case _ => () }
+    scala.util
+      .Try {
+        val bb = java.nio.ByteBuffer.allocate(28 + count * 16)
+        bb.putInt(UiSidecarMagic)
+        bb.putInt(UiSidecarVersion)
+        bb.putLong(fileSize)
+        bb.putLong(fileMtime)
+        bb.putInt(count)
+        var i = 0
+        while i < count do
+          bb.putLong(starts(i))
+          bb.putLong(ends(i))
+          i += 1
+        val tmp =
+          idxPath.resolveSibling(idxPath.getFileName.toString + s".tmp-${java.util.UUID.randomUUID().toString.take(8)}")
+        java.nio.file.Files.write(tmp, bb.array())
+        java.nio.file.Files.move(
+          tmp,
+          idxPath,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE
+        )
+      }
+      .recover { case _ => () }
 
   private def loadUiPageFromSidecar(
     id: String,
@@ -2930,18 +2955,23 @@ class SessionStore(
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
     uiCacheState.get.flatMap { st =>
       if st.isUnconfirmedCorrupt(id) then
-        IO.raiseError(SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined without shadow recovery"))
+        IO.raiseError(
+          SessionStore.HistoryReadUnconfirmedException(id, "corrupt ui.json quarantined without shadow recovery")
+        )
       else
         IO.blocking {
           val f = uiFile(id)
           if !os.exists(f) then
             if hasQuarantinedUiFile(id) then
-              Left(SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence"))
+              Left(
+                SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence")
+              )
             else Right(Some((Nil, 0, 0, false)))
           else
             scala.util.Try {
               val nioPath = f.toNIO
-              val attrs = java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
+              val attrs =
+                java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
               val fSize = attrs.size()
               val fMtime = attrs.lastModifiedTime().toMillis
               val idxPath = uiIdxFile(id).toNIO
@@ -2991,9 +3021,12 @@ class SessionStore(
                               case Some(c) if (rawEnd - rawOffset) > 1 =>
                                 val projected = msg match
                                   case u: UiMessage.User if u.fileChanges.isDefined =>
-                                    u.copy(fileChanges = u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary))
+                                    u.copy(fileChanges =
+                                      u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary)
+                                    )
                                   case other => other
-                                val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                                val sz =
+                                  projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
                                 if i == rawEnd - 1 || bytes + sz <= c then
                                   bytes += sz
                                   acc = msg :: acc
@@ -3138,27 +3171,30 @@ class SessionStore(
         case ask: UiMessage.Ask => ("ask", s"${ask.question} ${ask.answer}", ask.timestamp)
         case ask: UiMessage.AskUser => ("askUser", ask.items.map(_.noSpaces).mkString(" "), 0L)
         case perm: UiMessage.AskPermission => ("askPermission", perm.toolName, 0L)
-        case card: UiMessage.McpCard => ("mcpCard", s"${card.toolName} ${card.resultSummary.getOrElse("")}", card.createdAtMs)
+        case card: UiMessage.McpCard =>
+          ("mcpCard", s"${card.toolName} ${card.resultSummary.getOrElse("")}", card.createdAtMs)
       val roleOk = role.forall(r => r == mRole || (r == "assistant" && mRole == "ai"))
       val tsOk = !requireTs || ts.exists(t => t > 0L && mTs == t)
       val textOk = normPrefix.forall(p => mText.contains(p))
       roleOk && tsOk && textOk
 
-    loadHistoryMessagesStrict(sessionId).map { all =>
-      val total = all.size
-      val idxByTs =
-        if ts.exists(_ > 0L) then
-          val i = all.lastIndexWhere(m => msgMatches(m, requireTs = true))
-          if i >= 0 then Some(i) else None
-        else None
-      val idx = idxByTs.orElse {
-        if normPrefix.isDefined then
-          val i = all.lastIndexWhere(m => msgMatches(m, requireTs = false))
-          if i >= 0 then Some(i) else None
-        else None
+    loadHistoryMessagesStrict(sessionId)
+      .map { all =>
+        val total = all.size
+        val idxByTs =
+          if ts.exists(_ > 0L) then
+            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = true))
+            if i >= 0 then Some(i) else None
+          else None
+        val idx = idxByTs.orElse {
+          if normPrefix.isDefined then
+            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = false))
+            if i >= 0 then Some(i) else None
+          else None
+        }
+        idx.map(i => (i, total))
       }
-      idx.map(i => (i, total))
-    }.handleErrorWith(_ => IO.pure(None))
+      .handleErrorWith(_ => IO.pure(None))
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand

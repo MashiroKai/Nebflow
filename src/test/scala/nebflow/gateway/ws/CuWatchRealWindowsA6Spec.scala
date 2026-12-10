@@ -116,13 +116,12 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
       sessions = GatewaySessionStore.unsafeCreate()
       auth <- sessions.create("fixture-owner", "local-ticket", "fixture")
       mcp <- nebflow.core.mcp.McpManager.create
-      staticRoutes = HttpRoutes.of[IO] {
-        case req @ GET -> path =>
-          val rel = path.segments.map(_.encoded).mkString("/")
-          val file = (wtRoot / os.RelPath(rel)).toNIO
-          if java.nio.file.Files.isRegularFile(file) then
-            StaticFile.fromPath(fs2.io.file.Path.fromNioPath(file), Some(req)).getOrElseF(NotFound())
-          else NotFound()
+      staticRoutes = HttpRoutes.of[IO] { case req @ GET -> path =>
+        val rel = path.segments.map(_.encoded).mkString("/")
+        val file = (wtRoot / os.RelPath(rel)).toNIO
+        if java.nio.file.Files.isRegularFile(file) then
+          StaticFile.fromPath(fs2.io.file.Path.fromNioPath(file), Some(req)).getOrElseF(NotFound())
+        else NotFound()
       }
       runner = EmberServerBuilder
         .default[IO]
@@ -246,7 +245,8 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
             .redirectErrorStream(true)
             .start()
           val outBuf = new StringBuilder
-          val reader = new java.io.BufferedReader(new java.io.InputStreamReader(proc.getInputStream, StandardCharsets.UTF_8))
+          val reader =
+            new java.io.BufferedReader(new java.io.InputStreamReader(proc.getInputStream, StandardCharsets.UTF_8))
 
           def waitForMarker(marker: String): Unit =
             val deadline = System.currentTimeMillis() + 30000L
@@ -283,7 +283,10 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
           val r = (rgb >> 16) & 0xff
           val g = (rgb >> 8) & 0xff
           val b = rgb & 0xff
-          assert(b > r + 40, s"Expected Window A blue pixel (b > r + 40) at ($cx,$cy), got RGB=($r,$g,$b) — possible Window B leak!")
+          assert(
+            b > r + 40,
+            s"Expected Window A blue pixel (b > r + 40) at ($cx,$cy), got RGB=($r,$g,$b) — possible Window B leak!"
+          )
         }.timeout(90.seconds)
       }
     yield ()).guarantee(IO {

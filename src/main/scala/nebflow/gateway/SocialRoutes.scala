@@ -366,7 +366,10 @@ private[gateway] object SocialRoutes:
         withAuth(req) {
           req.as[Json].flatMap { body =>
             val cur = body.hcursor
-            (cur.downField("key").as[String].toOption.map(_.trim).filter(_.nonEmpty), cur.downField("pinned").as[Boolean].toOption) match
+            (
+              cur.downField("key").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+              cur.downField("pinned").as[Boolean].toOption
+            ) match
               case (Some(itemKey), Some(pinned)) =>
                 ConvPinnedStore.setPinned(itemKey, pinned) *> Ok(ApiJson.ok)
               case _ =>
@@ -573,7 +576,10 @@ private[gateway] object SocialRoutes:
                     case Left(err) if err.contains("SOCIAL_STORE_") =>
                       io.circe.parser.parse(err) match
                         case Right(j) => InternalServerError(j)
-                        case Left(_)  => InternalServerError(Json.obj("error" -> "SOCIAL_STORE_CORRUPT".asJson, "message" -> err.asJson))
+                        case Left(_) =>
+                          InternalServerError(
+                            Json.obj("error" -> "SOCIAL_STORE_CORRUPT".asJson, "message" -> err.asJson)
+                          )
                     case Left(err) => friendErr(err)
                     case Right(result) =>
                       Ok(
@@ -632,8 +638,9 @@ private[gateway] object SocialRoutes:
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
               fs.deleteConversationHistory(conversationId).flatMap {
-                case Left(err)      => InternalServerError(err.asStructuredJson)
-                case Right(deleted) => Ok(Json.obj("deleted" -> deleted.asJson, "conversationId" -> conversationId.asJson))
+                case Left(err) => InternalServerError(err.asStructuredJson)
+                case Right(deleted) =>
+                  Ok(Json.obj("deleted" -> deleted.asJson, "conversationId" -> conversationId.asJson))
               }
         }
 
@@ -645,7 +652,7 @@ private[gateway] object SocialRoutes:
             case Some(fs) =>
               fs.vacuumHistoryStore().flatMap {
                 case Left(err) => InternalServerError(err.asStructuredJson)
-                case Right(_)  => Ok(Json.obj("ok" -> true.asJson))
+                case Right(_) => Ok(Json.obj("ok" -> true.asJson))
               }
         }
 
@@ -669,48 +676,49 @@ private[gateway] object SocialRoutes:
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
-              IO.blocking(nebflow.neblink.social.SocialMediaMirror.findMirroredFile(fs.historyStore.currentMediaDir, attachmentId))
-                .flatMap {
-                  case Some(localFile) =>
-                    IO.blocking(os.read.bytes(localFile)).flatMap { bytes =>
-                      val sha = nebflow.neblink.social.SocialMediaMirror.sha256Hex(bytes)
-                      val attHeaders = Headers(
-                        Header.Raw(CIString("Content-Type"), "application/octet-stream"),
-                        Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
-                        Header.Raw(CIString("X-Attachment-Sha256"), sha)
-                      )
-                      IO.pure(
-                        Response[IO](Status.Ok)
-                          .withEntity(fs2.Stream.emits(bytes).covary[IO])
-                          .withHeaders(attHeaders)
-                      )
-                    }
-                  case None =>
-                    fs.downloadAttachment(attachmentId).flatMap {
-                      case Left(err) => friendErr(err)
-                      case Right(fetch) =>
-                        fetch.status match
-                          case 200 =>
-                            val attHeaders = Headers(
-                              List(
-                                Some(Header.Raw(CIString("Content-Type"), "application/octet-stream")),
-                                Some(Header.Raw(CIString("Cache-Control"), "private, max-age=300")),
-                                fetch.contentDisposition.map(d => Header.Raw(CIString("Content-Disposition"), d)),
-                                fetch.sha256Header.map(h => Header.Raw(CIString("X-Attachment-Sha256"), h))
-                              ).flatten
-                            )
-                            IO.pure(
-                              Response[IO](Status.Ok)
-                                .withEntity(fs2.Stream.emits(fetch.bytes).covary[IO])
-                                .withHeaders(attHeaders)
-                            )
-                          case 410 => Gone(Json.obj("error" -> "attachment_expired".asJson))
-                          case 404 => NotFound(Json.obj("error" -> "attachment_not_found".asJson))
-                          case 403 => Forbidden(Json.obj("error" -> "not_friends".asJson))
-                          case other =>
-                            BadGateway(Json.obj("error" -> s"attachment download failed upstream: HTTP $other".asJson))
-                    }
-                }
+              IO.blocking(
+                nebflow.neblink.social.SocialMediaMirror.findMirroredFile(fs.historyStore.currentMediaDir, attachmentId)
+              ).flatMap {
+                case Some(localFile) =>
+                  IO.blocking(os.read.bytes(localFile)).flatMap { bytes =>
+                    val sha = nebflow.neblink.social.SocialMediaMirror.sha256Hex(bytes)
+                    val attHeaders = Headers(
+                      Header.Raw(CIString("Content-Type"), "application/octet-stream"),
+                      Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
+                      Header.Raw(CIString("X-Attachment-Sha256"), sha)
+                    )
+                    IO.pure(
+                      Response[IO](Status.Ok)
+                        .withEntity(fs2.Stream.emits(bytes).covary[IO])
+                        .withHeaders(attHeaders)
+                    )
+                  }
+                case None =>
+                  fs.downloadAttachment(attachmentId).flatMap {
+                    case Left(err) => friendErr(err)
+                    case Right(fetch) =>
+                      fetch.status match
+                        case 200 =>
+                          val attHeaders = Headers(
+                            List(
+                              Some(Header.Raw(CIString("Content-Type"), "application/octet-stream")),
+                              Some(Header.Raw(CIString("Cache-Control"), "private, max-age=300")),
+                              fetch.contentDisposition.map(d => Header.Raw(CIString("Content-Disposition"), d)),
+                              fetch.sha256Header.map(h => Header.Raw(CIString("X-Attachment-Sha256"), h))
+                            ).flatten
+                          )
+                          IO.pure(
+                            Response[IO](Status.Ok)
+                              .withEntity(fs2.Stream.emits(fetch.bytes).covary[IO])
+                              .withHeaders(attHeaders)
+                          )
+                        case 410 => Gone(Json.obj("error" -> "attachment_expired".asJson))
+                        case 404 => NotFound(Json.obj("error" -> "attachment_not_found".asJson))
+                        case 403 => Forbidden(Json.obj("error" -> "not_friends".asJson))
+                        case other =>
+                          BadGateway(Json.obj("error" -> s"attachment download failed upstream: HTTP $other".asJson))
+                  }
+              }
         }
 
       /**

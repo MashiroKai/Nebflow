@@ -583,7 +583,9 @@ class ManualRevivalSpec extends FunSuite:
     }
   }
 
-  test("manual recovery refuses missing history (RECOVERY_UNVERIFIED) and rolls back unknown tool outcome to checkpoint") {
+  test(
+    "manual recovery refuses missing history (RECOVERY_UNVERIFIED) and rolls back unknown tool outcome to checkpoint"
+  ) {
     withFx("unverified-context", verifiedLegacy = true) { fx =>
       val id = "delegate-unverified-context"
       for

@@ -152,10 +152,12 @@ private[nebflow] object WsAskHandlers:
       registry.get(sid) match
         case None => IO.pure(None)
         case Some(rec) =>
-          Deferred[IO, AgentCommand.AskActorStatus].flatMap { d =>
-            (rec.ref ! AgentCommand.QueryAskStatus(d)) *>
-              d.get.map(Some(_)).timeoutTo(1500.millis, IO.pure(fallbackStatusFromRegistry(rec)))
-          }.handleError(_ => fallbackStatusFromRegistry(rec))
+          Deferred[IO, AgentCommand.AskActorStatus]
+            .flatMap { d =>
+              (rec.ref ! AgentCommand.QueryAskStatus(d)) *>
+                d.get.map(Some(_)).timeoutTo(1500.millis, IO.pure(fallbackStatusFromRegistry(rec)))
+            }
+            .handleError(_ => fallbackStatusFromRegistry(rec))
     }
 
   private[nebflow] def resolveAskStatus(
@@ -361,7 +363,9 @@ private[nebflow] object WsAskHandlers:
                 .assembleIfDue(sid, freshBinding)
                 .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal,问答继续): ${e.getMessage}"))
               msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
-              projRes <- AskSessions.resolveProjectBotsForFile(canonical).handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
+              projRes <- AskSessions
+                .resolveProjectBotsForFile(canonical)
+                .handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
               statusSnap <- resolveAskStatus(ctx, svc, sid, None)
               _ <- send(
                 wsSend,

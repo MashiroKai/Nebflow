@@ -24,13 +24,33 @@ class StructuredMemoryPhase2Spec extends FunSuite:
   test("VisibleMessageFilter keeps user + <report> blocks, strips <system-reminder>, redacts credentials"):
     val msgs = List(
       Message(MessageRole.System, Left("system prompt"), timestamp = T0),
-      Message(MessageRole.User, Left("<system-reminder>internal</system-reminder>\nPlease check task #3988 with sk-1234567890abcdefghijklmnop"), timestamp = T0 + 1000, messageId = Some("u-1")),
-      Message(MessageRole.User, Left("mail payload"), timestamp = T0 + 2000, source = Some("mail"), messageId = Some("u-mail")),
-      Message(MessageRole.Assistant, Right(List(
-        ContentBlock.Thinking("hidden reasoning"),
-        ContentBlock.ToolUse("t1", "Bash", JsonObject.empty),
-        ContentBlock.Text("draft noise outside report\n<report>Task #3988 phase moved to design-review.</report>\nmore draft")
-      )), timestamp = T0 + 3000, messageId = Some("a-1"))
+      Message(
+        MessageRole.User,
+        Left("<system-reminder>internal</system-reminder>\nPlease check task #3988 with sk-1234567890abcdefghijklmnop"),
+        timestamp = T0 + 1000,
+        messageId = Some("u-1")
+      ),
+      Message(
+        MessageRole.User,
+        Left("mail payload"),
+        timestamp = T0 + 2000,
+        source = Some("mail"),
+        messageId = Some("u-mail")
+      ),
+      Message(
+        MessageRole.Assistant,
+        Right(
+          List(
+            ContentBlock.Thinking("hidden reasoning"),
+            ContentBlock.ToolUse("t1", "Bash", JsonObject.empty),
+            ContentBlock.Text(
+              "draft noise outside report\n<report>Task #3988 phase moved to design-review.</report>\nmore draft"
+            )
+          )
+        ),
+        timestamp = T0 + 3000,
+        messageId = Some("a-1")
+      )
     )
     val envs = VisibleMessageFilter.filter(msgs, Some("sess-1"))
     assertEquals(envs.map(_.sourceMsgId), List("u-1", "a-1"))
@@ -191,33 +211,42 @@ class StructuredMemoryPhase2Spec extends FunSuite:
     assert(forbidden.left.toOption.get.message.contains("STRUCTURED_MEMORY_SEARCH_FORBIDDEN"))
 
     // Fresh query (within 7 days)
-    val freshOut = StructuredMemorySearchTool.executeSearch(
-      tmpRoot,
-      JsonObject("entityId" -> "3988".asJson, "includeEvents" -> true.asJson),
-      nowMs = T0 + 2L * 86400000L
-    ).toOption.get
+    val freshOut = StructuredMemorySearchTool
+      .executeSearch(
+        tmpRoot,
+        JsonObject("entityId" -> "3988".asJson, "includeEvents" -> true.asJson),
+        nowMs = T0 + 2L * 86400000L
+      )
+      .toOption
+      .get
     val freshJson = parse(freshOut).toOption.get.hcursor
     assertEquals(freshJson.get[Int]("count").toOption, Some(1))
     assertEquals(freshJson.get[Boolean]("staleOnly").toOption, Some(false))
     assertEquals(freshJson.downField("evolutionEvents").values.map(_.size), Some(1))
 
     // Stale query (> 7 days) -> still returns stale hit with stale=true
-    val staleOut = StructuredMemorySearchTool.executeSearch(
-      tmpRoot,
-      JsonObject("entityId" -> "3988".asJson),
-      nowMs = T0 + 10L * 86400000L
-    ).toOption.get
+    val staleOut = StructuredMemorySearchTool
+      .executeSearch(
+        tmpRoot,
+        JsonObject("entityId" -> "3988".asJson),
+        nowMs = T0 + 10L * 86400000L
+      )
+      .toOption
+      .get
     val staleJson = parse(staleOut).toOption.get.hcursor
     assertEquals(staleJson.get[Boolean]("staleOnly").toOption, Some(true))
     assertEquals(staleJson.downField("hits").downArray.get[Boolean]("stale").toOption, Some(true))
 
     // MemoryLookup -> Supersedes
-    val lookupOut = MemoryLookupTool.execute(
-      tmpRoot,
-      JsonObject("taskIds" -> Json.arr("3988".asJson)),
-      ledgerLookup = id => Some(MemoryLookupTool.TaskSnapshot(id, "Memory Phase 2", Some("impl"), None, None)),
-      nowMs = T0 + 1000L
-    ).toOption.get
+    val lookupOut = MemoryLookupTool
+      .execute(
+        tmpRoot,
+        JsonObject("taskIds" -> Json.arr("3988".asJson)),
+        ledgerLookup = id => Some(MemoryLookupTool.TaskSnapshot(id, "Memory Phase 2", Some("impl"), None, None)),
+        nowMs = T0 + 1000L
+      )
+      .toOption
+      .get
     assertEquals(lookupOut.reinjectedFactIds.size, 1)
     val oldId = lookupOut.reinjectedFactIds.head
 
@@ -240,7 +269,16 @@ class StructuredMemoryPhase2Spec extends FunSuite:
       "unlinkedMentions" -> Json.arr(),
       "proposedCases" -> Json.arr()
     )
-    val r2 = MemoryCommitTool.execute(tmpRoot, wk2, Some("sess-1"), commit2, envs2, lookupOut.reinjectedFactIds, lookupOut.reinjectedFactClaims, taskExists = _ == "3988")
+    val r2 = MemoryCommitTool.execute(
+      tmpRoot,
+      wk2,
+      Some("sess-1"),
+      commit2,
+      envs2,
+      lookupOut.reinjectedFactIds,
+      lookupOut.reinjectedFactClaims,
+      taskExists = _ == "3988"
+    )
     assertEquals(r2.toOption.get.report.supersededFacts, 1)
     assertEquals(r2.toOption.get.report.insertedFacts, 1)
 

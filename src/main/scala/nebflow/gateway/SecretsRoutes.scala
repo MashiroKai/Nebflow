@@ -83,14 +83,19 @@ private[gateway] object SecretsRoutes:
       rawScope.map(nebflow.core.secrets.SecretsCatalog.normalizeScope) match
         case Some(nebflow.core.secrets.SecretsCatalog.ScopeDevice) =>
           val fallbackName = nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
-          val devId = rawDeviceId.filter(_.nonEmpty).orElse(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly).orElse(Some(fallbackName))
+          val devId = rawDeviceId
+            .filter(_.nonEmpty)
+            .orElse(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
+            .orElse(Some(fallbackName))
           val devName = rawDeviceName.filter(_.nonEmpty).orElse(Some(fallbackName))
           (Some(nebflow.core.secrets.SecretsCatalog.ScopeDevice), devId, devName)
         case Some(other) => (Some(other), None, None)
         case None => (None, None, None)
 
     def secretsMetadataBody(req: Request[IO])(
-      f: (Option[String], Option[String], List[String], Option[String], Option[String], Option[String]) => IO[Response[IO]]
+      f: (Option[String], Option[String], List[String], Option[String], Option[String], Option[String]) => IO[
+        Response[IO]
+      ]
     ): IO[Response[IO]] =
       val shapeReason =
         "request body must be a JSON object carrying 'variableName', 'description' and 'tags'"

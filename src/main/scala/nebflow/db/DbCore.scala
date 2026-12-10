@@ -115,8 +115,7 @@ object Db:
           val recoveredNext = math.max(1L, math.max(existingNextOpt.getOrElse(0L), maxExistingSeq + 1L))
           WriteFace.writeFiveStepText(counterFile, SeqCounter.encode(recoveredNext))
           Right(recoveredNext)
-        catch
-          case e: Throwable => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+        catch case e: Throwable => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
         finally lock.release()
 
   private def scanMaxExistingSeq(dbRoot: Path): Long =

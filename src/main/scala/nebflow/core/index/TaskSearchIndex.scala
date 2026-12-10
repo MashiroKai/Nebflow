@@ -147,13 +147,16 @@ object TaskSearchIndex:
         .groupBy(_.taskId.get)
         .map { case (t, rs) => t -> rs.maxBy(_.createdAt) }
 
-    val queueRoots = delegates.flatMap(_.projectWorkspace).map(_.trim).filter(_.nonEmpty).distinct.map(java.nio.file.Path.of(_))
+    val queueRoots =
+      delegates.flatMap(_.projectWorkspace).map(_.trim).filter(_.nonEmpty).distinct.map(java.nio.file.Path.of(_))
     val bindingsByTask: Map[String, nebflow.core.project.ChangeQueueModels.TaskBinding] =
-      queueRoots.flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listBindings()).getOrElse(Nil))
+      queueRoots
+        .flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listBindings()).getOrElse(Nil))
         .map(b => b.taskId -> b)
         .toMap
     val latestChangeByTask: Map[String, nebflow.core.project.ChangeQueueModels.ChangeRequest] =
-      queueRoots.flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listChanges()).getOrElse(Nil))
+      queueRoots
+        .flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listChanges()).getOrElse(Nil))
         .groupBy(_.taskId)
         .view
         .mapValues(_.maxBy(_.updatedAt))
@@ -166,8 +169,18 @@ object TaskSearchIndex:
       val taskBinding = bindingsByTask.get(e.id)
       val latestChange = latestChangeByTask.get(e.id)
       val resolvedBranch = e.branch.orElse(taskBinding.map(_.sourceBranch).filter(_.nonEmpty))
-      val resolvedWt = e.worktree.orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty))))
-      val metaParts = List(e.project, e.phase, e.assignee, e.blocker, resolvedBranch, resolvedWt, e.commit, latestChange.map(_.changeId)).flatten
+      val resolvedWt =
+        e.worktree.orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty))))
+      val metaParts = List(
+        e.project,
+        e.phase,
+        e.assignee,
+        e.blocker,
+        resolvedBranch,
+        resolvedWt,
+        e.commit,
+        latestChange.map(_.changeId)
+      ).flatten
       val text = (List(e.title) ++ metaParts ++ List(noteText).filter(_.nonEmpty)).mkString("\n")
       IndexEntry(
         entryId = s"${VectorStore.TaskKind}:${e.id}",
@@ -217,7 +230,10 @@ object TaskSearchIndex:
         dueTime = linked.flatMap(_.dueTime),
         importance = linked.flatMap(_.importance),
         branch = linked.flatMap(_.branch).orElse(d.branch).orElse(taskBinding.map(_.sourceBranch).filter(_.nonEmpty)),
-        worktree = linked.flatMap(_.worktree).orElse(d.worktree).orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty)))),
+        worktree = linked
+          .flatMap(_.worktree)
+          .orElse(d.worktree)
+          .orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty)))),
         commit = linked.flatMap(_.commit).orElse(d.baseSha),
         lastEvidenceAt = linked.flatMap(_.lastEvidenceAt),
         changeId = latestChange.map(_.changeId),

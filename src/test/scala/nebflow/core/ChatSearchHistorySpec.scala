@@ -195,7 +195,8 @@ class ChatSearchHistorySpec extends FunSuite:
       assertEquals(bAll.hits.map(_.sid).toSet, Set(botB))
       assertEquals(bAll.total, 2)
 
-      val bKw = RecallEngine.queryChatSearch(root, q = "Alpha专属", kinds = List("message"), sid = Some(botB)).toOption.get
+      val bKw =
+        RecallEngine.queryChatSearch(root, q = "Alpha专属", kinds = List("message"), sid = Some(botB)).toOption.get
       assertEquals(bKw.hits, Nil)
 
       val bMedia = RecallEngine.queryChatSearch(root, q = "", kinds = List("media"), sid = Some(botB)).toOption.get
@@ -210,7 +211,10 @@ class ChatSearchHistorySpec extends FunSuite:
       assertEquals(bLinks.hits.map(_.sid), List(botB))
       assert(bLinks.hits.exists(_.snippet.contains("https://beta.example.com/doc")))
 
-      val bDay1 = RecallEngine.queryChatSearch(root, q = "", kinds = List("message"), sid = Some(botB), until = Some(tsDay1)).toOption.get
+      val bDay1 = RecallEngine
+        .queryChatSearch(root, q = "", kinds = List("message"), sid = Some(botB), until = Some(tsDay1))
+        .toOption
+        .get
       assertEquals(bDay1.hits.length, 1)
       assertEquals(bDay1.hits.head.ts, tsDay1)
 
@@ -232,7 +236,8 @@ class ChatSearchHistorySpec extends FunSuite:
         sessions / s"$tempC.json",
         s"""[{"role":"user","content":"Temp专属暗号 https://temp.example.com/tool [用户附加图片: /tmp/temp-shot.jpg]","timestamp":$tsDay2},{"role":"assistant","content":"实时新增Temp回复","timestamp":$tsNew}]"""
       )
-      val cLive = RecallEngine.queryChatSearch(root, q = "实时新增Temp回复", kinds = List("message"), sid = Some(tempC)).toOption.get
+      val cLive =
+        RecallEngine.queryChatSearch(root, q = "实时新增Temp回复", kinds = List("message"), sid = Some(tempC)).toOption.get
       assertEquals(cLive.hits.length, 1)
       assertEquals(cLive.hits.head.sid, tempC)
     }

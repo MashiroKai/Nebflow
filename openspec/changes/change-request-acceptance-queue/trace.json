@@ -1,98 +1,87 @@
 {
+  "version": 1,
   "change": "change-request-acceptance-queue",
-  "scenarios": [
+  "mappings": [
     {
-      "id": "GIT-HANDOFF-01",
-      "requirement": "Panel and handoff requests enqueue without mutating refs",
+      "requirement": "CRAQ-REQ-001",
+      "scenario": "CRAQ-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
         "src/main/scala/nebflow/gateway/ProjectsRoutes.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "SI-02-SI-03-IDEMPOTENCY",
-      "requirement": "TaskBinding reuse and idempotent ChangeRevision submission",
-      "implementation": [
-        "src/main/scala/nebflow/core/project/ChangeQueueModels.scala",
-        "src/main/scala/nebflow/core/project/ChangeQueueStore.scala",
-        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
-      ],
-      "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
-      ]
-    },
-    {
-      "id": "F09-CHECKED-OUT-TARGET",
-      "requirement": "Primary checkout holding feat/base blocks live landing without touching WIP",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-002",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F04-TARGET-DRIFT",
-      "requirement": "Target drift or post-approval revision invalidates candidate M and approval",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-003",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F02-F03-STALE-ROUND",
-      "requirement": "Expired round lease and superseded revision ignore late worker results",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-004",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F07-CRASH-RECOVERY",
-      "requirement": "Durable LandIntent reconciles before/after update-ref crash at-most-once",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-005",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeQueueStore.scala",
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F06-SPEC-WEAKENING",
-      "requirement": "Spec weakening guard blocks removed/skipped assertions and missing provenance",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-006",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F10-RECLAIM-ORTHOGONAL",
-      "requirement": "Orthogonal CleanupJob retries idempotently and rejects reused worktree paths",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-007",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     },
     {
-      "id": "F11-CACHE-ISOLATION",
-      "requirement": "Per-worktree cache isolation prevents cross-worktree corruption",
+      "requirement": "CRAQ-REQ-002",
+      "scenario": "CRAQ-SCN-008",
       "implementation": [
         "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
       ],
       "tests": [
-        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+        {"path": "src/test/scala/nebflow/core/project/ChangeAcceptanceEngineSpec.scala", "name": "ChangeAcceptanceEngineSpec"}
       ]
     }
   ]

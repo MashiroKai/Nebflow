@@ -1,9 +1,9 @@
 package nebflow.core.project
 
-import ChangeQueueModels.*
 import io.circe.*
 import io.circe.parser.decode
 import io.circe.syntax.*
+import nebflow.core.project.ChangeQueueModels.*
 
 import java.nio.channels.{FileChannel, FileLock, OverlappingFileLockException}
 import java.nio.charset.StandardCharsets
@@ -11,6 +11,7 @@ import java.nio.file.{Files, Path, StandardCopyOption, StandardOpenOption}
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
+
 import scala.util.Try
 
 final class ChangeQueueStore(val root: Path):

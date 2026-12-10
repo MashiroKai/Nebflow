@@ -7,16 +7,19 @@ import java.security.MessageDigest
 import java.util.Locale
 
 sealed trait MirrorOutcome
+
 object MirrorOutcome:
   final case class Mirrored(localPath: String, sha256: String) extends MirrorOutcome
   final case class Placeholder(reason: String) extends MirrorOutcome
 
 sealed trait LocalMediaStatus
+
 object LocalMediaStatus:
   final case class Available(localPath: os.Path) extends LocalMediaStatus
   final case class Missing(reason: String) extends LocalMediaStatus
 
 object SocialMediaMirror:
+
   def sha256Hex(bytes: Array[Byte]): String =
     val md = MessageDigest.getInstance("SHA-256")
     md.digest(bytes).map("%02x".format(_)).mkString
@@ -51,8 +54,7 @@ object SocialMediaMirror:
       else
         val dest = targetPath(mediaRoot, conversationId, attachmentId, name)
         os.makeDir.all(dest / os.up)
-        try
-          os.move(sourcePath, dest, replaceExisting = true)
+        try os.move(sourcePath, dest, replaceExisting = true)
         catch
           case _: Throwable =>
             val tmp = dest / os.up / s".${dest.last}.tmp"
@@ -71,14 +73,16 @@ object SocialMediaMirror:
     val dest = targetPath(mediaRoot, conversationId, att.id, att.name)
     val expectedSha = Option(att.sha256).map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty)
 
-    val checkExisting = IO.blocking {
-      if os.isFile(dest) then
-        val actual = sha256Hex(os.read.bytes(dest))
-        expectedSha match
-          case Some(exp) if !actual.equalsIgnoreCase(exp) => None
-          case _                                          => Some(MirrorOutcome.Mirrored(dest.toString, actual))
-      else None
-    }.handleError(_ => None)
+    val checkExisting = IO
+      .blocking {
+        if os.isFile(dest) then
+          val actual = sha256Hex(os.read.bytes(dest))
+          expectedSha match
+            case Some(exp) if !actual.equalsIgnoreCase(exp) => None
+            case _ => Some(MirrorOutcome.Mirrored(dest.toString, actual))
+        else None
+      }
+      .handleError(_ => None)
 
     checkExisting.flatMap {
       case Some(already) => IO.pure(already)

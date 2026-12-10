@@ -153,7 +153,17 @@ private[agent] trait AgentRegistryEmit:
                   currentToolDeadlineMs = 0L,
                   currentToolCallId = None
                 )
-            (m.updated(sid, phased.copy(status = status, lastActivityMs = now, modelSlot = if status == AgentStatus.Processing then modelSlot.orElse(phased.modelSlot) else None)), ())
+            (
+              m.updated(
+                sid,
+                phased.copy(
+                  status = status,
+                  lastActivityMs = now,
+                  modelSlot = if status == AgentStatus.Processing then modelSlot.orElse(phased.modelSlot) else None
+                )
+              ),
+              ()
+            )
           case None => (m, ())
       }
     }

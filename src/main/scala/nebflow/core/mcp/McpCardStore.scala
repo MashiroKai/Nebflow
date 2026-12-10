@@ -5,13 +5,14 @@ import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.*
 import io.circe.syntax.*
-import nebflow.core.{EventSink, SessionStorePort}
 import nebflow.core.tools.{ToolContext, ToolError}
+import nebflow.core.{EventSink, SessionStorePort}
 import nebflow.shared.{NebflowLogger, UiMessage}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.UUID
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 

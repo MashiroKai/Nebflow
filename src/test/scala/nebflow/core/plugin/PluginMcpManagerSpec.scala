@@ -110,7 +110,13 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
       .getOrElse("python3")
 
   private val goodPlugin = mkPlugin("echo-plugin", "srv", pythonCmd, List(serverFile.toString))
-  private val badPlugin = mkPlugin("bad-plugin", "srv", pythonCmd, List("-c", "import sys; print('startup fixture failed', file=sys.stderr); sys.exit(2)"))
+
+  private val badPlugin = mkPlugin(
+    "bad-plugin",
+    "srv",
+    pythonCmd,
+    List("-c", "import sys; print('startup fixture failed', file=sys.stderr); sys.exit(2)")
+  )
 
   // Engine IDs are static labels, not revocable manager handles: session lifetime is the
   // authority boundary. Releasing an engine-only session must not interrupt later MCP cleanup.
@@ -230,7 +236,10 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
       assert(firstError.contains("startup fixture failed"), s"error must include stderr tail, got: $firstError")
       assert(!firstError.contains("Advice:"), s"first failure should not advise repeat handling, got: $firstError")
       val secondError = second.swap.toOption.getOrElse(fail(s"bad command must fail the acquire, got $second"))
-      assert(secondError.contains("do not retry unchanged"), s"repeat failure must recommend not retrying: $secondError")
+      assert(
+        secondError.contains("do not retry unchanged"),
+        s"repeat failure must recommend not retrying: $secondError"
+      )
       assert(!running.contains("plugin_bad-plugin_srv"), "failed server must leave no refcount residue")
   }
 

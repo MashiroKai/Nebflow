@@ -139,6 +139,10 @@ object FsOps:
         }
     else Nil
 
+  private def realOrCanonical(p: os.Path): String =
+    try p.wrapped.toRealPath().toString
+    catch case _: Exception => p.toIO.getCanonicalPath
+
   /**
    * Resolve + guard + perform one move (mirror of movePath's checks).
    * Returns Right(relative new path) on success; Left(error message) on any
@@ -150,9 +154,9 @@ object FsOps:
       // Empty targetDir = move to the project root itself (resolvePath("")
       // semantics are os-lib-version-sensitive — be explicit).
       val targetBase = if targetDir.isEmpty then root else PathUtil.resolvePath(targetDir, root)
-      val canonicalBase = basePath.toIO.getCanonicalPath
-      val canonicalTarget = targetBase.toIO.getCanonicalPath
-      val canonicalRoot = root.toIO.getCanonicalPath
+      val canonicalBase = realOrCanonical(basePath)
+      val canonicalTarget = realOrCanonical(targetBase)
+      val canonicalRoot = realOrCanonical(root)
       // Source and target must both stay inside the project root.
       if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
       else if !isUnderRoot(canonicalTarget, canonicalRoot) then Left("target directory outside project root")

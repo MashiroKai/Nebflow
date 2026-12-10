@@ -319,7 +319,10 @@ class KernelChildSpawnGateSpec extends CatsEffectSuite:
       "the synchronous blocking worker def passes (Author ruling 3)"
     )
     List(" nebflow", "subagent ", "Subagent", "subagent-x", "", "nebflow").foreach { n =>
-      assert(!KernelChildSpawnGate.readOnlyReconExempt(n), s"'$n' must NOT be exempt (only exact builtin leaf names are)")
+      assert(
+        !KernelChildSpawnGate.readOnlyReconExempt(n),
+        s"'$n' must NOT be exempt (only exact builtin leaf names are)"
+      )
     }
   }
 

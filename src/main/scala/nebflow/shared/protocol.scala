@@ -696,11 +696,13 @@ object UiMessage:
         if m.midTurn.contains(true) then withSchedule.deepMerge(Json.obj("midTurn" -> true.asJson)) else withSchedule
       // ask-mail 批（2026-11-16）：ask 会话的 Mail 续聊地址——缺席即不落键
       // ⇒ 非 ask 行与旧字节形态逐字相同。
-      val withAskAddress = m.askAddress.fold(withMidTurn)(a => withMidTurn.deepMerge(Json.obj("askAddress" -> a.asJson)))
+      val withAskAddress =
+        m.askAddress.fold(withMidTurn)(a => withMidTurn.deepMerge(Json.obj("askAddress" -> a.asJson)))
       // Mail 根收件串显修复批（2026-12-01，裁定 A）：根收件镜像标记——唯一写者 =
       // InjectedInboxMirror 镜像腿（非收件会话流的显示侧副本）。缺席即不落键
       // ⇒ root 自身行与全部旧行字节形态逐字不变。
-      val withMirrorOf = m.mirrorOf.fold(withAskAddress)(o => withAskAddress.deepMerge(Json.obj("mirrorOf" -> o.asJson)))
+      val withMirrorOf =
+        m.mirrorOf.fold(withAskAddress)(o => withAskAddress.deepMerge(Json.obj("mirrorOf" -> o.asJson)))
       m.mirror.fold(withMirrorOf)(k => withMirrorOf.deepMerge(Json.obj("mirror" -> k.asJson)))
     case m: Ai =>
       val base = Json.obj("type" -> "ai".asJson, "text" -> m.text.asJson)

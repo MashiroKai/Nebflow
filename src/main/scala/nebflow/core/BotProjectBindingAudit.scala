@@ -2,8 +2,8 @@ package nebflow.core
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Encoder, Json}
 import io.circe.syntax.*
+import io.circe.{Encoder, Json}
 import nebflow.core.project.{ProjectDef, ProjectRuntimeRegistry, ProjectStore}
 import nebflow.shared.NebflowLogger
 
@@ -23,6 +23,7 @@ object BotProjectBindingAudit:
   )
 
   object DanglingBinding:
+
     given Encoder[DanglingBinding] = Encoder.instance { d =>
       Json.obj(
         "botId" -> d.botId.asJson,
@@ -40,6 +41,7 @@ object BotProjectBindingAudit:
     def hasDangling: Boolean = dangling.nonEmpty
 
   object AuditReport:
+
     given Encoder[AuditReport] = Encoder.instance { r =>
       Json.obj(
         "scannedBots" -> r.scannedBots.asJson,
@@ -69,8 +71,7 @@ object BotProjectBindingAudit:
           case Some(p) =>
             mountedProjectIdsOrNames.foreach { mounted =>
               val isMounted = mounted.contains(p.name.trim) || mounted.contains(ProjectStore.effectiveId(p))
-              if !isMounted then
-                dangling += DanglingBinding(bot.id, bot.name, ref, "not_mounted")
+              if !isMounted then dangling += DanglingBinding(bot.id, bot.name, ref, "not_mounted")
             }
       }
     }
@@ -89,9 +90,8 @@ object BotProjectBindingAudit:
       allProjects <- ProjectStore.listAll()
       mountedOpt <-
         if includeUnmountedCheck then
-          ProjectRuntimeRegistry.all.map(rts =>
-            Some(rts.flatMap(rt => List(rt.project.name.trim, ProjectStore.effectiveId(rt.project))).toSet)
-          )
+          ProjectRuntimeRegistry.all
+            .map(rts => Some(rts.flatMap(rt => List(rt.project.name.trim, ProjectStore.effectiveId(rt.project))).toSet))
         else IO.pure(None)
       report = scan(bots, allProjects, mountedOpt)
       _ <-

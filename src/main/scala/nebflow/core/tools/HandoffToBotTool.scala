@@ -261,8 +261,7 @@ object HandoffToBotTool extends Tool:
           val partial = bots.filter(_.name.toLowerCase.contains(lower))
           if partial.size == 1 then IO.pure(Right(Right(partial.head)))
           else if partial.size > 1 then IO.pure(Right(Left(partial)))
-          else
-            IO.pure(Left(ToolError(s"HandoffToBot: target Bot '$tname' not found. (TARGET_BOT_NOT_FOUND)")))
+          else IO.pure(Left(ToolError(s"HandoffToBot: target Bot '$tname' not found. (TARGET_BOT_NOT_FOUND)")))
       case (None, None) =>
         val askSid = ctx.sessionId.filter(AskSessions.isAskSession)
         val projectBotsIo: IO[List[BotRecord]] = projectBotsOverride match
@@ -287,6 +286,7 @@ object HandoffToBotTool extends Tool:
         }
 
   enum SelectionOutcome:
+
     case Delivered(
       handoffId: String,
       selectedBotId: String,
@@ -294,6 +294,7 @@ object HandoffToBotTool extends Tool:
       deliveredAt: Long,
       receipt: Json
     )
+
     case AlreadyConsumed(
       handoffId: String,
       selectedBotId: Option[String],
@@ -319,8 +320,7 @@ object HandoffToBotTool extends Tool:
         val cur = json.hcursor
         val statusOk = cur.downField("status").as[String].toOption.contains("selection_required")
         if !statusOk then false
-        else if handoffId.trim.nonEmpty then
-          cur.downField("handoffId").as[String].toOption.contains(handoffId.trim)
+        else if handoffId.trim.nonEmpty then cur.downField("handoffId").as[String].toOption.contains(handoffId.trim)
         else !cur.downField("consumed").as[Boolean].getOrElse(false)
       }
 
@@ -395,7 +395,8 @@ object HandoffToBotTool extends Tool:
                           matchedJson.flatMap(_.hcursor.downField("contextRefs").as[List[Json]].toOption)
                         val rawTitle = storedTitle.getOrElse(taskTitle.trim)
                         val effTitle = if rawTitle.nonEmpty then rawTitle else "转交任务"
-                        val effDetail = storedDetail.getOrElse(if taskDetail.trim.nonEmpty then taskDetail.trim else effTitle)
+                        val effDetail =
+                          storedDetail.getOrElse(if taskDetail.trim.nonEmpty then taskDetail.trim else effTitle)
                         val effRefs = storedRefs.getOrElse(contextRefs)
                         val req = HandoffToBotPort.Request(
                           sourceSessionId = cleanSessionId,

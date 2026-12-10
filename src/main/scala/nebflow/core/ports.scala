@@ -362,8 +362,10 @@ trait FriendServicePort:
   def listGroups: IO[Either[String, List[GroupSummary]]]
   def sendGroupAsAgent(groupId: String, body: String): IO[Either[String, String]]
   def listFriends: IO[Either[String, FriendListResponse]]
+
   def listConversationEntries: IO[Either[String, List[SocialConversationEntry]]] =
     IO.pure(Left("Conversation listing unavailable"))
+
   def listMessagesWindow(
     conversationId: String,
     around: Option[Long] = None,
@@ -372,8 +374,10 @@ trait FriendServicePort:
     limit: Int = 50
   ): IO[Either[String, SocialMessageWindow]] =
     IO.pure(Left("Message window reading unavailable"))
+
   def searchSocialMessages(query: String, ids: List[String]): IO[Either[String, SocialSearchScanOutcome]] =
     IO.pure(Left("Social message search unavailable"))
+
   def searchSocialByScope(
     query: String,
     scope: String,

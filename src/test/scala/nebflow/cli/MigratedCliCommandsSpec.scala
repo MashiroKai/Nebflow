@@ -72,16 +72,32 @@ class MigratedCliCommandsSpec extends FunSuite:
       try
         val st = conn.createStatement()
         st.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        st.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, rel TEXT NOT NULL, abs_path TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', doc_type TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', mtime REAL NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0, UNIQUE(project, rel))")
-        st.execute("CREATE TABLE terms (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, anchor TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0, end_line INTEGER NOT NULL DEFAULT 0, definition TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'glossary', updated_at TEXT NOT NULL DEFAULT '', UNIQUE(doc_id, anchor))")
-        st.execute("CREATE TABLE term_aliases (term_id INTEGER NOT NULL, alias TEXT NOT NULL, alias_key TEXT NOT NULL, PRIMARY KEY(term_id, alias_key))")
-        st.execute("CREATE TABLE term_tags (term_id INTEGER NOT NULL, facet TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(term_id, facet, value))")
-        st.execute("CREATE TABLE term_refs (id INTEGER PRIMARY KEY AUTOINCREMENT, from_rel TEXT NOT NULL, line INTEGER NOT NULL DEFAULT 0, raw TEXT NOT NULL, term_id INTEGER, resolved INTEGER NOT NULL DEFAULT 0)")
+        st.execute(
+          "CREATE TABLE documents (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, rel TEXT NOT NULL, abs_path TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', doc_type TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', mtime REAL NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0, UNIQUE(project, rel))"
+        )
+        st.execute(
+          "CREATE TABLE terms (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, anchor TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0, end_line INTEGER NOT NULL DEFAULT 0, definition TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'glossary', updated_at TEXT NOT NULL DEFAULT '', UNIQUE(doc_id, anchor))"
+        )
+        st.execute(
+          "CREATE TABLE term_aliases (term_id INTEGER NOT NULL, alias TEXT NOT NULL, alias_key TEXT NOT NULL, PRIMARY KEY(term_id, alias_key))"
+        )
+        st.execute(
+          "CREATE TABLE term_tags (term_id INTEGER NOT NULL, facet TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(term_id, facet, value))"
+        )
+        st.execute(
+          "CREATE TABLE term_refs (id INTEGER PRIMARY KEY AUTOINCREMENT, from_rel TEXT NOT NULL, line INTEGER NOT NULL DEFAULT 0, raw TEXT NOT NULL, term_id INTEGER, resolved INTEGER NOT NULL DEFAULT 0)"
+        )
         st.execute("INSERT INTO meta VALUES ('schema_version', '1'), ('last_rebuild', '2026-12-10T00:00:00Z')")
-        st.execute("INSERT INTO documents(id, project, rel, abs_path, title, doc_type, status) VALUES (1, 'stand', 'arch.md', '/tmp/arch.md', 'Architecture', 'design', 'active')")
-        st.execute("INSERT INTO terms(id, doc_id, name, name_key, anchor, line, end_line, definition, source) VALUES (1, 1, 'Flow Map', 'flow map', 'flow-map', 10, 12, 'Directed task graph', 'glossary')")
+        st.execute(
+          "INSERT INTO documents(id, project, rel, abs_path, title, doc_type, status) VALUES (1, 'stand', 'arch.md', '/tmp/arch.md', 'Architecture', 'design', 'active')"
+        )
+        st.execute(
+          "INSERT INTO terms(id, doc_id, name, name_key, anchor, line, end_line, definition, source) VALUES (1, 1, 'Flow Map', 'flow map', 'flow-map', 10, 12, 'Directed task graph', 'glossary')"
+        )
         st.execute("INSERT INTO term_tags VALUES (1, 'project', 'stand')")
-        st.execute("INSERT INTO term_refs(from_rel, line, raw, term_id, resolved) VALUES ('arch.md', 20, 'Flow Map', 1, 1)")
+        st.execute(
+          "INSERT INTO term_refs(from_rel, line, raw, term_id, resolved) VALUES ('arch.md', 20, 'Flow Map', 1, 1)"
+        )
         st.close()
       finally conn.close()
 

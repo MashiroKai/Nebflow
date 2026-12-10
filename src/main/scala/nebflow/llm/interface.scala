@@ -875,7 +875,8 @@ object LlmInterface extends LlmRuntime:
                     .tryProviderWithFallback[AdapterResponse](
                       up,
                       candidate =>
-                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate, sessionThinkingOverride)
+                        val (cappedThinking, resolvedThinking) =
+                          prepareThinkingFor(req, candidate, sessionThinkingOverride)
                         // visionfix (甲): no pre-send rewriting. Images are sent
                         // verbatim on every candidate — whether the endpoint accepts
                         // them is decided by the provider, not by a local heuristic.
@@ -1334,7 +1335,8 @@ object LlmInterface extends LlmRuntime:
                                         // still bounds legacy / hand-edited values (its original
                                         // purpose: providers such as zhipu/glm crash when budget_tokens
                                         // exceeds their limit).
-                                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate, sessionThinkingOverride)
+                                        val (cappedThinking, resolvedThinking) =
+                                          prepareThinkingFor(req, candidate, sessionThinkingOverride)
                                         // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
                                         // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
                                         // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；

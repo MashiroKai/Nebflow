@@ -140,9 +140,18 @@ final class FriendService(
   private val remarkServerUnsupportedRef = Ref.unsafe[IO, Boolean](false)
   private val remarkUploadBusyRef = Ref.unsafe[IO, Boolean](false)
   private val CapabilityCacheTtlMs = 300_000L
-  private val capabilityCache = new java.util.concurrent.ConcurrentHashMap[(Int, String), (AttachmentCapability.Supported, Long)]()
-  private val capabilityInFlight = new java.util.concurrent.ConcurrentHashMap[(Int, String), cats.effect.Deferred[IO, Either[Throwable, AttachmentCapability]]]()
-  private val uploadedAttMeta = new java.util.concurrent.ConcurrentHashMap[String, (String, Long, String, Option[String])]()
+
+  private val capabilityCache =
+    new java.util.concurrent.ConcurrentHashMap[(Int, String), (AttachmentCapability.Supported, Long)]()
+
+  private val capabilityInFlight =
+    new java.util.concurrent.ConcurrentHashMap[(Int, String), cats.effect.Deferred[IO, Either[
+      Throwable,
+      AttachmentCapability
+    ]]]()
+
+  private val uploadedAttMeta =
+    new java.util.concurrent.ConcurrentHashMap[String, (String, Long, String, Option[String])]()
 
   private def probeAttachmentCapabilityCached(cli: NeblinkClient, conversationId: String): IO[AttachmentCapability] =
     val key = (System.identityHashCode(cli), conversationId)
@@ -156,7 +165,7 @@ final class FriendService(
           if existing != null then
             existing.get.flatMap {
               case Right(v) => IO.pure(v)
-              case Left(e)  => IO.raiseError(e)
+              case Left(e) => IO.raiseError(e)
             }
           else
             cli
@@ -285,17 +294,17 @@ final class FriendService(
       updated <- remarkRef.modify { m =>
         val next = normalized match
           case Some(v) => m + (friendUserId -> v)
-          case None    => m - friendUserId
+          case None => m - friendUserId
         (next, next)
       }
       _ <- FriendRemarkStore.save(updated)
       nextSync <- remarkSyncRef.modify { st =>
         val nextUpdatedAt = updatedAt match
           case Some(ts) => st.updatedAt + (friendUserId -> ts)
-          case None     => st.updatedAt
+          case None => st.updatedAt
         val nextPending = pendingAt match
           case Some(ts) => st.pending + (friendUserId -> ts)
-          case None     => st.pending - friendUserId
+          case None => st.pending - friendUserId
         val nextMigrated = if markMigrated then st.migrated + friendUserId else st.migrated
         val next = st.copy(updatedAt = nextUpdatedAt, pending = nextPending, migrated = nextMigrated)
         (next, next)
@@ -363,7 +372,13 @@ final class FriendService(
           case SetFriendRemarkOutcome.Failed(err) =>
             val now = System.currentTimeMillis()
             logger.warn(s"upstream friend remark update failed for $friendUserId (offline fallback): $err") *>
-              writeLocalRemark(friendUserId, normalized, updatedAt = None, pendingAt = Some(now), markMigrated = false) *>
+              writeLocalRemark(
+                friendUserId,
+                normalized,
+                updatedAt = None,
+                pendingAt = Some(now),
+                markMigrated = false
+              ) *>
               broadcastLocalRemarkUpdate(friendUserId, normalized, now) *>
               IO.pure(Right(()))
         }
@@ -406,7 +421,7 @@ final class FriendService(
                 case Some(upTs) if upTs >= pendingTs =>
                   val nextR = upRemark match
                     case Some(v) => rMap + (uid -> v)
-                    case None    => rMap - uid
+                    case None => rMap - uid
                   val nextS = syncSt.copy(
                     updatedAt = syncSt.updatedAt + (uid -> upTs),
                     pending = syncSt.pending - uid,
@@ -448,8 +463,7 @@ final class FriendService(
         else
           remarkUploadBusyRef.modify(busy => if busy then (true, false) else (true, true)).flatMap { acquired =>
             if !acquired then IO.unit
-            else
-              uploadPendingRemarks(client, uploads).guarantee(remarkUploadBusyRef.set(false))
+            else uploadPendingRemarks(client, uploads).guarantee(remarkUploadBusyRef.set(false))
           }
     yield ()
 
@@ -472,10 +486,12 @@ final class FriendService(
                     )
                 case SetFriendRemarkOutcome.Rejected(status, code, _) =>
                   logger.warn(s"friend remark migration/push rejected for $uid: status=$status code=$code") *>
-                    remarkSyncRef.modify { st =>
-                      val next = st.copy(pending = st.pending - uid, migrated = st.migrated + uid)
-                      (next, next)
-                    }.flatMap(FriendRemarkSyncStore.save) *>
+                    remarkSyncRef
+                      .modify { st =>
+                        val next = st.copy(pending = st.pending - uid, migrated = st.migrated + uid)
+                        (next, next)
+                      }
+                      .flatMap(FriendRemarkSyncStore.save) *>
                     loop(tail)
                 case SetFriendRemarkOutcome.Failed(err) =>
                   logger.warn(s"friend remark migration/push failed for $uid (will retry on next sync): $err") *>
@@ -503,7 +519,9 @@ final class FriendService(
             if shouldApply then
               writeLocalRemark(uid, newRemark, updatedAt = tsOpt, pendingAt = None, markMigrated = true)
             else
-              logger.debug(s"ignoring stale friend_remark_updated for $uid (eventTs=$tsOpt localTs=$localTs pendingTs=$pendingTs)")
+              logger.debug(
+                s"ignoring stale friend_remark_updated for $uid (eventTs=$tsOpt localTs=$localTs pendingTs=$pendingTs)"
+              )
         yield ()
 
   /** 当前备注快照（键 = `userId`）。仅供查询/seam；写面唯一入口是 `setRemark`。 */
@@ -991,7 +1009,7 @@ final class FriendService(
   def refreshAll(): IO[Unit] =
     historyStore.initOrRecover().flatMap {
       case Left(err) => logger.warn(s"social_store_boot_recovery code=${err.code} msg=${err.message}")
-      case Right(_)  => IO.unit
+      case Right(_) => IO.unit
     } *>
       refreshFriends().void *>
       refreshConversations().flatMap { convs =>
@@ -1003,8 +1021,7 @@ final class FriendService(
       done <- historyStore.isGlobalHarvestDone.map(_.getOrElse(true))
       _ <-
         if done then IO.unit
-        else
-          runHarvest().void.handleErrorWith(e => logger.warn(s"social_harvest_background_failed: ${e.getMessage}"))
+        else runHarvest().void.handleErrorWith(e => logger.warn(s"social_harvest_background_failed: ${e.getMessage}"))
     yield ()).start.void
 
   def runHarvest(cancelSignal: Ref[IO, Boolean] = harvestCancelRef): IO[Either[SocialStoreError, HarvestOutcome]] =
@@ -1020,7 +1037,11 @@ final class FriendService(
       }
       groupTargets = groups.map(g => HarvestTarget(g.groupId, "group", g.groupId, g.title))
       targets = (convTargets ++ groupTargets).distinctBy(_.conversationId)
-      res <- harvester.harvestAll(targets, (cid, after, lim) => withClient(_.listMessages(cid, after, lim)), cancelSignal)
+      res <- harvester.harvestAll(
+        targets,
+        (cid, after, lim) => withClient(_.listMessages(cid, after, lim)),
+        cancelSignal
+      )
     yield res
 
   /**
@@ -1601,7 +1622,10 @@ final class FriendService(
         if os.isFile(historyStore.currentDbPath) then
           historyStore.listRosterFriends().flatMap {
             case Right(fs) if fs.nonEmpty =>
-              applyRemarks(FriendListResponse(fs)).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
+              applyRemarks(FriendListResponse(fs))
+                .flatMap(applyFriendBios)
+                .flatMap(applyFriendPrefsToResp)
+                .map(Right(_))
             case Left(storeErr) =>
               IO.pure(Left(storeErr.asStructuredJson.noSpaces))
             case _ =>
@@ -1792,8 +1816,8 @@ final class FriendService(
         if os.isFile(historyStore.currentDbPath) then
           historyStore.listRosterGroups().flatMap {
             case Right(gs) if gs.nonEmpty => applyGroupDescriptions(gs).map(Right(_))
-            case Left(storeErr)           => IO.pure(Left(storeErr.asStructuredJson.noSpaces))
-            case _                        => IO.pure(Left(err))
+            case Left(storeErr) => IO.pure(Left(storeErr.asStructuredJson.noSpaces))
+            case _ => IO.pure(Left(err))
           }
         else IO.pure(Left(err))
     }
@@ -2388,7 +2412,9 @@ final class FriendService(
   def deleteConversationHistory(conversationId: String): IO[Either[SocialStoreError, Int]] =
     historyStore.deleteConversationHistory(conversationId)
 
-  def evictHistoryToBudget(budgetBytes: Long = SocialHistoryStore.DefaultBudgetBytes): IO[Either[SocialStoreError, Int]] =
+  def evictHistoryToBudget(
+    budgetBytes: Long = SocialHistoryStore.DefaultBudgetBytes
+  ): IO[Either[SocialStoreError, Int]] =
     guard.dispatchedAnchors.flatMap { anchors =>
       // Never evict un-acked messages: floor is dispatchedMax + 1 when known
       val floors = anchors.map { case (cid, dm) => cid -> (dm + 1L) }.toMap
@@ -2472,7 +2498,9 @@ final class FriendService(
         val enriched = hits.map { h =>
           val remarked =
             if h.scope == "friend" then
-              val friendUserId = Option(h.peerId).map(_.trim).filter(_.nonEmpty)
+              val friendUserId = Option(h.peerId)
+                .map(_.trim)
+                .filter(_.nonEmpty)
                 .orElse(metaMap.get(h.conversationId).filter(_._1 == "friend").map(_._2).map(_.trim).filter(_.nonEmpty))
               friendUserId.flatMap(uid => remarks.get(uid).filter(_.nonEmpty)).getOrElse(h.sourceName)
             else h.sourceName
@@ -2514,7 +2542,12 @@ final class FriendService(
           val uc = c.downField("user")
           for
             uid <- uc.get[String]("userId").toOption.map(_.trim).filter(_.nonEmpty)
-            av <- uc.get[String]("avatar").toOption.orElse(uc.get[String]("avatarUrl").toOption).map(_.trim).filter(_.nonEmpty)
+            av <- uc
+              .get[String]("avatar")
+              .toOption
+              .orElse(uc.get[String]("avatarUrl").toOption)
+              .map(_.trim)
+              .filter(_.nonEmpty)
           do
             if searchAvatarCache.size() >= 256 then searchAvatarCache.clear()
             searchAvatarCache.put(uid, av)

@@ -2,8 +2,7 @@ package nebflow.cli
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.core.AtomicJson
-import nebflow.core.GuardPlan
+import nebflow.core.{AtomicJson, GuardPlan}
 import nebflow.shared.{Branding, PathUtil}
 
 import java.nio.charset.StandardCharsets

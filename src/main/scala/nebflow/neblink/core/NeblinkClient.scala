@@ -281,7 +281,8 @@ class NeblinkClient(
    * （真 HTTP、真 E1/E2）不受影响。
    */
   sessionTokenOverride: Option[String] = None
-) extends NeblinkClientPort with CloudSyncTransport:
+) extends NeblinkClientPort
+    with CloudSyncTransport:
   private val logger = NebflowLogger.forName("nebflow.neblink.client")
 
   // HTTP client: force HTTP/1.1 and bypass system proxy (direct LAN/WAN access).
@@ -2117,7 +2118,14 @@ class NeblinkClient(
       sendSyncHttp("GET", s"${config.url}${CloudSyncCodec.SyncEndpointPath}$qs", "", Some(token), headers).map {
         case Left(err) => Left(err)
         case Right((304, _, etag)) =>
-          Right(CloudSyncPullResult(notModified = true, etag = etag.orElse(ifNoneMatch), serverTime = System.currentTimeMillis(), items = Nil))
+          Right(
+            CloudSyncPullResult(
+              notModified = true,
+              etag = etag.orElse(ifNoneMatch),
+              serverTime = System.currentTimeMillis(),
+              items = Nil
+            )
+          )
         case Right((status, body, etag)) if status >= 200 && status < 300 =>
           CloudSyncCodec.decodePullResult(body, etag)
         case Right((status, _, _)) =>

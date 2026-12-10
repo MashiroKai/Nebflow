@@ -5,8 +5,9 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.livesession.{LiveKind, LiveSessions}
 
-import java.util.concurrent.{ConcurrentHashMap, CopyOnWriteArrayList}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.{ConcurrentHashMap, CopyOnWriteArrayList}
+
 import scala.jdk.CollectionConverters.*
 
 private[nebflow] trait CuWindowSource:
@@ -18,24 +19,29 @@ private[nebflow] trait CuWindowSource:
 
 private[nebflow] object LiveCuWindowSource extends CuWindowSource:
   override def isWindowsPlatform: Boolean = DesktopObserve.isWindows
+
   override def platformName: String =
     val os = Option(System.getProperty("os.name")).getOrElse("unknown").toLowerCase
     if os.contains("win") then "windows"
     else if os.contains("mac") then "macos"
     else os
+
   override def listWindows: IO[Either[String, List[DesktopPolicy.WindowIdentityRow]]] =
     DesktopObserveWindows.listWindowsWithId
+
   override def probeWindowAlive(hwnd: Long, pid: Long, processStartTimeMs: Long): IO[Either[String, Boolean]] =
     DesktopObserveWindows.probeWindowAlive(hwnd, pid, processStartTimeMs)
+
   override def openCaptureSession(): DesktopObserveWindows.WindowCaptureSession =
     DesktopObserveWindows.openWindowCaptureSession()
 
-/** CU M2 单泵多订只读窗口广播中心（与 BrowserWatchHub 同构）。
-  *
-  * 同一 `(taskSessionId, deviceId, targetKey, generation)` 共享一个隔离窗口采集会话，
-  * 扇出到所有只读订阅端；窗口销毁或代次失配时立即调用 `LiveSessions.registry.invalidateTarget`
-  * 并向所有订阅端推送 `target_closed` 终端状态（绝不自动跟随新窗口）。
-  */
+/**
+ * CU M2 单泵多订只读窗口广播中心（与 BrowserWatchHub 同构）。
+ *
+ * 同一 `(taskSessionId, deviceId, targetKey, generation)` 共享一个隔离窗口采集会话，
+ * 扇出到所有只读订阅端；窗口销毁或代次失配时立即调用 `LiveSessions.registry.invalidateTarget`
+ * 并向所有订阅端推送 `target_closed` 终端状态（绝不自动跟随新窗口）。
+ */
 private[nebflow] final class CuWatchHub(
   openCaptureSession: () => DesktopObserveWindows.WindowCaptureSession = () =>
     DesktopObserveWindows.openWindowCaptureSession(),

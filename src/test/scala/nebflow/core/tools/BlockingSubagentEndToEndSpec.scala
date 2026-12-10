@@ -260,7 +260,10 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
           }
           .getOrElse(fail("the child must receive the actual Bash tool result"))
         assert(!result._2.contains(true), s"Bash failed: ${result._1}")
-        assert(result._1.replace("\\", "/").contains(tempRoot.toString.replace("\\", "/")), s"Bash must run in the isolated fixture: ${result._1}")
+        assert(
+          result._1.replace("\\", "/").contains(tempRoot.toString.replace("\\", "/")),
+          s"Bash must run in the isolated fixture: ${result._1}"
+        )
         assert(result._1.contains(marker), s"printf output must reach the child: ${result._1}")
         assertEquals(out, Right(s"Shell reconnaissance: ${result._1}"))
         val task = tasks.find(_.taskId == request.sessionId).getOrElse(fail("missing child task"))

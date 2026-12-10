@@ -77,8 +77,18 @@ class LocalPrivateCacheSpec extends FunSuite:
       // 5. LRU eviction when budget exceeded
       val k2 = LocalPrivateCacheStore.CacheKey("auth-A", "acct-1", "/docs/b.pdf", "full", sha2)
       val k3 = LocalPrivateCacheStore.CacheKey("auth-A", "acct-2", "/docs/c.pdf", "full", sha2)
-      assert(store2.putStream(k2, payload2.length.toLong, "application/pdf", fs2.Stream.emits(payload2)).unsafeRunSync().isRight)
-      assert(store2.putStream(k3, payload2.length.toLong, "application/pdf", fs2.Stream.emits(payload2)).unsafeRunSync().isRight)
+      assert(
+        store2
+          .putStream(k2, payload2.length.toLong, "application/pdf", fs2.Stream.emits(payload2))
+          .unsafeRunSync()
+          .isRight
+      )
+      assert(
+        store2
+          .putStream(k3, payload2.length.toLong, "application/pdf", fs2.Stream.emits(payload2))
+          .unsafeRunSync()
+          .isRight
+      )
       assert(store2.statsSnapshot.evictions >= 1L, "LRU eviction should trigger")
 
       // 6. Account purge removes only target account
@@ -95,8 +105,8 @@ class LocalPrivateCacheSpec extends FunSuite:
       val store = new LocalPrivateCacheStore(rootDir = tmp / "obj")
       val msgStore = new LocalMessageCacheStore(rootDir = tmp / "msg")
       val capStore = new NfCacheCapabilityStore()
-      val verifier: (String, String, String, String) => IO[Either[String, Unit]] = (_, cap, bDev, acct) =>
-        IO.pure(capStore.consumeAndVerify(cap, acct, bDev).map(_ => ()))
+      val verifier: (String, String, String, String) => IO[Either[String, Unit]] =
+        (_, cap, bDev, acct) => IO.pure(capStore.consumeAndVerify(cap, acct, bDev).map(_ => ()))
       val cfg = CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = true)
       val routes = new LocalPrivateCacheRoutes(
         store = store,
@@ -109,7 +119,10 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // 1. Non-loopback or bad Origin rejected with 403 and no ACAO
       val badOriginResp = routes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant", Some("https://evil.example")).withEntity(Json.obj("accountSub" -> "u1".asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant", Some("https://evil.example"))
+            .withEntity(Json.obj("accountSub" -> "u1".asJson))
+        )
         .unsafeRunSync()
       assertEquals(badOriginResp.status, Status.Forbidden)
       assert(badOriginResp.headers.get(CIString("Access-Control-Allow-Origin")).isEmpty)
@@ -123,7 +136,10 @@ class LocalPrivateCacheSpec extends FunSuite:
       // 2. Mint capability on A & exchange for scoped grant on B for u1
       val cap1 = capStore.mint("u1", "device-B-uuid", "auth-A").capability
       val grantResp = routes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson))
+        )
         .unsafeRunSync()
       assertEquals(grantResp.status, Status.Ok)
       assertEquals(grantResp.headers.get(CIString("Access-Control-Allow-Origin")).map(_.head.value), Some(OriginA))
@@ -132,14 +148,18 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // 2b. Replaying the same capability must be rejected (403)
       val replayResp = routes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson))
+        )
         .unsafeRunSync()
       assertEquals(replayResp.status, Status.Forbidden)
 
       // 3. Put and Get object for u1
       val bytes = "secret-png-payload".getBytes(StandardCharsets.UTF_8)
       val sha = sha256Hex(bytes)
-      val putUri = s"/api/local-cache/object?authorityId=auth-A&accountSub=u1&resourceId=%2Fimg.png&representation=full&sha256=$sha&size=${bytes.length}&mime=image%2Fpng"
+      val putUri =
+        s"/api/local-cache/object?authorityId=auth-A&accountSub=u1&resourceId=%2Fimg.png&representation=full&sha256=$sha&size=${bytes.length}&mime=image%2Fpng"
       val putResp = routes
         .run(
           loopbackReq(Method.POST, putUri)
@@ -149,7 +169,8 @@ class LocalPrivateCacheSpec extends FunSuite:
         .unsafeRunSync()
       assertEquals(putResp.status, Status.Ok)
 
-      val getUri = s"/api/local-cache/object?authorityId=auth-A&accountSub=u1&resourceId=%2Fimg.png&representation=full&sha256=$sha"
+      val getUri =
+        s"/api/local-cache/object?authorityId=auth-A&accountSub=u1&resourceId=%2Fimg.png&representation=full&sha256=$sha"
       val getResp = routes
         .run(loopbackReq(Method.GET, getUri).putHeaders(Header.Raw(CIString("X-Stand-Cache-Grant"), grantToken)))
         .unsafeRunSync()
@@ -158,7 +179,8 @@ class LocalPrivateCacheSpec extends FunSuite:
       assertEquals(getResp.body.compile.to(Array).unsafeRunSync().toSeq, bytes.toSeq)
 
       // 4. Cross-account read attempt using u1's grant for u2 -> 400/403
-      val crossUri = s"/api/local-cache/object?authorityId=auth-A&accountSub=u2&resourceId=%2Fimg.png&representation=full&sha256=$sha"
+      val crossUri =
+        s"/api/local-cache/object?authorityId=auth-A&accountSub=u2&resourceId=%2Fimg.png&representation=full&sha256=$sha"
       val crossResp = routes
         .run(loopbackReq(Method.GET, crossUri).putHeaders(Header.Raw(CIString("X-Stand-Cache-Grant"), grantToken)))
         .unsafeRunSync()
@@ -205,7 +227,10 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // 6. Logout immediately revokes grant
       val logoutResp = routes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson, "action" -> "logout".asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "u1".asJson, "action" -> "logout".asJson))
+        )
         .unsafeRunSync()
       assertEquals(logoutResp.status, Status.Ok)
 
@@ -216,7 +241,9 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
-  test("NfFileRoutes.nfCacheDescribeRoutes: returns strong sha256 + authorityId + accountSub and rejects denied paths") {
+  test(
+    "NfFileRoutes.nfCacheDescribeRoutes: returns strong sha256 + authorityId + accountSub and rejects denied paths"
+  ) {
     val tmp = os.temp.dir(prefix = "nf-describe-")
     try
       val file = tmp / "sample.png"
@@ -247,7 +274,9 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
-  test("LocalMessageCacheStore: multi-domain put/get, reload persistence, scope purge, account purge, and messageCacheEnabled gate") {
+  test(
+    "LocalMessageCacheStore: multi-domain put/get, reload persistence, scope purge, account purge, and messageCacheEnabled gate"
+  ) {
     val tmp = os.temp.dir(prefix = "nf-msg-store-")
     try
       val msgStore1 = new LocalMessageCacheStore(rootDir = tmp / "msg")
@@ -263,9 +292,18 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // Reload from disk (B engine restart)
       val msgStore2 = new LocalMessageCacheStore(rootDir = tmp / "msg")
-      assertEquals(msgStore2.getPage(kBot).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption), Some("fp-1"))
-      assertEquals(msgStore2.getPage(kFriend).unsafeRunSync().flatMap(_.hcursor.downField("watermark").as[Long].toOption), Some(50L))
-      assertEquals(msgStore2.getPage(kDropbox).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption), Some("sha-dbx"))
+      assertEquals(
+        msgStore2.getPage(kBot).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption),
+        Some("fp-1")
+      )
+      assertEquals(
+        msgStore2.getPage(kFriend).unsafeRunSync().flatMap(_.hcursor.downField("watermark").as[Long].toOption),
+        Some(50L)
+      )
+      assertEquals(
+        msgStore2.getPage(kDropbox).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption),
+        Some("sha-dbx")
+      )
       assertEquals(msgStore2.statsSnapshot.hits, 3L)
 
       // Scope purge removes only target scope
@@ -290,12 +328,16 @@ class LocalPrivateCacheSpec extends FunSuite:
         gatewayPort = PortB,
         configProvider = () => CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = false),
         deviceIdProvider = () => Some("device-B-uuid"),
-        capabilityVerifier = Some((_, cap, bDev, acct) => IO.pure(capStore2.consumeAndVerify(cap, acct, bDev).map(_ => ())))
+        capabilityVerifier =
+          Some((_, cap, bDev, acct) => IO.pure(capStore2.consumeAndVerify(cap, acct, bDev).map(_ => ())))
       ).routes.orNotFound
 
       val cap2 = capStore2.mint("u2", "device-B-uuid", "auth-A").capability
       val grantResp = disabledRoutes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u2".asJson, "capability" -> cap2.asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "u2".asJson, "capability" -> cap2.asJson))
+        )
         .unsafeRunSync()
       assertEquals(grantResp.status, Status.Ok)
       val grantToken = grantResp.as[Json].unsafeRunSync().hcursor.downField("grant").as[String].toOption.get
@@ -304,7 +346,15 @@ class LocalPrivateCacheSpec extends FunSuite:
         .run(
           loopbackReq(Method.POST, "/api/local-cache/messages/get")
             .putHeaders(Header.Raw(CIString("X-Stand-Cache-Grant"), grantToken))
-            .withEntity(Json.obj("authorityId" -> "auth-A".asJson, "accountSub" -> "u2".asJson, "domain" -> "bot".asJson, "scopeId" -> "sess-1".asJson, "pageKey" -> "tail".asJson))
+            .withEntity(
+              Json.obj(
+                "authorityId" -> "auth-A".asJson,
+                "accountSub" -> "u2".asJson,
+                "domain" -> "bot".asJson,
+                "scopeId" -> "sess-1".asJson,
+                "pageKey" -> "tail".asJson
+              )
+            )
         )
         .unsafeRunSync()
       assertEquals(disabledGet.status, Status.Forbidden)
@@ -343,7 +393,9 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
-  test("A-side grant-capability / verify-capability endorsement, replay guard, binding check, and authority-unreachable degradation") {
+  test(
+    "A-side grant-capability / verify-capability endorsement, replay guard, binding check, and authority-unreachable degradation"
+  ) {
     val tmp = os.temp.dir(prefix = "nf-cap-endorse-")
     try
       val tokenRef = Ref.unsafe[IO, String]("file-tok-123")
@@ -384,7 +436,13 @@ class LocalPrivateCacheSpec extends FunSuite:
       val wrongDevResp = appA
         .run(
           Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/verify-capability"))
-            .withEntity(Json.obj("capability" -> cap.asJson, "bDeviceId" -> "other-device".asJson, "accountSub" -> "local-owner".asJson))
+            .withEntity(
+              Json.obj(
+                "capability" -> cap.asJson,
+                "bDeviceId" -> "other-device".asJson,
+                "accountSub" -> "local-owner".asJson
+              )
+            )
         )
         .unsafeRunSync()
       assertEquals(wrongDevResp.status, Status.Forbidden)
@@ -412,7 +470,9 @@ class LocalPrivateCacheSpec extends FunSuite:
             appA
               .run(
                 Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/verify-capability"))
-                  .withEntity(Json.obj("capability" -> c.asJson, "bDeviceId" -> bDev.asJson, "accountSub" -> acct.asJson))
+                  .withEntity(
+                    Json.obj("capability" -> c.asJson, "bDeviceId" -> bDev.asJson, "accountSub" -> acct.asJson)
+                  )
               )
               .flatMap { r =>
                 if r.status == Status.Ok then IO.pure(Right(()))
@@ -428,7 +488,10 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // 6. Exchange cap2 for grant on B -> 200 OK
       val okGrant = routesB
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap2.asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap2.asJson))
+        )
         .unsafeRunSync()
       assertEquals(okGrant.status, Status.Ok)
       val grantTok = okGrant.as[Json].unsafeRunSync().hcursor.downField("grant").as[String].toOption.get
@@ -444,7 +507,10 @@ class LocalPrivateCacheSpec extends FunSuite:
         .unsafeRunSync()
       val cap3 = mintResp3.as[Json].unsafeRunSync().hcursor.downField("capability").as[String].toOption.get
       val downGrant = routesB
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap3.asJson)))
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/grant")
+            .withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap3.asJson))
+        )
         .unsafeRunSync()
       assertEquals(downGrant.status, Status.ServiceUnavailable)
 

@@ -81,7 +81,7 @@ object SocialMessageLocator:
         i += 1
     err match
       case Some(e) => Left(e)
-      case None    => Right(new String(baos.toByteArray, StandardCharsets.UTF_8))
+      case None => Right(new String(baos.toByteArray, StandardCharsets.UTF_8))
 
   def formatUri(kind: String, conversationId: String, messageId: String): String =
     s"$Prefix$kind/${encodeComponent(conversationId)}?m=${encodeComponent(messageId)}"
@@ -155,7 +155,7 @@ object SocialMessageLocator:
                     case Right(msgId) :: Nil =>
                       build(kind, convId, msgId)
                     case Left(err) :: _ => Left(err)
-                    case _              => Left("Invalid locator URI: expected exactly one 'm' query parameter.")
+                    case _ => Left("Invalid locator URI: expected exactly one 'm' query parameter.")
               }
 
   def fromReplyPair(
@@ -170,8 +170,8 @@ object SocialMessageLocator:
     val msg = replyToMessageId.filter(_ > 0L).map(_.toString)
     (conv, msg) match
       case (Some(c), Some(m)) => build(kind, c, m, createdAt, senderId, displayName)
-      case (None, _)          => Left("Invalid reply pair: replyToConversationId is missing.")
-      case (_, None)          => Left("Invalid reply pair: replyToMessageId must be > 0.")
+      case (None, _) => Left("Invalid reply pair: replyToConversationId is missing.")
+      case (_, None) => Left("Invalid reply pair: replyToMessageId must be > 0.")
 
   given Encoder[SocialMessageLocator] = Encoder.instance { loc =>
     val base = List(

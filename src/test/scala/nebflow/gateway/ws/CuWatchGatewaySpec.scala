@@ -50,7 +50,17 @@ class CuWatchGatewaySpec extends CatsEffectSuite:
         IO.pure(
           Right(
             List(
-              DesktopPolicy.WindowIdentityRow("notepad", "Test Window A", 0x1234L, 4242L, 1700000000123L, 10, 20, 640, 480)
+              DesktopPolicy.WindowIdentityRow(
+                "notepad",
+                "Test Window A",
+                0x1234L,
+                4242L,
+                1700000000123L,
+                10,
+                20,
+                640,
+                480
+              )
             )
           )
         )
@@ -172,9 +182,15 @@ class CuWatchGatewaySpec extends CatsEffectSuite:
           )
           val ticketJson = io.circe.parser.parse(ticketOut).toOption.get.hcursor
           assertEquals(ticketJson.downField("list").get[Boolean]("supported").toOption, Some(true))
-          assertEquals(ticketJson.downField("select").downField("summary").get[Boolean]("canTakeover").toOption, Some(false))
+          assertEquals(
+            ticketJson.downField("select").downField("summary").get[Boolean]("canTakeover").toOption,
+            Some(false)
+          )
           assertEquals(ticketJson.downField("takeover").get[String]("errorCode").toOption, Some("TAKEOVER_DISABLED_M2"))
-          assertEquals(ticketJson.downField("live").downField("capabilities").downField("cu").get[Boolean]("observe").toOption, Some(true))
+          assertEquals(
+            ticketJson.downField("live").downField("capabilities").downField("cu").get[Boolean]("observe").toOption,
+            Some(true)
+          )
           val realTicket = ticketJson.downField("ticket").get[String]("ticket").toOption.get
 
           // 3. /ws/cu-watch: valid ticket -> ready + frame + READONLY_OBSERVER on input + ticket replay fails
@@ -218,7 +234,11 @@ class CuWatchGatewaySpec extends CatsEffectSuite:
 
           // 4. Audit ring must record input_rejected without leaking frame data or ticket plaintext (A8)
           val audits = LiveSessions.registry.recentAuditEvents()
-          assert(audits.exists(a => a.kind == LiveKind.Cu && a.action == "input_rejected" && a.reasonCode.contains("READONLY_OBSERVER")))
+          assert(
+            audits.exists(a =>
+              a.kind == LiveKind.Cu && a.action == "input_rejected" && a.reasonCode.contains("READONLY_OBSERVER")
+            )
+          )
           val auditStr = audits.mkString("\n")
           assert(!auditStr.contains(fakeFrameData), "frame data leaked into audit")
           assert(!auditStr.contains(realTicket), "ticket plaintext leaked into audit")

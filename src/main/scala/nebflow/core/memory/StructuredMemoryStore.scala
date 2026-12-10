@@ -1,7 +1,7 @@
 package nebflow.core.memory
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
@@ -542,16 +542,17 @@ object StructuredMemoryStore:
               val idem = idempotencyKeyOf(normalized)
               if findVersionByIdem(conn, idem).isDefined then skipped += 1
               else
-                val targetExists = queryOne(conn, "SELECT version_id FROM facts WHERE version_id=?", Seq(tid))(rs =>
-                  rs.getLong(1)
-                )
+                val targetExists =
+                  queryOne(conn, "SELECT version_id FROM facts WHERE version_id=?", Seq(tid))(rs => rs.getLong(1))
                 if targetExists.isEmpty then
                   throw StructuredMemoryError(s"entry[$idx]: targetFactId=$tid does not exist")
                 val logicalKey = logicalKeyOf(normalized)
                 val prevActive =
-                  queryOne(conn, "SELECT version_id FROM facts WHERE logical_key=? AND status='active'", Seq(logicalKey))(
-                    rs => rs.getLong(1)
-                  )
+                  queryOne(
+                    conn,
+                    "SELECT version_id FROM facts WHERE logical_key=? AND status='active'",
+                    Seq(logicalKey)
+                  )(rs => rs.getLong(1))
                 val nextVersion = maxVersionNo(conn, logicalKey) + 1
                 val idsToSupersede = (prevActive.toList :+ tid).distinct
                 idsToSupersede.foreach { sid =>
@@ -564,7 +565,11 @@ object StructuredMemoryStore:
                 }
                 val newId = insertVersion(conn, normalized, logicalKey, idem, windowKey, nextVersion, now)
                 idsToSupersede.foreach { sid =>
-                  execUpdate(conn, "UPDATE facts SET superseded_by=? WHERE version_id=? AND superseded_by IS NULL", Seq(newId, sid))
+                  execUpdate(
+                    conn,
+                    "UPDATE facts SET superseded_by=? WHERE version_id=? AND superseded_by IS NULL",
+                    Seq(newId, sid)
+                  )
                 }
                 insertedFacts += 1
 
@@ -574,9 +579,11 @@ object StructuredMemoryStore:
               else
                 val logicalKey = logicalKeyOf(normalized)
                 val prevActive =
-                  queryOne(conn, "SELECT version_id FROM facts WHERE logical_key=? AND status='active'", Seq(logicalKey))(
-                    rs => rs.getLong(1)
-                  )
+                  queryOne(
+                    conn,
+                    "SELECT version_id FROM facts WHERE logical_key=? AND status='active'",
+                    Seq(logicalKey)
+                  )(rs => rs.getLong(1))
                 val nextVersion = maxVersionNo(conn, logicalKey) + 1
                 prevActive.foreach { prevId =>
                   execUpdate(
@@ -648,7 +655,11 @@ object StructuredMemoryStore:
             rs.getString(1).toLongOption
           ).flatten.getOrElse(0L)
           if wmTs >= prevTs then
-            execUpdate(conn, "INSERT OR REPLACE INTO meta(key, value) VALUES('last_extracted_ts', ?)", Seq(wmTs.toString))
+            execUpdate(
+              conn,
+              "INSERT OR REPLACE INTO meta(key, value) VALUES('last_extracted_ts', ?)",
+              Seq(wmTs.toString)
+            )
             batch.lastMsgId.foreach { mid =>
               execUpdate(conn, "INSERT OR REPLACE INTO meta(key, value) VALUES('last_extracted_msg_id', ?)", Seq(mid))
             }
@@ -733,12 +744,19 @@ object StructuredMemoryStore:
     if !os.isFile(db) then None
     else
       readConn(db) { conn =>
-        val tsOpt = scala.util.Try(
-          queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_ts'")(rs => rs.getString(1).toLongOption)
-        ).toOption.flatten.flatten
-        val msgOpt = scala.util.Try(
-          queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_msg_id'")(rs => rs.getString(1))
-        ).toOption.flatten
+        val tsOpt = scala.util
+          .Try(
+            queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_ts'")(rs => rs.getString(1).toLongOption)
+          )
+          .toOption
+          .flatten
+          .flatten
+        val msgOpt = scala.util
+          .Try(
+            queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_msg_id'")(rs => rs.getString(1))
+          )
+          .toOption
+          .flatten
         tsOpt.map(ts => (ts, msgOpt))
       }
 
@@ -833,7 +851,14 @@ object StructuredMemoryStore:
     if !os.isFile(db) then (Nil, Nil)
     else
       val byEntity = taskIds.flatMap(tid =>
-        searchFacts(dataRoot, entityId = Some(tid), family = entityType, includeStale = true, limit = limit, nowMs = nowMs)
+        searchFacts(
+          dataRoot,
+          entityId = Some(tid),
+          family = entityType,
+          includeStale = true,
+          limit = limit,
+          nowMs = nowMs
+        )
       )
       val kwQuery = Option(keywords.map(_.trim).filter(_.nonEmpty).mkString(" ")).filter(_.nonEmpty)
       val byKw = kwQuery match

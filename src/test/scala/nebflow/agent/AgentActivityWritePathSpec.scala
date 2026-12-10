@@ -35,7 +35,16 @@ object ActivityWriteProbe extends AgentCore:
     clearToolPhase: Boolean = false,
     modelSlot: Option[String] = None
   ): IO[Unit] =
-    touchRegistryActivity(resources, sessionId, status, now, turnStart, toolStarting, clearToolPhase, modelSlot = modelSlot)
+    touchRegistryActivity(
+      resources,
+      sessionId,
+      status,
+      now,
+      turnStart,
+      toolStarting,
+      clearToolPhase,
+      modelSlot = modelSlot
+    )
 
 class AgentActivityWritePathSpec extends CatsEffectSuite:
 
@@ -83,7 +92,14 @@ class AgentActivityWritePathSpec extends CatsEffectSuite:
     for
       registry <- freshRegistry
       resources = mkResources(registry)
-      _ <- ActivityWriteProbe.touch(resources, Some(Sid), AgentStatus.Processing, 10L, turnStart = true, modelSlot = Some("subagent"))
+      _ <- ActivityWriteProbe.touch(
+        resources,
+        Some(Sid),
+        AgentStatus.Processing,
+        10L,
+        turnStart = true,
+        modelSlot = Some("subagent")
+      )
       running <- rec(registry)
       _ <- IO(assertEquals(running.modelSlot, Some("subagent")))
       _ <- ActivityWriteProbe.touch(resources, Some(Sid), AgentStatus.Idle, 20L)

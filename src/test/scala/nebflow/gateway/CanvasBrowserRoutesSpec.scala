@@ -59,11 +59,11 @@ class CanvasBrowserRoutesSpec extends CatsEffectSuite:
 
   private val publicResolve: String => List[InetAddress] = {
     case "localhost" | "127.0.0.1" => List(InetAddress.getByName("127.0.0.1"))
-    case "::1"                      => List(InetAddress.getByName("::1"))
-    case "10.0.0.1"                 => List(InetAddress.getByName("10.0.0.1"))
-    case "169.254.169.254"          => List(InetAddress.getByName("169.254.169.254"))
-    case "example.com"              => List(InetAddress.getByName("93.184.216.34"))
-    case _                          => List(InetAddress.getByName("93.184.216.34"))
+    case "::1" => List(InetAddress.getByName("::1"))
+    case "10.0.0.1" => List(InetAddress.getByName("10.0.0.1"))
+    case "169.254.169.254" => List(InetAddress.getByName("169.254.169.254"))
+    case "example.com" => List(InetAddress.getByName("93.184.216.34"))
+    case _ => List(InetAddress.getByName("93.184.216.34"))
   }
 
   private def post(path: String, body: Json, auth: Boolean = true): Request[IO] =
@@ -156,7 +156,9 @@ class CanvasBrowserRoutesSpec extends CatsEffectSuite:
         mkCtx,
         tickets,
         openTabFn = u => ("tab-canvas-1", u, "Example Domain"),
-        closeTabFn = id => { closedTabs = closedTabs :+ id; true },
+        closeTabFn = id =>
+          closedTabs = closedTabs :+ id; true
+        ,
         resolveHost = publicResolve,
         startReaper = false
       )

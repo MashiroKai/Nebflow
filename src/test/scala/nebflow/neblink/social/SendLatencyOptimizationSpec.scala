@@ -25,7 +25,9 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
       val idx = math.min(sorted.length - 1, math.max(0, math.ceil(p * sorted.length).toInt - 1))
       sorted(idx)
 
-  test("sendAsUserWithStatus writes sent message locally and triggers pullConversation asynchronously without blocking"):
+  test(
+    "sendAsUserWithStatus writes sent message locally and triggers pullConversation asynchronously without blocking"
+  ):
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       store.initOrRecover().unsafeRunSync()
@@ -203,14 +205,16 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
       )
 
       val data = Array.fill[Byte](1024)(7.toByte)
-      val uploads = (1 to 4).toList.parTraverse { idx =>
-        fs.uploadStream(
-          conversationId = "conv-cache",
-          displayName = s"img-$idx.png",
-          uploadId = s"u-$idx",
-          body = fs2.Stream.emits(data).covary[IO]
-        )
-      }.unsafeRunSync()
+      val uploads = (1 to 4).toList
+        .parTraverse { idx =>
+          fs.uploadStream(
+            conversationId = "conv-cache",
+            displayName = s"img-$idx.png",
+            uploadId = s"u-$idx",
+            body = fs2.Stream.emits(data).covary[IO]
+          )
+        }
+        .unsafeRunSync()
 
       assert(uploads.forall(_.isRight), s"uploads failed: $uploads")
       assertEquals(probeCalls.get(), 1)
@@ -317,36 +321,56 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
 
         // Warmup
         fs.sendAsUserWithStatus("u-bench", "warmup").unsafeRunSync()
-        fs.uploadStream(s"conv-bench-$rttMs", "warmup.png", "w-1", fs2.Stream.emits(payload256k).covary[IO]).unsafeRunSync()
+        fs.uploadStream(s"conv-bench-$rttMs", "warmup.png", "w-1", fs2.Stream.emits(payload256k).covary[IO])
+          .unsafeRunSync()
 
-        val textTimes = (1 to n).map { i =>
-          val t0 = System.nanoTime()
-          val r = fs.sendAsUserWithStatus("u-bench", s"msg-$i").unsafeRunSync()
-          assert(r.isRight)
-          (System.nanoTime() - t0) / 1e6
-        }.sorted.toVector
+        val textTimes = (1 to n)
+          .map { i =>
+            val t0 = System.nanoTime()
+            val r = fs.sendAsUserWithStatus("u-bench", s"msg-$i").unsafeRunSync()
+            assert(r.isRight)
+            (System.nanoTime() - t0) / 1e6
+          }
+          .sorted
+          .toVector
 
-        val imgUploadTimes = (1 to n).map { i =>
-          val t0 = System.nanoTime()
-          val up = fs
-            .uploadStream(s"conv-bench-$rttMs", s"img-$i.png", s"up-$rttMs-$i", fs2.Stream.emits(payload256k).covary[IO])
-            .unsafeRunSync()
-          assert(up.isRight)
-          (System.nanoTime() - t0) / 1e6
-        }.sorted.toVector
+        val imgUploadTimes = (1 to n)
+          .map { i =>
+            val t0 = System.nanoTime()
+            val up = fs
+              .uploadStream(
+                s"conv-bench-$rttMs",
+                s"img-$i.png",
+                s"up-$rttMs-$i",
+                fs2.Stream.emits(payload256k).covary[IO]
+              )
+              .unsafeRunSync()
+            assert(up.isRight)
+            (System.nanoTime() - t0) / 1e6
+          }
+          .sorted
+          .toVector
 
-        val imgTotalTimes = (1 to n).map { i =>
-          val t0 = System.nanoTime()
-          val up = fs
-            .uploadStream(s"conv-bench-$rttMs", s"imgt-$i.png", s"upt-$rttMs-$i", fs2.Stream.emits(payload256k).covary[IO])
-            .unsafeRunSync()
-          assert(up.isRight)
-          val r = fs
-            .sendAsUserWithStatus("u-bench", "", attachmentIds = List(up.toOption.get.attachmentId))
-            .unsafeRunSync()
-          assert(r.isRight)
-          (System.nanoTime() - t0) / 1e6
-        }.sorted.toVector
+        val imgTotalTimes = (1 to n)
+          .map { i =>
+            val t0 = System.nanoTime()
+            val up = fs
+              .uploadStream(
+                s"conv-bench-$rttMs",
+                s"imgt-$i.png",
+                s"upt-$rttMs-$i",
+                fs2.Stream.emits(payload256k).covary[IO]
+              )
+              .unsafeRunSync()
+            assert(up.isRight)
+            val r = fs
+              .sendAsUserWithStatus("u-bench", "", attachmentIds = List(up.toOption.get.attachmentId))
+              .unsafeRunSync()
+            assert(r.isRight)
+            (System.nanoTime() - t0) / 1e6
+          }
+          .sorted
+          .toVector
 
         (
           percentile(textTimes, 0.5),

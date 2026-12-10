@@ -66,7 +66,9 @@ object DelegateWakeLeg:
               val rollback = nebflow.core.ResumeHandoff.rollbackToCheckpoint(messages)
               if !rollback.rolledBack then wakeVerified(resources, wsSend, delegateId, instruction, via, messages)
               else if rollback.verifiedMessages.isEmpty then
-                IO.pure(Left("Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)"))
+                IO.pure(
+                  Left("Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)")
+                )
               else
                 val rbNotice = nebflow.core.ResumeHandoff.formatCheckpointRollbackNotice(rollback)
                 val mergedInstr = if instruction.trim.isEmpty then rbNotice else s"$rbNotice\n\n$instruction"

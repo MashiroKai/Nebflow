@@ -64,7 +64,7 @@ object SubagentTool extends Tool:
       input("description").flatMap(_.asString).orElse(input("prompt").flatMap(_.asString).map(_.take(40))).getOrElse("")
     val modeTag = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_ == "worker") match
       case Some(_) => "[worker]"
-      case None    => ""
+      case None => ""
     s"Subagent$modeTag($label)"
 
   def summarizeResult(input: JsonObject, result: String): String =
@@ -82,13 +82,13 @@ object SubagentTool extends Tool:
     else
       val parsedMode = modeRaw match
         case None | Some("readonly") => Right(SubagentMode.Readonly)
-        case Some("worker")          => Right(SubagentMode.Worker)
+        case Some("worker") => Right(SubagentMode.Worker)
         case Some(other) =>
           Left(ToolError(s"Invalid mode '$other': expected 'readonly' or 'worker'."))
 
       val parsedIsolation = isolationRaw match
         case None | Some("workspace") => Right(SubagentIsolation.Workspace)
-        case Some("worktree")         => Right(SubagentIsolation.Worktree)
+        case Some("worktree") => Right(SubagentIsolation.Worktree)
         case Some(other) =>
           Left(ToolError(s"Invalid isolation '$other': expected 'workspace' or 'worktree'."))
 

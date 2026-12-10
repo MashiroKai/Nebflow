@@ -48,7 +48,9 @@ class RestartRecoveryNoticeSpec extends CatsEffectSuite:
       createdAt = 1_700_000_000_000L
     )
 
-  test("notifyOnStartup emits one complete report with 3-way classification, truncated title, task number, and preserves row states") {
+  test(
+    "notifyOnStartup emits one complete report with 3-way classification, truncated title, task number, and preserves row states"
+  ) {
     val tmp = os.temp.dir(prefix = "restart-recovery-notice-1")
     try
       val dataRoot = tmp / "data"
@@ -73,7 +75,12 @@ class RestartRecoveryNoticeSpec extends CatsEffectSuite:
       val program = for
         _ <- RestartNotice.writeInstanceActivity(
           dataRoot,
-          RestartNotice.InstanceActivity(pid = 1001L, bootId = "old-boot", startedAtMs = prevActiveMs - 5000L, lastActiveAtMs = prevActiveMs)
+          RestartNotice.InstanceActivity(
+            pid = 1001L,
+            bootId = "old-boot",
+            startedAtMs = prevActiveMs - 5000L,
+            lastActiveAtMs = prevActiveMs
+          )
         )
         _ <- sessionStore.saveMessagesForSession(
           rootId,

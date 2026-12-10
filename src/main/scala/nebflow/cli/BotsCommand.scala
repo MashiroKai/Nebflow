@@ -5,8 +5,8 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.parser.parse as jsonParse
 import io.circe.syntax.*
-import nebflow.core.{BotRecord, BotStore}
 import nebflow.core.project.ProjectDef
+import nebflow.core.{BotRecord, BotStore}
 
 /**
  * Resident Bot read-only CLI (`bots list`, `bots show <id>`, `bots doctor`).
@@ -141,6 +141,7 @@ end BotsList
 private[cli] object BotsShow extends CliSubcommand:
   def name = "show"
   def description = "Show one bot's details, bound projects, and resolution status"
+
   def params = List(
     CliParam("id", short = Some('i'), description = "Bot ID (or name)", required = true)
   )
@@ -194,7 +195,8 @@ private[cli] object BotsShow extends CliSubcommand:
               else
                 refs.foreach { r =>
                   val state =
-                    if !r.dangling then s"resolved (${r.matchedBy.getOrElse("name")} -> ${r.projectName.getOrElse(r.ref)})"
+                    if !r.dangling then
+                      s"resolved (${r.matchedBy.getOrElse("name")} -> ${r.projectName.getOrElse(r.ref)})"
                     else s"DANGLING [${r.status} / ${r.category.getOrElse(r.status)}] — ${r.suggestion.getOrElse("")}"
                   lines += s"    - ${r.ref}: $state"
                 }
@@ -284,9 +286,7 @@ private[cli] object BotsDoctor extends CliSubcommand:
     }
 end BotsDoctor
 
-/**
- * Shared read-only query & resolution engine for `stand bots` and `stand projects`.
- */
+/** Shared read-only query & resolution engine for `stand bots` and `stand projects`. */
 private[cli] object BotProjectQuery:
 
   final case class ProjectEntry(
@@ -346,7 +346,7 @@ private[cli] object BotProjectQuery:
   ): IO[Snapshot] =
     val clientOptIO = ctx.client match
       case some @ Some(_) => IO.pure(some)
-      case None           => probe
+      case None => probe
 
     clientOptIO.flatMap {
       case Some(client) =>
@@ -362,8 +362,16 @@ private[cli] object BotProjectQuery:
 
   private[cli] def parseRuntimeSnapshot(botsJson: Json, projectsJson: Json): Snapshot =
     val bots = botsJson.hcursor.downField("bots").as[List[BotRecord]].getOrElse(Nil)
-    val mounted = projectsJson.hcursor.downField("projects").as[List[Json]].getOrElse(Nil).flatMap(parseProjectRow(_, unmounted = false))
-    val unmounted = projectsJson.hcursor.downField("unmounted").as[List[Json]].getOrElse(Nil).flatMap(parseProjectRow(_, unmounted = true))
+    val mounted = projectsJson.hcursor
+      .downField("projects")
+      .as[List[Json]]
+      .getOrElse(Nil)
+      .flatMap(parseProjectRow(_, unmounted = false))
+    val unmounted = projectsJson.hcursor
+      .downField("unmounted")
+      .as[List[Json]]
+      .getOrElse(Nil)
+      .flatMap(parseProjectRow(_, unmounted = true))
     Snapshot(
       source = "runtime",
       sourceDetail = "gateway",
@@ -454,7 +462,8 @@ private[cli] object BotProjectQuery:
             else
               try
                 jsonParse(os.read(pJson)).toOption.flatMap { j =>
-                  val rawId = j.hcursor.downField("id").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+                  val rawId =
+                    j.hcursor.downField("id").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
                   j.as[ProjectDef].toOption.map(pd => pd -> rawId)
                 }
               catch case _: Exception => None
@@ -487,7 +496,8 @@ private[cli] object BotProjectQuery:
             status = "unmounted",
             category = Some("unmount_ghost"),
             dangling = true,
-            suggestion = Some(s"Project '${p.name}' is unmounted; remount it or remove '$ref' from bot '${bot.id}' projectIds")
+            suggestion =
+              Some(s"Project '${p.name}' is unmounted; remount it or remove '$ref' from bot '${bot.id}' projectIds")
           )
         case Some((matchedBy, p)) =>
           ResolvedProjectRef(
@@ -509,7 +519,9 @@ private[cli] object BotProjectQuery:
             status = "missing",
             category = Some("rename_or_missing"),
             dangling = true,
-            suggestion = Some(s"Project '$ref' not found (possibly renamed or deleted); update or remove '$ref' in bot '${bot.id}' projectIds")
+            suggestion = Some(
+              s"Project '$ref' not found (possibly renamed or deleted); update or remove '$ref' in bot '${bot.id}' projectIds"
+            )
           )
     }
 

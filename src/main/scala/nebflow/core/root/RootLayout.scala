@@ -241,7 +241,7 @@ object RootLayout:
     val target0 = firstAccountRoot(machineRoot)
     val accountSub = target0.flatMap(d => AccountRoot.readProfile(d).map(_.accountSub))
     val nominalTarget = target0.getOrElse(machineRoot / PendingClaimDirName / "next")
-    val (files, bytes) = entries.foldLeft((0, 0L)) { case ((f, b), e) => 
+    val (files, bytes) = entries.foldLeft((0, 0L)) { case ((f, b), e) =>
       val (ef, eb) = countTree(e)
       (f + ef, b + eb)
     }
@@ -253,8 +253,7 @@ object RootLayout:
       entries = entries.map(_.last),
       files = files,
       bytes = bytes,
-      alreadyMigrated =
-        entries.isEmpty && (AccountRoot.readLayoutMarker(machineRoot).isDefined || target0.isDefined)
+      alreadyMigrated = entries.isEmpty && (AccountRoot.readLayoutMarker(machineRoot).isDefined || target0.isDefined)
     )
 
   /** 待迁条目（布局本体绝不自迁：accounts/ · unauthenticated/ · pending-claim/ · 标记 · 指针 · 记账）。 */
@@ -327,8 +326,7 @@ object RootLayout:
       // 搬回：先复制回源根，逐条核对与 manifest 摘要一致，才允许删副本。
       entries.map(_.name).distinct.foreach { name =>
         val copy = report.accountRoot / os.SubPath(name)
-        if os.exists(copy) then
-          copyTree(copy, report.machineRoot / name, report.machineRoot, mutable.ListBuffer.empty)
+        if os.exists(copy) then copyTree(copy, report.machineRoot / name, report.machineRoot, mutable.ListBuffer.empty)
       }
       val restoreProblems = files.flatMap { f =>
         val restored = report.machineRoot / os.SubPath(f.path)

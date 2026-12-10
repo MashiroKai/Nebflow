@@ -1,7 +1,7 @@
 package nebflow.core.livesession
 
-import io.circe.{Encoder, Json}
 import io.circe.syntax.*
+import io.circe.{Encoder, Json}
 
 enum LiveKind(val wire: String):
   case Bu extends LiveKind("bu")
@@ -46,6 +46,7 @@ final case class LiveSessionSummary(
 )
 
 object LiveSessionSummary:
+
   given Encoder[LiveSessionSummary] = Encoder.instance { s =>
     Json.obj(
       "stableId" -> s.identity.stableId.asJson,

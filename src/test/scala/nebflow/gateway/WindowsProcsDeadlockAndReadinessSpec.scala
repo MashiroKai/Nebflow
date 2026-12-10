@@ -56,7 +56,9 @@ class WindowsProcsDeadlockAndReadinessSpec extends FunSuite:
     assert(parsed(1234L).contains("stand-assembly-1.0.jar"))
     assertEquals(parsed(9012L), "stand.exe --port 6138")
 
-  test("GatewayReadiness serves 200 warming on /api/health, 503 Retry-After: 1 on business routes, then transitions to ready"):
+  test(
+    "GatewayReadiness serves 200 warming on /api/health, 503 Retry-After: 1 on business routes, then transitions to ready"
+  ):
     val liveAppRef = Ref.unsafe[IO, Option[HttpApp[IO]]](None)
     val phaseRef = Ref.unsafe[IO, String](GatewayReadiness.Phase.Warming.wire)
     val tokenRef = Ref.unsafe[IO, String]("test-token")
@@ -94,12 +96,14 @@ class WindowsProcsDeadlockAndReadinessSpec extends FunSuite:
     assertEquals(bizWarm.as[Json].unsafeRunSync().hcursor.downField("phase").as[String], Right("warming"))
 
     // 4. Transition to ready
-    val readyRoutes = HttpRoutes.of[IO] {
-      case GET -> Root / "api" / "health" =>
-        phaseRef.get.flatMap(p => Ok(Json.obj("status" -> "ok".asJson, "phase" -> p.asJson)))
-      case GET -> Root / "api" / "sessions" =>
-        Ok(Json.obj("sessions" -> Json.arr()))
-    }.orNotFound
+    val readyRoutes = HttpRoutes
+      .of[IO] {
+        case GET -> Root / "api" / "health" =>
+          phaseRef.get.flatMap(p => Ok(Json.obj("status" -> "ok".asJson, "phase" -> p.asJson)))
+        case GET -> Root / "api" / "sessions" =>
+          Ok(Json.obj("sessions" -> Json.arr()))
+      }
+      .orNotFound
 
     (phaseRef.set(GatewayReadiness.Phase.Ready.wire) *> liveAppRef.set(Some(readyRoutes))).unsafeRunSync()
 

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "change": "branch-merge-mechanism",
+  "mappings": [
+    {
+      "requirement": "BMM-REQ-001",
+      "scenario": "BMM-SCN-001",
+      "implementation": [
+        "src/test/scala/nebflow/gateway/rest/BranchMergeRoutesSpec.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/BranchMergeRoutesSpec.scala",
+          "name": "BranchMergeRoutesSpec"
+        }
+      ]
+    }
+  ]
+}

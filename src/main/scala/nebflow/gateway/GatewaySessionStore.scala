@@ -9,8 +9,8 @@ import nebflow.shared.Branding
 import org.http4s.{ResponseCookie, SameSite}
 
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
 import java.nio.charset.StandardCharsets
+import java.nio.file.StandardOpenOption
 import java.security.{MessageDigest, SecureRandom}
 import java.util.Base64
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
@@ -50,6 +50,7 @@ final case class SessionRecord(
 object SessionRecord:
   /** Snapshot (de)serialization for the optional persistence file — field names are the wire. */
   private val baseEncoder: io.circe.Encoder[SessionRecord] = io.circe.generic.semiauto.deriveEncoder
+
   private val compatDecoder: io.circe.Decoder[SessionRecord] = io.circe.Decoder.instance { c =>
     for
       sessionId <- c.get[String]("sessionId")
@@ -402,7 +403,7 @@ object GatewaySessionStore:
 
   /**
    * Device-scoped session cookie name so multiple devices accessed under the
-   * same origin (e.g. `https://link.mystand.space/?device=dev-kai` and
+   * same origin (e.g. `https://link.mystand.space/?device=dev-laptop` and
    * `?device=dev-local` in parallel browser tabs) never overwrite each other's
    * HttpOnly session cookie. Empty deviceId falls back to legacy [[CookieName]].
    */

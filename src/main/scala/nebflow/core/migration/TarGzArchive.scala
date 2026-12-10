@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.migration
 
 import java.io.{BufferedInputStream, BufferedOutputStream, EOFException, InputStream, OutputStream}

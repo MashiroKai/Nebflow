@@ -1,8 +1,9 @@
 package nebflow.core.memory
 
+import nebflow.shared.{Message, MessageRole}
+
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import nebflow.shared.{Message, MessageRole}
 
 /**
  * 阶段二小 LLM 输入过滤器（设计件 §2.1 可见范围契约 + 审核意见 8 脱敏 + 审核意见 9 源流对齐）。

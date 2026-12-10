@@ -96,7 +96,10 @@ final class BrowserTakeoverRegistry:
       .toList
 
   def activeOwners(): List[String] =
-    states.values().asScala.iterator
+    states
+      .values()
+      .asScala
+      .iterator
       .flatMap(s => s.synchronized { s.owner })
       .toList
       .distinct

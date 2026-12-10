@@ -400,8 +400,7 @@ When to use:
           IO.pure(missingError(registry))
         case None =>
           resources.subAgentTaskStore.findByTaskId(sessionId).flatMap {
-            case Some(task)
-                if Set("running", "restarting", "pending-recovery", "frozen").contains(task.status) =>
+            case Some(task) if Set("running", "restarting", "pending-recovery", "frozen").contains(task.status) =>
               val parentRoot =
                 task.rootSessionId.map(_.trim).filter(_.nonEmpty).getOrElse {
                   if task.parentSessionId.isEmpty then ""

@@ -1,12 +1,15 @@
+// scalafix:off DisableSyntax.return
 package nebflow.gateway
 
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.shared.PathUtil
 import nebflow.core.project.{ProjectDef, ProjectStore}
+import nebflow.shared.PathUtil
+
 import java.nio.file.{AccessDeniedException, Files, NoSuchFileException, Path}
 import java.util.UUID
+
 import scala.util.Using
 
 /**
@@ -59,9 +62,9 @@ private[gateway] object WikiSourceCheck:
     val caretIdx = raw.indexOf('^')
     val cut = (hashIdx, caretIdx) match
       case (h, c) if h >= 0 && c >= 0 => math.min(h, c)
-      case (h, _) if h >= 0           => h
-      case (_, c) if c >= 0           => c
-      case _                          => -1
+      case (h, _) if h >= 0 => h
+      case (_, c) if c >= 0 => c
+      case _ => -1
     if cut > 0 then raw.substring(0, cut) else raw
 
   private def realRoot(p: os.Path): Option[Path] =
@@ -116,14 +119,13 @@ private[gateway] object WikiSourceCheck:
           IO.blocking {
             val targetProjects = req.project.map(_.trim).filter(_.nonEmpty) match
               case Some(name) => projects.filter(_.name == name)
-              case None       => projects
+              case None => projects
 
             if req.project.exists(_.trim.nonEmpty) && targetProjects.isEmpty then
               resultJson("outside_scope", allowed = false, canReveal = false, "来源项目未挂载或不存在")
             else
               val remoteOnly = targetProjects.nonEmpty && targetProjects.forall(isRemoteProject)
-              if remoteOnly then
-                resultJson("indeterminate", allowed = false, canReveal = false, "远端设备来源暂无法在本机预检")
+              if remoteOnly then resultJson("indeterminate", allowed = false, canReveal = false, "远端设备来源暂无法在本机预检")
               else
                 val localProjects = targetProjects.filterNot(isRemoteProject)
                 evaluateLocalProjects(target, req.basePath, localProjects, policy)
@@ -145,19 +147,15 @@ private[gateway] object WikiSourceCheck:
         val roots = allowedRootsFor(pd)
         val candidates = resolveCandidates(target, pd, roots, basePath)
         for cand <- candidates do
-          if !Files.exists(cand) then
-            sawNotFound = true
+          if !Files.exists(cand) then sawNotFound = true
           else
             val realTry = scala.util.Try(cand.toRealPath())
             realTry.toOption match
               case None => sawNotFound = true
               case Some(real) =>
-                if !Files.isRegularFile(real) then
-                  sawOutside = true
-                else if !roots.exists(r => real.startsWith(r)) then
-                  sawOutside = true
-                else if NfFilePolicy.nfVerdictForReal(real, policy).isDefined then
-                  sawOutside = true
+                if !Files.isRegularFile(real) then sawOutside = true
+                else if !roots.exists(r => real.startsWith(r)) then sawOutside = true
+                else if NfFilePolicy.nfVerdictForReal(real, policy).isDefined then sawOutside = true
                 else
                   val readAttempt = scala.util.Try {
                     Using.resource(Files.newInputStream(real))(_.read())
@@ -182,12 +180,8 @@ private[gateway] object WikiSourceCheck:
                     case scala.util.Failure(_) =>
                       sawDenied = true
 
-      if sawOutside then
-        resultJson("outside_scope", allowed = false, canReveal = false, "来源路径不可访问")
-      else if sawDenied then
-        resultJson("permission_denied", allowed = false, canReveal = false, "无权读取该来源文件")
-      else if sawNotFound then
-        resultJson("not_found", allowed = false, canReveal = false, "来源文件不存在")
-      else
-        resultJson("outside_scope", allowed = false, canReveal = false, "来源路径不可访问")
+      if sawOutside then resultJson("outside_scope", allowed = false, canReveal = false, "来源路径不可访问")
+      else if sawDenied then resultJson("permission_denied", allowed = false, canReveal = false, "无权读取该来源文件")
+      else if sawNotFound then resultJson("not_found", allowed = false, canReveal = false, "来源文件不存在")
+      else resultJson("outside_scope", allowed = false, canReveal = false, "来源路径不可访问")
 end WikiSourceCheck

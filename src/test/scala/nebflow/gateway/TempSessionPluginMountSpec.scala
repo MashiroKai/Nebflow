@@ -203,7 +203,9 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
     val unknownToolkit = unknownEntries.find(_.hcursor.downField("name").as[String] == Right("web-search-toolkit")).get
     assertEquals(unknownToolkit.hcursor.downField("mountable").as[Boolean], Right(false))
 
-  test("temp session mount delivers confirmation card to tempSid, populates buildToolPlan and tailContextFor, and updates available"):
+  test(
+    "temp session mount delivers confirmation card to tempSid, populates buildToolPlan and tailContextFor, and updates available"
+  ):
     val tempSid = createTempSession()
     writePlugin(
       "web-search-toolkit",
@@ -281,7 +283,14 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
       .unsafeRunSync()
     assertEquals(noHubResp.status, Status.BadRequest)
     assert(
-      noHubResp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("").contains("interaction hub unavailable"),
+      noHubResp
+        .as[Json]
+        .unsafeRunSync()
+        .hcursor
+        .downField("error")
+        .as[String]
+        .getOrElse("")
+        .contains("interaction hub unavailable"),
       "must report interaction hub unavailable"
     )
     assertEquals(SessionPluginMounts.mounted(tempSid), Nil)
@@ -349,9 +358,18 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
       )
     )
     assert(!rendered.contains(secretMarker), "bot prompt must not leak into temp session prompt sections")
-    assert(!ContextRefresher.shouldInjectMemory(BotIdentityResolver.TempSessionAgentName, headless = false, isBot = false, isTempSession = true))
+    assert(
+      !ContextRefresher.shouldInjectMemory(
+        BotIdentityResolver.TempSessionAgentName,
+        headless = false,
+        isBot = false,
+        isTempSession = true
+      )
+    )
 
-  test("guard denials (uninstalled, dispatch-disabled, agentLoad=false), idempotent already-mounted, and closeSession reset"):
+  test(
+    "guard denials (uninstalled, dispatch-disabled, agentLoad=false), idempotent already-mounted, and closeSession reset"
+  ):
     val tempSid = createTempSession()
     writePlugin("good-plugin", tools = List("Curl"), withSkill = true)
     writePlugin("disabled-plugin", tools = List("WebSearch"), withSkill = true)
@@ -384,12 +402,14 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
         _ = assertEquals(SessionPluginMounts.mounted(tempSid), Nil)
 
         // 3. Mount good-plugin -> 200 mounted
-        f1 <- app.run(
-          authed(
-            Request[IO](Method.POST, Uri.unsafeFromString("/api/plugins/mount"))
-              .withEntity(Json.obj("session" -> tempSid.asJson, "plugin" -> "good-plugin".asJson))
+        f1 <- app
+          .run(
+            authed(
+              Request[IO](Method.POST, Uri.unsafeFromString("/api/plugins/mount"))
+                .withEntity(Json.obj("session" -> tempSid.asJson, "plugin" -> "good-plugin".asJson))
+            )
           )
-        ).start
+          .start
         _ <- approvePendingCard(hub, tempSid)
         r1 <- f1.joinWithNever
         b1 <- r1.as[Json]

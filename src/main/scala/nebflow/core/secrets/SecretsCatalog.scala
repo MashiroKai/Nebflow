@@ -248,8 +248,14 @@ object SecretsCatalog:
                     entry.hcursor.downField("tags").as[List[String]].getOrElse(Nil)
                   )
                   val scope = normalizeScope(entry.hcursor.downField("scope").as[String].getOrElse(ScopeAccount))
-                  val devId = if scope == ScopeDevice then entry.hcursor.downField("deviceId").as[String].toOption.map(_.trim).filter(_.nonEmpty) else None
-                  val devName = if scope == ScopeDevice then entry.hcursor.downField("deviceName").as[String].toOption.map(_.trim).filter(_.nonEmpty) else None
+                  val devId =
+                    if scope == ScopeDevice then
+                      entry.hcursor.downField("deviceId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                    else None
+                  val devName =
+                    if scope == ScopeDevice then
+                      entry.hcursor.downField("deviceName").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                    else None
                   // An entry carrying no field at all is not metadata — drop
                   // it rather than materialise a meaningless row.
                   if vn.isEmpty && desc.isEmpty && tags.isEmpty && scope == ScopeAccount && devId.isEmpty then None

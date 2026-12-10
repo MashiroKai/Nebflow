@@ -85,14 +85,13 @@ class Task3271RelayPortalDirectSpec extends CatsEffectSuite:
         held = ws.holdNextSend()
         f1 <- sender.send("""{"type":"body_frame","seq":0}""").start
         // Wait until f1 actually enters SingleSlotWs.sendText (past grantControlWindow park)
-        _ <- {
+        _ <-
           def waitSent(rem: Int): IO[Unit] =
             IO(ws.sent.size() >= 1).flatMap {
-              case true  => IO.unit
+              case true => IO.unit
               case false => if rem <= 0 then IO.unit else IO.sleep(10.millis) *> waitSent(rem - 1)
             }
           waitSent(200)
-        }
         // Concurrent relay_response must wait on RelayFrameSender instead of hitting Send pending
         f2 <- tunnel.sendTextSerialized(ws, """{"type":"relay_response","requestId":"r1"}""").start
         _ <- IO.sleep(40.millis)

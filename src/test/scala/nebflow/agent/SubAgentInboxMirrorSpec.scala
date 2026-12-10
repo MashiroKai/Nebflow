@@ -93,8 +93,10 @@ class SubAgentInboxMirrorSpec extends FunSuite:
   private def toggleOn[A](body: => A): A = setSwitch("on")(body)
   private def toggleOff[A](body: => A): A = setSwitch("off")(body)
 
-  /** 缺省态（移除 system property；测试 JVM 不设环境变量——若外部设了 on，①-1 即红
-   *  = 负控 B 的红位）。 */
+  /**
+   * 缺省态（移除 system property；测试 JVM 不设环境变量——若外部设了 on，①-1 即红
+   *  = 负控 B 的红位）。
+   */
   private def defaultState[A](body: => A): A =
     val prev = sys.props.get(InjectedInboxMirror.SwitchProp)
     try
@@ -255,7 +257,8 @@ class SubAgentInboxMirrorSpec extends FunSuite:
     toggleOn {
       val row = UiMessage.User("failure probe", injected = true, timestamp = 1L, source = Some("mail"))
       val append: InjectedInboxMirror.Append =
-        (target, _) => if target == "delegate-A" then IO.raiseError(new RuntimeException("disk unavailable")) else IO.unit
+        (target, _) =>
+          if target == "delegate-A" then IO.raiseError(new RuntimeException("disk unavailable")) else IO.unit
       val result = InjectedInboxMirror
         .mirror(
           List("delegate-A" -> "root-1", "node-B" -> "root-1"),

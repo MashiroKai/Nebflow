@@ -10,6 +10,7 @@ import java.net.{InetAddress, SocketTimeoutException, URI}
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.util.control.NoStackTrace
 
 /**
@@ -77,8 +78,7 @@ object LinkImgProxyService:
             val existing = inFlight.putIfAbsent(normalized, fresh)
             if existing != null then existing.get
             else
-              fetchInternal(normalized)
-                .attempt
+              fetchInternal(normalized).attempt
                 .flatMap {
                   case Right(res) =>
                     putCache(normalized, res)
@@ -101,7 +101,7 @@ object LinkImgProxyService:
             it.remove()
             removed += 1
       val ttl = res match
-        case _: ImageResult.Hit  => PositiveCacheTtlMs
+        case _: ImageResult.Hit => PositiveCacheTtlMs
         case _: ImageResult.Miss => NegativeCacheTtlMs
       cache.put(key, CacheEntry(res, now() + ttl))
 
@@ -135,7 +135,10 @@ object LinkImgProxyService:
                     val isTimeout = err.isInstanceOf[SocketTimeoutException] ||
                       Option(err.getMessage).exists(_.contains("timeout"))
                     if isTimeout then IO.pure(ImageResult.Miss(504, "timeout", "image fetch timed out", now()))
-                    else IO.pure(ImageResult.Miss(502, "fetch-failed", Option(err.getMessage).getOrElse("fetch failed"), now()))
+                    else
+                      IO.pure(
+                        ImageResult.Miss(502, "fetch-failed", Option(err.getMessage).getOrElse("fetch failed"), now())
+                      )
                   case Right(Hop.Redirect(to)) =>
                     if hopsLeft <= 0 then
                       IO.pure(ImageResult.Miss(502, "too-many-redirects", "too many redirects", now()))
@@ -145,21 +148,21 @@ object LinkImgProxyService:
                         catch case _: Throwable => None
                       nextOpt match
                         case Some(nextUri) => hop(nextUri, hopsLeft - 1)
-                        case None          => IO.pure(ImageResult.Miss(502, "bad-redirect", "invalid redirect target", now()))
+                        case None => IO.pure(ImageResult.Miss(502, "bad-redirect", "invalid redirect target", now()))
                   case Right(Hop.Done(_, status, contentType, body)) =>
-                    if status == 404 then
-                      IO.pure(ImageResult.Miss(404, "http-404", "image not found", now()))
+                    if status == 404 then IO.pure(ImageResult.Miss(404, "http-404", "image not found", now()))
                     else if status < 200 || status >= 300 then
                       IO.pure(ImageResult.Miss(502, s"http-$status", s"origin answered HTTP $status", now()))
                     else
                       isAllowedImageContentType(contentType) match
                         case None =>
-                          IO.pure(ImageResult.Miss(415, "unsupported-media-type", s"disallowed content-type: $contentType", now()))
+                          IO.pure(
+                            ImageResult
+                              .Miss(415, "unsupported-media-type", s"disallowed content-type: $contentType", now())
+                          )
                         case Some(validCt) =>
-                          if body.isEmpty then
-                            IO.pure(ImageResult.Miss(502, "empty-body", "empty image body", now()))
-                          else
-                            IO.pure(ImageResult.Hit(validCt, body, now()))
+                          if body.isEmpty then IO.pure(ImageResult.Miss(502, "empty-body", "empty image body", now()))
+                          else IO.pure(ImageResult.Hit(validCt, body, now()))
                 }
 
           hop(uri, P.MaxRedirects)
@@ -185,13 +188,12 @@ object LinkImgProxyService:
         if status >= 300 && status < 400 then
           headers.get("location").filter(_.nonEmpty) match
             case Some(loc) => Hop.Redirect(new URI(loc))
-            case None      => Hop.Done(uri, status, "", Array.emptyByteArray)
+            case None => Hop.Done(uri, status, "", Array.emptyByteArray)
         else if status < 200 || status >= 300 then
           Hop.Done(uri, status, headers.getOrElse("content-type", ""), Array.emptyByteArray)
         else
           val ct = headers.getOrElse("content-type", "")
-          if isAllowedImageContentType(ct).isEmpty then
-            Hop.Done(uri, status, ct, Array.emptyByteArray)
+          if isAllowedImageContentType(ct).isEmpty then Hop.Done(uri, status, ct, Array.emptyByteArray)
           else
             val declared = headers.get("content-length").flatMap(_.toLongOption).filter(_ >= 0)
             if declared.exists(_ > MaxImageBytes.toLong) then throw TooLarge(MaxImageBytes)

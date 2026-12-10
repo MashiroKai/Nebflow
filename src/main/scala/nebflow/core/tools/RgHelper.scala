@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.tools
 
 import java.io.{BufferedReader, File, InputStreamReader}

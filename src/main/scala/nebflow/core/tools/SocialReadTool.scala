@@ -3,8 +3,8 @@ package nebflow.core.tools
 import cats.effect.IO
 import io.circe.*
 import io.circe.syntax.*
-import nebflow.core.{DropboxServicePort, FriendServicePort, NeblinkServicePort}
 import nebflow.core.ask.AskSessions
+import nebflow.core.{DropboxServicePort, FriendServicePort, NeblinkServicePort}
 import nebflow.shared.*
 
 import java.util.Locale
@@ -107,7 +107,8 @@ object SocialReadTool extends Tool:
         val k = input("kind").flatMap(_.asString).getOrElse("all")
         s"SocialRead(list_conversations, kind=$k)"
       case "read_messages" =>
-        val target = input("locator").flatMap(_.asString).orElse(input("conversationId").flatMap(_.asString)).getOrElse("?")
+        val target =
+          input("locator").flatMap(_.asString).orElse(input("conversationId").flatMap(_.asString)).getOrElse("?")
         s"SocialRead(read_messages, $target)"
       case "search_messages" =>
         val q = input("query").flatMap(_.asString).getOrElse("").take(40)
@@ -127,9 +128,12 @@ object SocialReadTool extends Tool:
     if s.length <= MaxPreviewChars then s else s.take(MaxPreviewChars - 3) + "..."
 
   private def stringField(input: JsonObject, key: String): Option[String] =
-    input(key).flatMap { j =>
-      j.asString.orElse(j.asNumber.map(_.toString))
-    }.map(_.trim).filter(_.nonEmpty)
+    input(key)
+      .flatMap { j =>
+        j.asString.orElse(j.asNumber.map(_.toString))
+      }
+      .map(_.trim)
+      .filter(_.nonEmpty)
 
   private def auditAndReturn(
     ctx: ToolContext,
@@ -196,17 +200,20 @@ object SocialReadTool extends Tool:
       else
         action match
           case "list_conversations" => handleListConversations(input, ctx, dataRootOverride)
-          case "read_messages"      => handleReadMessages(input, ctx, dataRootOverride)
-          case "search_messages"    => handleSearchMessages(input, ctx, dataRootOverride)
+          case "read_messages" => handleReadMessages(input, ctx, dataRootOverride)
+          case "search_messages" => handleSearchMessages(input, ctx, dataRootOverride)
 
   private def handleListConversations(
     input: JsonObject,
     ctx: ToolContext,
     dataRootOverride: Option[os.Path]
   ): IO[Either[ToolError, String]] =
-    val kind = input("kind").flatMap(_.asString).map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty).getOrElse("all")
+    val kind =
+      input("kind").flatMap(_.asString).map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty).getOrElse("all")
     if !ValidKinds.contains(kind) then
-      IO.pure(Left(ToolError(s"SocialRead: invalid kind '$kind' (expected: all, friend, group, device). (INVALID_KIND)")))
+      IO.pure(
+        Left(ToolError(s"SocialRead: invalid kind '$kind' (expected: all, friend, group, device). (INVALID_KIND)"))
+      )
     else
       val needSocial = kind == "all" || kind == "friend" || kind == "group"
       val needDevice = kind == "all" || kind == "device"
@@ -225,7 +232,8 @@ object SocialReadTool extends Tool:
                 case Right(convs) =>
                   val filtered = convs.filter(c => kind == "all" || c.kind == kind)
                   val items = filtered.map { c =>
-                    val lastLoc = c.lastMessageId.map(mid => SocialMessageLocator.formatUri(c.kind, c.conversationId, mid.toString))
+                    val lastLoc =
+                      c.lastMessageId.map(mid => SocialMessageLocator.formatUri(c.kind, c.conversationId, mid.toString))
                     Json.obj(
                       "conversationId" -> c.conversationId.asJson,
                       "kind" -> c.kind.asJson,
@@ -322,10 +330,13 @@ object SocialReadTool extends Tool:
 
     val cursorCount = List(aroundRaw, beforeRaw, afterRaw).count(_.isDefined)
     val parsedLocEither: Either[String, Option[SocialMessageLocator]] = locatorRaw match
-      case None    => Right(None)
+      case None => Right(None)
       case Some(l) => SocialMessageLocator.parse(l).map(Some(_))
 
-    val validated: Either[ToolError, (Option[SocialMessageLocator], String, Option[String], Option[String], Option[String], Option[String])] =
+    val validated: Either[
+      ToolError,
+      (Option[SocialMessageLocator], String, Option[String], Option[String], Option[String], Option[String])
+    ] =
       if cursorCount > 1 then
         Left(ToolError("SocialRead: `around`, `before`, and `after` are mutually exclusive. (INVALID_CURSOR)"))
       else if kindHint.exists(k => !SocialMessageLocator.ValidKinds.contains(k)) then
@@ -335,9 +346,17 @@ object SocialReadTool extends Tool:
           case Left(err) => Left(ToolError(s"SocialRead: $err (INVALID_LOCATOR)"))
           case Right(Some(loc)) =>
             if convIdRaw.exists(_ != loc.conversationId) then
-              Left(ToolError(s"SocialRead: conversationId '${convIdRaw.get}' does not match locator conversationId '${loc.conversationId}'. (LOCATOR_MISMATCH)"))
+              Left(
+                ToolError(
+                  s"SocialRead: conversationId '${convIdRaw.get}' does not match locator conversationId '${loc.conversationId}'. (LOCATOR_MISMATCH)"
+                )
+              )
             else if kindHint.exists(_ != loc.kind) then
-              Left(ToolError(s"SocialRead: kind '${kindHint.get}' does not match locator kind '${loc.kind}'. (LOCATOR_MISMATCH)"))
+              Left(
+                ToolError(
+                  s"SocialRead: kind '${kindHint.get}' does not match locator kind '${loc.kind}'. (LOCATOR_MISMATCH)"
+                )
+              )
             else
               val effectiveAround = if cursorCount == 0 then Some(loc.messageId) else aroundRaw
               Right((Some(loc), loc.conversationId, Some(loc.kind), effectiveAround, beforeRaw, afterRaw))
@@ -360,7 +379,8 @@ object SocialReadTool extends Tool:
           explicitKindOpt match
             case Some("device") =>
               nsOpt.fold(IO.pure(("device", Some(convId))))(
-                _.peers.map(ps => ("device", ps.find(_.deviceId == convId).map(_.deviceName).orElse(Some(convId))))
+                _.peers
+                  .map(ps => ("device", ps.find(_.deviceId == convId).map(_.deviceName).orElse(Some(convId))))
                   .handleError(_ => ("device", Some(convId)))
               )
             case Some(k) =>
@@ -378,10 +398,13 @@ object SocialReadTool extends Tool:
                 socialMatch <- fsOpt match
                   case None => IO.pure(None)
                   case Some(fs) =>
-                    fs.listConversationEntries.map {
-                      case Right(convs) => convs.find(_.conversationId == convId).map(c => (c.kind, Some(c.displayName)))
-                      case Left(_)      => None
-                    }.handleError(_ => None)
+                    fs.listConversationEntries
+                      .map {
+                        case Right(convs) =>
+                          convs.find(_.conversationId == convId).map(c => (c.kind, Some(c.displayName)))
+                        case Left(_) => None
+                      }
+                      .handleError(_ => None)
                 resolved <- socialMatch match
                   case Some(pair) => IO.pure(pair)
                   case None =>
@@ -448,9 +471,18 @@ object SocialReadTool extends Tool:
                     case (label, Some(raw)) =>
                       raw.toLongOption match
                         case Some(v) if v >= 0L => Right(Some(v))
-                        case _ => Left(ToolError(s"SocialRead: `$label` must be a non-negative integer messageId for $resolvedKind conversations, got '$raw'. (INVALID_CURSOR)"))
+                        case _ =>
+                          Left(
+                            ToolError(
+                              s"SocialRead: `$label` must be a non-negative integer messageId for $resolvedKind conversations, got '$raw'. (INVALID_CURSOR)"
+                            )
+                          )
                   }
-                  (parseLongCursor("around", effAround), parseLongCursor("before", effBefore), parseLongCursor("after", effAfter)) match
+                  (
+                    parseLongCursor("around", effAround),
+                    parseLongCursor("before", effBefore),
+                    parseLongCursor("after", effAfter)
+                  ) match
                     case (Left(e), _, _) => IO.pure(Left(e))
                     case (_, Left(e), _) => IO.pure(Left(e))
                     case (_, _, Left(e)) => IO.pure(Left(e))
@@ -488,7 +520,16 @@ object SocialReadTool extends Tool:
                           Right((json, win.messages.size))
                       }
 
-          readIo.map(auditAndReturn(ctx, "read_messages", Some(convId), locOpt.map(_.uri).orElse(locatorRaw), None, dataRootOverride))
+          readIo.map(
+            auditAndReturn(
+              ctx,
+              "read_messages",
+              Some(convId),
+              locOpt.map(_.uri).orElse(locatorRaw),
+              None,
+              dataRootOverride
+            )
+          )
         }
 
   private def sliceDeviceWindow(
@@ -599,7 +640,9 @@ object SocialReadTool extends Tool:
                 allIds = (peers.map(_.deviceId) ++ histIds).distinct.filter(id => tidFilter.forall(_ == id))
                 hits <- cats.Traverse[List].traverse(allIds) { devId =>
                   val disp = peerMap.get(devId).map(_.deviceName).filter(_.nonEmpty).getOrElse(devId)
-                  val nameOk = tnameFilter.forall(n => disp.toLowerCase(Locale.ROOT).contains(n) || devId.toLowerCase(Locale.ROOT).contains(n))
+                  val nameOk = tnameFilter.forall(n =>
+                    disp.toLowerCase(Locale.ROOT).contains(n) || devId.toLowerCase(Locale.ROOT).contains(n)
+                  )
                   if !nameOk then IO.pure(Nil)
                   else
                     dbx.getHistory(devId).map { msgs =>

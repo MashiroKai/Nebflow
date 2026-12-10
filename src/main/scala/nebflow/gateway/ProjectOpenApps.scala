@@ -107,7 +107,8 @@ private[gateway] object ProjectOpenApps:
         else
           require(Files.isRegularFile(real), "Custom editor must be an existing executable file")
           val lower = fileName.toLowerCase(java.util.Locale.ROOT)
-          val okWin = lower.endsWith(".exe") || lower.endsWith(".cmd") || lower.endsWith(".bat") || lower.endsWith(".com")
+          val okWin =
+            lower.endsWith(".exe") || lower.endsWith(".cmd") || lower.endsWith(".bat") || lower.endsWith(".com")
           if os.contains("windows") then require(okWin, "Custom editor must be an .exe, .cmd, .bat, or .com file")
           else require(Files.isExecutable(real), "Custom editor file is not executable")
           val cmd = if os.contains("windows") then windowsCommand(real.toString) else List(real.toString)

@@ -54,7 +54,9 @@ final class SocialHistoryHarvester(
                   val markDone =
                     if allCompleted then store.markGlobalHarvestDone()
                     else IO.pure(Right(()))
-                  markDone.map(_.map(_ => HarvestOutcome(convCount, msgCount, completed = allCompleted, cancelled = false)))
+                  markDone.map(
+                    _.map(_ => HarvestOutcome(convCount, msgCount, completed = allCompleted, cancelled = false))
+                  )
                 case target :: rest =>
                   harvestConversation(target, fetchPage, cancelSignal).flatMap {
                     case Left(err) => IO.pure(Left(err))
@@ -70,8 +72,7 @@ final class SocialHistoryHarvester(
                             )
                           )
                         )
-                      else
-                        loop(rest, convCount + 1, msgCount + ingested, allCompleted && done)
+                      else loop(rest, convCount + 1, msgCount + ingested, allCompleted && done)
                   }
           }
 
@@ -105,7 +106,7 @@ final class SocialHistoryHarvester(
                   IO.pure(Right((totalIngested, false, false)))
                 case Right(msgs) if msgs.isEmpty =>
                   store.updateHarvestProgress(target.conversationId, after, harvestDone = true).map {
-                    case Left(e)  => Left(e)
+                    case Left(e) => Left(e)
                     case Right(_) => Right((totalIngested, true, false))
                   }
                 case Right(msgs) =>

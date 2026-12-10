@@ -28,7 +28,8 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     "Temp and Canvas Ask allowlists carry kernel base + ChatHistorySearch + SendMessage + Card with Pop on Temp only"
   ):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
-    val expectedShared = expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "SocialRead", "SendMessage", "Card")
+    val expectedShared =
+      expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "SocialRead", "SendMessage", "Card")
     assertEquals(AskSessions.TempSessionAllowedTools, expectedShared ++ Set("AskUserQuestion", "Pop"))
     assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")
@@ -233,7 +234,11 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       override def getFolderName(folderId: String): Option[String] = None
       override def flushPendingUiWrites: IO[Unit] = IO.unit
       override def flushPendingMessages: IO[Unit] = IO.unit
-      override def getUiMessages(sessionId: String, offset: Int, limit: Int): IO[(List[nebflow.shared.UiMessage], Int)] =
+      override def getUiMessages(
+        sessionId: String,
+        offset: Int,
+        limit: Int
+      ): IO[(List[nebflow.shared.UiMessage], Int)] =
         IO(uiMessagesRef.get()).map(l => (l, l.size))
       override def updateToolUiMessage(
         sessionId: String,
@@ -304,7 +309,9 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       val updatedJson = io.circe.parser.parse(updatedTool.content).toOption.get
       assertEquals(updatedJson.hcursor.downField("consumed").as[Boolean].toOption, Some(true))
       assertEquals(updatedJson.hcursor.downField("selectedBotId").as[String].toOption, Some(b1.id))
-      assert(msgsAfter(1).asInstanceOf[nebflow.shared.UiMessage.Tool].content.startsWith(HandoffToBotTool.ReceiptSentinel))
+      assert(
+        msgsAfter(1).asInstanceOf[nebflow.shared.UiMessage.Tool].content.startsWith(HandoffToBotTool.ReceiptSentinel)
+      )
 
       // Second call (duplicate click / replay) is rejected without calling deliver again
       val second = HandoffToBotTool
@@ -349,8 +356,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         .unsafeRunSync()
       assert(third.isInstanceOf[HandoffToBotTool.SelectionOutcome.AlreadyConsumed], clue(third))
       assertEquals(delivered.size, 1)
-    finally
-      os.remove.all(tmpDir)
+    finally os.remove.all(tmpDir)
 
   test("Temp session is authorized for HandoffToBotTool and delivers to custom Bot and default Bot"):
     val tmpDir = os.Path(Files.createTempDirectory("temp-handoff-"))
@@ -425,8 +431,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         .unsafeRunSync()
       assert(resDefault.isRight, clue(resDefault))
       assertEquals(delivered.map(_.targetSessionId).toList, List(psCube.sessionId, defaultBot.sessionId))
-    finally
-      os.remove.all(tmpDir)
+    finally os.remove.all(tmpDir)
 
   test("HandoffToBot description documents delivered semantics, reply obligation, and Mail nudge"):
     val desc = HandoffToBotTool.description
@@ -434,7 +439,9 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     assert(desc.contains("回执义务"), desc)
     assert(desc.contains("Mail(address=botSessionId)"), desc)
 
-  test("BOT-HANDOFF-BIDIRECTIONAL-01: HandoffToBot envelope carries replyTo and reply line while preserving legacy format"):
+  test(
+    "BOT-HANDOFF-BIDIRECTIONAL-01: HandoffToBot envelope carries replyTo and reply line while preserving legacy format"
+  ):
     val tmpDir = os.temp.dir(prefix = "bot-handoff-bidir-")
     try
       val botStore = new BotStore(tmpDir / "bots.json")

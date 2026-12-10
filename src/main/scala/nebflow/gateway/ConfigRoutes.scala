@@ -746,13 +746,20 @@ private[gateway] object ConfigRoutes:
         withAuth(req) {
           req.bodyText.compile.string.flatMap { rawBody =>
             val jsonOpt = if rawBody.trim.isEmpty then None else io.circe.parser.parse(rawBody).toOption
-            val payloadType = jsonOpt.flatMap(_.hcursor.downField("type").as[String].toOption).map(_.trim).filter(_.nonEmpty)
+            val payloadType =
+              jsonOpt.flatMap(_.hcursor.downField("type").as[String].toOption).map(_.trim).filter(_.nonEmpty)
             payloadType match
               case Some(tpe) =>
-                val providerName = jsonOpt.flatMap(_.hcursor.downField("provider").as[String].toOption).map(_.trim).filter(_.nonEmpty)
-                val rawKey = jsonOpt.flatMap(_.hcursor.downField("apiKey").as[String].toOption).map(_.trim).filter(k => k.nonEmpty && k != "***")
-                val baseUrl = jsonOpt.flatMap(_.hcursor.downField("baseUrl").as[String].toOption).map(_.trim).filter(_.nonEmpty)
-                val plan = jsonOpt.flatMap(_.hcursor.downField("plan").as[String].toOption).map(_.trim).filter(_.nonEmpty)
+                val providerName =
+                  jsonOpt.flatMap(_.hcursor.downField("provider").as[String].toOption).map(_.trim).filter(_.nonEmpty)
+                val rawKey = jsonOpt
+                  .flatMap(_.hcursor.downField("apiKey").as[String].toOption)
+                  .map(_.trim)
+                  .filter(k => k.nonEmpty && k != "***")
+                val baseUrl =
+                  jsonOpt.flatMap(_.hcursor.downField("baseUrl").as[String].toOption).map(_.trim).filter(_.nonEmpty)
+                val plan =
+                  jsonOpt.flatMap(_.hcursor.downField("plan").as[String].toOption).map(_.trim).filter(_.nonEmpty)
                 val resolveKeyIO: IO[Option[String]] = rawKey match
                   case Some(k) => IO.pure(Some(k))
                   case None =>
@@ -767,12 +774,25 @@ private[gateway] object ConfigRoutes:
                       case None =>
                         Ok(Json.obj("ok" -> false.asJson, "error" -> s"不支持的联网协议类型: $tpe".asJson))
                       case Some(sc) =>
-                        IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneSearch("stand test", sc)).flatMap {
-                          case Right(_) =>
-                            Ok(Json.obj("ok" -> true.asJson, "provider" -> providerName.getOrElse(sc.provider).asJson, "message" -> s"${providerName.getOrElse(sc.provider)} 联网搜索连接正常".asJson))
-                          case Left(err) =>
-                            Ok(Json.obj("ok" -> false.asJson, "provider" -> providerName.getOrElse(sc.provider).asJson, "error" -> err.asJson))
-                        }
+                        IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneSearch("stand test", sc))
+                          .flatMap {
+                            case Right(_) =>
+                              Ok(
+                                Json.obj(
+                                  "ok" -> true.asJson,
+                                  "provider" -> providerName.getOrElse(sc.provider).asJson,
+                                  "message" -> s"${providerName.getOrElse(sc.provider)} 联网搜索连接正常".asJson
+                                )
+                              )
+                            case Left(err) =>
+                              Ok(
+                                Json.obj(
+                                  "ok" -> false.asJson,
+                                  "provider" -> providerName.getOrElse(sc.provider).asJson,
+                                  "error" -> err.asJson
+                                )
+                              )
+                          }
                 }
               case None =>
                 IO.blocking {
@@ -792,16 +812,30 @@ private[gateway] object ConfigRoutes:
                     IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneSearch("stand test", sc)).flatMap {
                       case Right(_) =>
                         sharedResources.healthMonitor.recordSearchSuccess() *>
-                          Ok(Json.obj("ok" -> true.asJson, "provider" -> sc.provider.asJson, "message" -> s"${sc.provider} 联网搜索连接正常".asJson))
+                          Ok(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "provider" -> sc.provider.asJson,
+                              "message" -> s"${sc.provider} 联网搜索连接正常".asJson
+                            )
+                          )
                       case Left(err) =>
                         sharedResources.healthMonitor.recordSearchFailure(err) *>
                           Ok(Json.obj("ok" -> false.asJson, "provider" -> sc.provider.asJson, "error" -> err.asJson))
                     }
                   case (None, Some(fc)) =>
-                    IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)).flatMap {
+                    IO.blocking(
+                      nebflow.llm.SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)
+                    ).flatMap {
                       case Right(_) =>
                         sharedResources.healthMonitor.recordSearchSuccess() *>
-                          Ok(Json.obj("ok" -> true.asJson, "provider" -> fc.provider.asJson, "message" -> s"${fc.provider} 网页抓取连接正常".asJson))
+                          Ok(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "provider" -> fc.provider.asJson,
+                              "message" -> s"${fc.provider} 网页抓取连接正常".asJson
+                            )
+                          )
                       case Left(err) =>
                         sharedResources.healthMonitor.recordSearchFailure(err) *>
                           Ok(Json.obj("ok" -> false.asJson, "provider" -> fc.provider.asJson, "error" -> err.asJson))

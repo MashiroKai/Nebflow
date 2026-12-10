@@ -5,9 +5,9 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.agent.BotIdentityResolver
-import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore}
 import nebflow.core.plugin.PluginRegistry
-import nebflow.shared.{PathUtil, MemoryStore, MemoryWriteGate}
+import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore}
+import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -39,7 +39,10 @@ private[gateway] object BotRoutes:
   private def decodeAvatarDataUrl(raw: String): Either[String, Array[Byte]] =
     raw.trim match
       case DataUrlPattern(_, b64) =>
-        scala.util.Try(Base64.getDecoder.decode(b64)).toEither.left
+        scala.util
+          .Try(Base64.getDecoder.decode(b64))
+          .toEither
+          .left
           .map(_ => "Invalid base64 avatar payload")
           .flatMap { bytes =>
             if bytes.isEmpty then Left("Avatar image must not be empty")
@@ -68,18 +71,22 @@ private[gateway] object BotRoutes:
     val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
     if clean.isEmpty then IO.pure(Right(Nil))
     else
-      clean.traverse { pluginName =>
-        PluginRegistry.resolve(pluginName).map {
-          case Left(reason) =>
-            Left(s"Unknown or invalid bot plugin '$pluginName': $reason")
-          case Right(p) if !p.trust.trusted =>
-            Left(s"Plugin '${p.name}' is blocked and cannot be assigned to a Bot")
-          case Right(p) if p.pluginType != PluginRegistry.PluginType.Bot =>
-            Left(s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; only 'bot' type plugins can be assigned to a Bot")
-          case Right(p) =>
-            Right(p.name)
+      clean
+        .traverse { pluginName =>
+          PluginRegistry.resolve(pluginName).map {
+            case Left(reason) =>
+              Left(s"Unknown or invalid bot plugin '$pluginName': $reason")
+            case Right(p) if !p.trust.trusted =>
+              Left(s"Plugin '${p.name}' is blocked and cannot be assigned to a Bot")
+            case Right(p) if p.pluginType != PluginRegistry.PluginType.Bot =>
+              Left(
+                s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; only 'bot' type plugins can be assigned to a Bot"
+              )
+            case Right(p) =>
+              Right(p.name)
+          }
         }
-      }.map(_.sequence)
+        .map(_.sequence)
 
   private def syncBotRuntimeAfterUpdate(
     ctx: RestApiCtx,
@@ -161,7 +168,8 @@ private[gateway] object BotRoutes:
         if avatarUrlField.succeeded then
           Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
-      val avatarDataUrl = c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+      val avatarDataUrl =
+        c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
       val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
         case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
         case None => Right(None)
@@ -220,9 +228,8 @@ private[gateway] object BotRoutes:
             registerFn = feishuRegisterFn,
             activate = store.get(botId).flatMap {
               case Some(freshBot) =>
-                sharedResources.bridgeManager.traverse_(m =>
-                  nebflow.social.FeishuBridgePlugin.syncBot(m, PathUtil.dataRoot, freshBot)
-                )
+                sharedResources.bridgeManager
+                  .traverse_(m => nebflow.social.FeishuBridgePlugin.syncBot(m, PathUtil.dataRoot, freshBot))
               case None => IO.unit
             },
             persistFn = Some { saveBody =>
@@ -267,7 +274,8 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val projectIds = parseProjectIds(c).getOrElse(Nil)
             val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-            val avatarDataUrl = c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val avatarDataUrl =
+              c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
               case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
               case None => Right(None)
@@ -303,7 +311,11 @@ private[gateway] object BotRoutes:
                                   case None => IO.unit
                                 }
                               case None => IO.unit
-                            (sessionStore.getOrCreateSession(savedBot.sessionId, savedBot.name, sessionKind = Some("bot")) *>
+                            (sessionStore.getOrCreateSession(
+                              savedBot.sessionId,
+                              savedBot.name,
+                              sessionKind = Some("bot")
+                            ) *>
                               sessionStore.promoteToBotSession(savedBot.sessionId, savedBot.id, Some(savedBot.name)) *>
                               syncModel).attempt *>
                               Ok(Json.obj("bot" -> savedBot.asJson))
@@ -324,9 +336,8 @@ private[gateway] object BotRoutes:
           store.deleteChecked(botId).flatMap {
             case Right(bot) =>
               (Option(botFeishuScanBinds.remove(bot.id)).traverse_(_.cancelActive()) *>
-                sharedResources.bridgeManager.traverse_(m =>
-                  nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)
-                ) *>
+                sharedResources.bridgeManager
+                  .traverse_(m => nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)) *>
                 IO.blocking(nebflow.social.SocialChannels.deleteBotChannels(PathUtil.dataRoot, bot.id)) *>
                 sessionStore.deleteSession(bot.sessionId) *>
                 sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
@@ -659,7 +670,9 @@ private[gateway] object BotRoutes:
             st <- BotOnboardingService.getState(PathUtil.dataRoot)
             defBot <- store.defaultBot
             configured <- nebflow.service.ConfigService.isConfigured.handleError(_ => false)
-            userName <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(""))
+            userName <- IO.delay(
+              MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse("")
+            )
             resp <- Ok(
               Json.obj(
                 "state" -> st.state.asJson,
@@ -704,7 +717,11 @@ private[gateway] object BotRoutes:
                     _ <- saveUserIo
                     _ <- sessionStore.promoteToBotSession(savedBot.sessionId, savedBot.id, Some(savedBot.name)).attempt
                     st <- BotOnboardingService.markProfileSaved(PathUtil.dataRoot)
-                    finalUser <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(userName.getOrElse("")))
+                    finalUser <- IO.delay(
+                      MemoryStore.loadUserMemory
+                        .map(BotOnboardingService.extractUserNameFromMarkdown)
+                        .getOrElse(userName.getOrElse(""))
+                    )
                     r <- Ok(
                       Json.obj(
                         "ok" -> true.asJson,

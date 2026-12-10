@@ -161,8 +161,7 @@ object TaskLedgerDueReminder:
               t.nextCheckAt.exists(nc => nc > rec.remindedAt && nc <= nowMs)
 
             val shouldFire =
-              if clearedSinceLast then
-                newNextCheckArrived || (nowMs - rec.remindedAt >= backoffMs)
+              if clearedSinceLast then newNextCheckArrived || (nowMs - rec.remindedAt >= backoffMs)
               else
                 tier.priority > tierPriority(rec.tier) || newNextCheckArrived || (nowMs - rec.remindedAt >= backoffMs)
 
@@ -183,11 +182,14 @@ object TaskLedgerDueReminder:
       }
     }
 
-    val sorted = candidates.result().sortBy { a =>
-      val imp = a.task.importance.getOrElse(3)
-      val due = a.task.dueTime.getOrElse(Long.MaxValue)
-      (-imp, -a.tier.priority, due, a.task.id)
-    }.take(maxItems.max(1))
+    val sorted = candidates
+      .result()
+      .sortBy { a =>
+        val imp = a.task.importance.getOrElse(3)
+        val due = a.task.dueTime.getOrElse(Long.MaxValue)
+        (-imp, -a.tier.priority, due, a.task.id)
+      }
+      .take(maxItems.max(1))
 
     val finalRecords = sorted.foldLeft(updatedRecords) { (acc, alert) =>
       val t = alert.task
@@ -230,7 +232,11 @@ object TaskLedgerDueReminder:
   private def readState(file: os.Path): ReminderState =
     if !os.isFile(file) then ReminderState()
     else
-      scala.util.Try(os.read(file)).toOption.flatMap(raw => decode[ReminderState](raw).toOption).getOrElse(ReminderState())
+      scala.util
+        .Try(os.read(file))
+        .toOption
+        .flatMap(raw => decode[ReminderState](raw).toOption)
+        .getOrElse(ReminderState())
 
   private def writeState(file: os.Path, state: ReminderState): Unit =
     val parent = file / os.up

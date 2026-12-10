@@ -9,6 +9,7 @@ import sttp.monad.MonadError
 import java.io.IOException
 import java.net.http.HttpConnectTimeoutException
 import java.util.concurrent.atomic.AtomicLong
+
 import scala.concurrent.duration.*
 import scala.util.matching.Regex
 

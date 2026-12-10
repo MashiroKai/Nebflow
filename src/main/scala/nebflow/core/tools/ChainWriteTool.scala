@@ -451,142 +451,143 @@ object ChainWriteTool extends Tool:
                     // ── 双模式批：逐 node 插件分配（分配上移 · §5.3）─────────────
                     // 落库前、0 spawn 阶段；失败语义分层：分配失败 = fail-open 空集照走
                     // （台账留痕）；解析/注入失败 = Left 整链显式拒（0 spawn 原则不破）。
-                    allocateForChain(nodes, dispatcherChain, scopeKey, project = rt.engine.effectiveProjectScope).flatMap {
-                      case Left(err) => IO.pure(Left(err))
-                      case Right(allocationMap) =>
-                        // ── 落库（单事务原子写＝「链齐」物证）＋ 放行 ────────────────
-                        val cid = chainName.getOrElse(autoChainId(activeChainIds ++ nodes.map(_.id).toSet))
-                        val now = System.currentTimeMillis()
-                        // 综合接线：下游依赖（批内）→ 上游 out 追加缺省 pass 边；末端（批内无下游）→
-                        // 显式门集根边（完成通知投 delegate 本人——自根作用域，刀1 H5 投递面）。
-                        val dependents: Map[String, List[String]] = depsNorm.toList
-                          .foldLeft(Map.empty[String, List[String]]) { case (m, (down, ups)) =>
-                            ups.foldLeft(m)((mm, up) => mm.updated(up, mm.getOrElse(up, Nil) :+ down))
-                          }
-                        def outEdgesOf(id: String): List[OutEdge] =
-                          val downs = dependents.getOrElse(id, Nil).filter(byId.contains)
-                          val edges = downs.map(d => OutEdge(d))
-                          // 末端（批内无下游者）显式门集根边 (pass)Nebula :result = 完成通知投
-                          // 创建者 delegate 本人（v3-⑨ 荐读法，非隐式 bare 形态）。
-                          if downs.isEmpty then List(OutEdge(OutEdge.RootTarget, Set(OutEdge.Pass), OutEdge.Result))
-                          else edges
-                        val newNodes: Map[String, NodeDef] = nodes.map { n =>
-                          val deps = depsNorm.getOrElse(n.id, Nil)
-                          n.id ->
-                            NodeDef(
-                              id = n.id,
-                              name = n.name.getOrElse(n.id),
-                              agent = BuiltinAgents.ExecutorName,
-                              task = Some(n.task),
-                              description =
-                                Some(n.description.map(_.trim).filter(_.nonEmpty).getOrElse(n.task.trim.take(60))),
-                              in = deps,
-                              deps = deps,
-                              out = outEdgesOf(n.id),
-                              status = NodeLifecycle.Pending,
-                              createdAt = now,
-                              // 双模式批（§5.3）：分配结果物化（与声明集同字段、同注入面）——
-                              // node spawn 走声明集权威路径零再分配；普通链 = Nil（现状）。
-                              plugins = allocationMap.getOrElse(n.id, Nil),
-                              chainId = Some(cid)
-                            )
-                        }.toMap
-                        // 批外上游（既有节点）out 追加指向新下游（appendEdgeTo 同语义：幂等、不覆盖既有门控）
-                        val upstreamIds = depsNorm.values.flatten.filterNot(byId.contains).toSet
-                        val mutateIO = rt.store.mutateWithResult { st =>
-                          var touched = List.empty[String]
-                          val withBatch = st.copy(nodes = st.nodes ++ newNodes)
-                          val withUpstreams = upstreamIds.foldLeft(withBatch) { (acc, up) =>
-                            acc.nodes.get(up) match
-                              case None => acc // 归档上游不回写活动区（findNode 兜底读；归档 out 面不复活）
-                              case Some(un) =>
-                                val targets = dependents.getOrElse(up, Nil).filter(byId.contains)
-                                val added = targets.filterNot(t => un.out.exists(_.to == t))
-                                if added.isEmpty then acc
-                                else
-                                  touched = up :: touched
-                                  acc.copy(nodes =
-                                    acc.nodes.updated(up, un.copy(out = un.out ++ added.map(t => OutEdge(t))))
-                                  )
-                          }
-                          (withUpstreams, touched.distinct)
-                        }
-                        // 双模式批（§5.7 声明层软闸）：writeScope 声明的批内节点对，
-                        // 无拓扑序（互相不可达）= 可能同时活跃 ⇒ 静态相交启发 WARN。
-                        // 纯审计——不拒绝不阻塞（误报零代价、漏报靠纪律层兜底）。
-                        val writeScopeWarn: IO[Unit] =
-                          if !dispatcherChain then IO.unit
-                          else
-                            WriteScopeAdvisory.collisions(nodes).traverse_ { (a, b) =>
-                              FlowMapEventLog
-                                .append(
-                                  rt.project.workspace,
-                                  rt.project.name,
-                                  a,
-                                  "write-scope-collision",
-                                  s"nodes '$a' and '$b' declare overlapping/adjacent writeScope and have no deps ordering between them — they may run concurrently in the same workspace (advisory only; serialize them with deps if the writes conflict)"
-                                )
-                                .handleErrorWith(_ => IO.unit)
+                    allocateForChain(nodes, dispatcherChain, scopeKey, project = rt.engine.effectiveProjectScope)
+                      .flatMap {
+                        case Left(err) => IO.pure(Left(err))
+                        case Right(allocationMap) =>
+                          // ── 落库（单事务原子写＝「链齐」物证）＋ 放行 ────────────────
+                          val cid = chainName.getOrElse(autoChainId(activeChainIds ++ nodes.map(_.id).toSet))
+                          val now = System.currentTimeMillis()
+                          // 综合接线：下游依赖（批内）→ 上游 out 追加缺省 pass 边；末端（批内无下游）→
+                          // 显式门集根边（完成通知投 delegate 本人——自根作用域，刀1 H5 投递面）。
+                          val dependents: Map[String, List[String]] = depsNorm.toList
+                            .foldLeft(Map.empty[String, List[String]]) { case (m, (down, ups)) =>
+                              ups.foldLeft(m)((mm, up) => mm.updated(up, mm.getOrElse(up, Nil) :+ down))
                             }
-                        mutateIO.flatMap { (_, touchedUps) =>
-                          // 审计一行（链登记事件——type 值域加宽面，FlowMapEventLog 自由串形态）
-                          FlowMapEventLog
-                            .append(
-                              rt.project.workspace,
-                              rt.project.name,
-                              nodes.headOption.map(_.id).getOrElse(cid),
-                              "chain-registered",
-                              s"chain '$cid' registered via ChainWrite: ${nodes.size} node(s) [${nodes.map(_.id).mkString(",")}]" +
-                                chainName.map(n => s" declared-id=$n").getOrElse("")
-                            )
-                            .handleErrorWith(_ => IO.unit)
-                            // 新节点 WS 面（S1/S10/S11 卡渲染数据源）＋ 既有上游 out 变更事件
-                            .flatMap(_ => newNodes.values.toList.traverse_(n => rt.engine.emitCreated(n)))
-                            .flatMap(_ =>
-                              touchedUps.traverse_(up =>
-                                rt.store.getNode(up).flatMap {
-                                  case Some(n) => rt.engine.emitUpdated(n)
-                                  case None => IO.unit
-                                }
+                          def outEdgesOf(id: String): List[OutEdge] =
+                            val downs = dependents.getOrElse(id, Nil).filter(byId.contains)
+                            val edges = downs.map(d => OutEdge(d))
+                            // 末端（批内无下游者）显式门集根边 (pass)Nebula :result = 完成通知投
+                            // 创建者 delegate 本人（v3-⑨ 荐读法，非隐式 bare 形态）。
+                            if downs.isEmpty then List(OutEdge(OutEdge.RootTarget, Set(OutEdge.Pass), OutEdge.Result))
+                            else edges
+                          val newNodes: Map[String, NodeDef] = nodes.map { n =>
+                            val deps = depsNorm.getOrElse(n.id, Nil)
+                            n.id ->
+                              NodeDef(
+                                id = n.id,
+                                name = n.name.getOrElse(n.id),
+                                agent = BuiltinAgents.ExecutorName,
+                                task = Some(n.task),
+                                description =
+                                  Some(n.description.map(_.trim).filter(_.nonEmpty).getOrElse(n.task.trim.take(60))),
+                                in = deps,
+                                deps = deps,
+                                out = outEdgesOf(n.id),
+                                status = NodeLifecycle.Pending,
+                                createdAt = now,
+                                // 双模式批（§5.3）：分配结果物化（与声明集同字段、同注入面）——
+                                // node spawn 走声明集权威路径零再分配；普通链 = Nil（现状）。
+                                plugins = allocationMap.getOrElse(n.id, Nil),
+                                chainId = Some(cid)
                               )
-                            )
-                            // ChainLedger 链号出生（reconcile 单点＝TtlTick 台账腿同一函数；声明分量即出生）
-                            .flatMap(_ => rt.store.reconcileChainLedger(now).handleErrorWith(_ => IO.unit))
-                            // 双模式批：writeScope 软闸 WARN（§5.7 声明层；审计-only）
-                            .flatMap(_ => writeScopeWarn)
-                            // ── 放行点（S4）：入口节点（deps 空）startNode——后台 fork，工具即时返回
-                            .flatMap { _ =>
-                              val entries = nodes.map(_.id).filter(id => depsNorm.getOrElse(id, Nil).isEmpty)
-                              // 双模式批（§5.3 回执增强）：逐 node 分配摘要行（ACK 可查）。
-                              val allocationLines: String =
-                                if allocationMap.isEmpty then ""
-                                else
-                                  "\nPer-node plugin allocation: " + nodes
-                                    .map(n => s"${n.id}=[${allocationMap.getOrElse(n.id, Nil).mkString(",")}]")
-                                    .mkString(" ")
-                              entries
-                                .traverse_(id =>
-                                  NodeTools.runDetached(rt, s"chain release -> $id")(rt.engine.startNode(id))
-                                )
-                                // 编排模式升级（G1）：tool-face-agentflow-retire 批
-                                // （2026-11-05）自 AgentFlow 工具 ACK 分支迁入的唯一写点。
-                                .flatMap(_ => upgradeOrchestrationModeOnRegister(scopeKey))
-                                .as(
-                                  Right(
-                                    s"Chain '$cid' registered with ${nodes.size} node(s) [${nodes.map(_.id).mkString(", ")}] — " +
-                                      (if entries.nonEmpty then
-                                         s"released: entry node(s) ${entries.mkString(", ")} starting; "
-                                       else "") +
-                                      "end-node results arrive here as completion notifications. Non-blocking: do NOT wait idle " +
-                                      "and do NOT re-dispatch the same work." +
-                                      (if dispatcherChain then
-                                         " Reminder (dispatcher chain — nodes share one workspace, node worktrees sealed): tasks whose file writes may overlap must be ordered with deps — only write-disjoint tasks run in parallel."
-                                       else "") + allocationLines
-                                  )
-                                )
+                          }.toMap
+                          // 批外上游（既有节点）out 追加指向新下游（appendEdgeTo 同语义：幂等、不覆盖既有门控）
+                          val upstreamIds = depsNorm.values.flatten.filterNot(byId.contains).toSet
+                          val mutateIO = rt.store.mutateWithResult { st =>
+                            var touched = List.empty[String]
+                            val withBatch = st.copy(nodes = st.nodes ++ newNodes)
+                            val withUpstreams = upstreamIds.foldLeft(withBatch) { (acc, up) =>
+                              acc.nodes.get(up) match
+                                case None => acc // 归档上游不回写活动区（findNode 兜底读；归档 out 面不复活）
+                                case Some(un) =>
+                                  val targets = dependents.getOrElse(up, Nil).filter(byId.contains)
+                                  val added = targets.filterNot(t => un.out.exists(_.to == t))
+                                  if added.isEmpty then acc
+                                  else
+                                    touched = up :: touched
+                                    acc.copy(nodes =
+                                      acc.nodes.updated(up, un.copy(out = un.out ++ added.map(t => OutEdge(t))))
+                                    )
                             }
-                        }
-                    }
+                            (withUpstreams, touched.distinct)
+                          }
+                          // 双模式批（§5.7 声明层软闸）：writeScope 声明的批内节点对，
+                          // 无拓扑序（互相不可达）= 可能同时活跃 ⇒ 静态相交启发 WARN。
+                          // 纯审计——不拒绝不阻塞（误报零代价、漏报靠纪律层兜底）。
+                          val writeScopeWarn: IO[Unit] =
+                            if !dispatcherChain then IO.unit
+                            else
+                              WriteScopeAdvisory.collisions(nodes).traverse_ { (a, b) =>
+                                FlowMapEventLog
+                                  .append(
+                                    rt.project.workspace,
+                                    rt.project.name,
+                                    a,
+                                    "write-scope-collision",
+                                    s"nodes '$a' and '$b' declare overlapping/adjacent writeScope and have no deps ordering between them — they may run concurrently in the same workspace (advisory only; serialize them with deps if the writes conflict)"
+                                  )
+                                  .handleErrorWith(_ => IO.unit)
+                              }
+                          mutateIO.flatMap { (_, touchedUps) =>
+                            // 审计一行（链登记事件——type 值域加宽面，FlowMapEventLog 自由串形态）
+                            FlowMapEventLog
+                              .append(
+                                rt.project.workspace,
+                                rt.project.name,
+                                nodes.headOption.map(_.id).getOrElse(cid),
+                                "chain-registered",
+                                s"chain '$cid' registered via ChainWrite: ${nodes.size} node(s) [${nodes.map(_.id).mkString(",")}]" +
+                                  chainName.map(n => s" declared-id=$n").getOrElse("")
+                              )
+                              .handleErrorWith(_ => IO.unit)
+                              // 新节点 WS 面（S1/S10/S11 卡渲染数据源）＋ 既有上游 out 变更事件
+                              .flatMap(_ => newNodes.values.toList.traverse_(n => rt.engine.emitCreated(n)))
+                              .flatMap(_ =>
+                                touchedUps.traverse_(up =>
+                                  rt.store.getNode(up).flatMap {
+                                    case Some(n) => rt.engine.emitUpdated(n)
+                                    case None => IO.unit
+                                  }
+                                )
+                              )
+                              // ChainLedger 链号出生（reconcile 单点＝TtlTick 台账腿同一函数；声明分量即出生）
+                              .flatMap(_ => rt.store.reconcileChainLedger(now).handleErrorWith(_ => IO.unit))
+                              // 双模式批：writeScope 软闸 WARN（§5.7 声明层；审计-only）
+                              .flatMap(_ => writeScopeWarn)
+                              // ── 放行点（S4）：入口节点（deps 空）startNode——后台 fork，工具即时返回
+                              .flatMap { _ =>
+                                val entries = nodes.map(_.id).filter(id => depsNorm.getOrElse(id, Nil).isEmpty)
+                                // 双模式批（§5.3 回执增强）：逐 node 分配摘要行（ACK 可查）。
+                                val allocationLines: String =
+                                  if allocationMap.isEmpty then ""
+                                  else
+                                    "\nPer-node plugin allocation: " + nodes
+                                      .map(n => s"${n.id}=[${allocationMap.getOrElse(n.id, Nil).mkString(",")}]")
+                                      .mkString(" ")
+                                entries
+                                  .traverse_(id =>
+                                    NodeTools.runDetached(rt, s"chain release -> $id")(rt.engine.startNode(id))
+                                  )
+                                  // 编排模式升级（G1）：tool-face-agentflow-retire 批
+                                  // （2026-11-05）自 AgentFlow 工具 ACK 分支迁入的唯一写点。
+                                  .flatMap(_ => upgradeOrchestrationModeOnRegister(scopeKey))
+                                  .as(
+                                    Right(
+                                      s"Chain '$cid' registered with ${nodes.size} node(s) [${nodes.map(_.id).mkString(", ")}] — " +
+                                        (if entries.nonEmpty then
+                                           s"released: entry node(s) ${entries.mkString(", ")} starting; "
+                                         else "") +
+                                        "end-node results arrive here as completion notifications. Non-blocking: do NOT wait idle " +
+                                        "and do NOT re-dispatch the same work." +
+                                        (if dispatcherChain then
+                                           " Reminder (dispatcher chain — nodes share one workspace, node worktrees sealed): tasks whose file writes may overlap must be ordered with deps — only write-disjoint tasks run in parallel."
+                                         else "") + allocationLines
+                                    )
+                                  )
+                              }
+                          }
+                      }
                 end match
               }
             }
@@ -638,35 +639,37 @@ object ChainWriteTool extends Tool:
           acc.flatMap {
             case Left(err) => IO.pure(Left(err))
             case Right(m) =>
-              PluginInjection.allocatePreparation(subject = s"node:${n.id}", taskText = n.task, project = project).flatMap {
-                case Left(err) =>
-                  IO.pure(
-                    Left(
-                      ToolError(
-                        s"plugin allocation refused for node '${n.id}' — $err (0-spawn principle: the whole chain is rejected, nothing registered)"
+              PluginInjection
+                .allocatePreparation(subject = s"node:${n.id}", taskText = n.task, project = project)
+                .flatMap {
+                  case Left(err) =>
+                    IO.pure(
+                      Left(
+                        ToolError(
+                          s"plugin allocation refused for node '${n.id}' — $err (0-spawn principle: the whole chain is rejected, nothing registered)"
+                        )
                       )
                     )
-                  )
-                case Right((_, set)) =>
-                  val row: IO[Unit] =
-                    if !set.actionRan then IO.unit
-                    else
-                      nebflow.core.delegate.ChainStore
-                        .append(
-                          nebflow.core.delegate.ChainStore.keyFor(None, scopeKey.getOrElse("")),
-                          "step-plugins",
-                          io.circe.Json.obj(
-                            "nodeId" -> n.id.asJson,
-                            "plugins" -> set.names.asJson,
-                            "allocation" -> set.mode.asJson,
-                            "phase" -> "chain-registration".asJson
-                          )
-                        ) match
-                        case Right(_) => IO.unit
-                        case Left(e) =>
-                          IO(ChainWriteLog.warnSync(s"step-plugins chain line failed (${n.id}): ${e.getMessage}"))
-                  row.as(Right(m.updated(n.id, set.names)))
-              }
+                  case Right((_, set)) =>
+                    val row: IO[Unit] =
+                      if !set.actionRan then IO.unit
+                      else
+                        nebflow.core.delegate.ChainStore
+                          .append(
+                            nebflow.core.delegate.ChainStore.keyFor(None, scopeKey.getOrElse("")),
+                            "step-plugins",
+                            io.circe.Json.obj(
+                              "nodeId" -> n.id.asJson,
+                              "plugins" -> set.names.asJson,
+                              "allocation" -> set.mode.asJson,
+                              "phase" -> "chain-registration".asJson
+                            )
+                          ) match
+                          case Right(_) => IO.unit
+                          case Left(e) =>
+                            IO(ChainWriteLog.warnSync(s"step-plugins chain line failed (${n.id}): ${e.getMessage}"))
+                    row.as(Right(m.updated(n.id, set.names)))
+                }
           }
         }
         .map(_.map(m => m.filter((_, names) => names.nonEmpty)))

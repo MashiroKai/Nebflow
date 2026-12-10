@@ -41,7 +41,8 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
 
       // Cold store: first cold getHistoryPage builds or reads .ui.idx and returns exact tail page
       val store2 = newStore(root)
-      val (tail, t1, off1, more1) = store2.getHistoryPage(sid, limit = 30, beforeIndex = None, maxBytes = Some(32 * 1024)).unsafeRunSync()
+      val (tail, t1, off1, more1) =
+        store2.getHistoryPage(sid, limit = 30, beforeIndex = None, maxBytes = Some(32 * 1024)).unsafeRunSync()
       assertEquals(t1, 250)
       assert(more1)
       assert(tail.nonEmpty && tail.size <= 30)
@@ -50,7 +51,8 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
 
       // Cold store3: uses existing .ui.idx sidecar directly for middle-page seek with byte cap
       val store3 = newStore(root)
-      val (mid, t2, off2, more2) = store3.getHistoryPage(sid, limit = 40, beforeIndex = Some(off1), maxBytes = Some(16 * 1024)).unsafeRunSync()
+      val (mid, t2, off2, more2) =
+        store3.getHistoryPage(sid, limit = 40, beforeIndex = Some(off1), maxBytes = Some(16 * 1024)).unsafeRunSync()
       assertEquals(t2, 250)
       assertEquals(off2 + mid.size, off1)
       assert(more2)
@@ -76,16 +78,21 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
       store.createSession("Locate Anchor").unsafeRunSync()
       store.appendUiMessages(sid, msgs).unsafeRunSync()
 
-      val oldest = store.locateUiMessageIndex(sid, Some(1700001000000L), Some("user"), Some("prompt-0-unique-0")).unsafeRunSync()
+      val oldest =
+        store.locateUiMessageIndex(sid, Some(1700001000000L), Some("user"), Some("prompt-0-unique-0")).unsafeRunSync()
       assertEquals(oldest, Some((0, 180)))
 
-      val mid = store.locateUiMessageIndex(sid, Some(1700001000000L + 67 * 100L), Some("assistant"), Some("reply-67-body")).unsafeRunSync()
+      val mid = store
+        .locateUiMessageIndex(sid, Some(1700001000000L + 67 * 100L), Some("assistant"), Some("reply-67-body"))
+        .unsafeRunSync()
       assertEquals(mid, Some((67, 180)))
 
       val byPrefixOnly = store.locateUiMessageIndex(sid, None, None, Some("prompt-120-unique-1560")).unsafeRunSync()
       assertEquals(byPrefixOnly, Some((120, 180)))
 
-      val missing = store.locateUiMessageIndex(sid, Some(1700001000000L + 999999L), Some("user"), Some("nonexistent-archived-hit")).unsafeRunSync()
+      val missing = store
+        .locateUiMessageIndex(sid, Some(1700001000000L + 999999L), Some("user"), Some("nonexistent-archived-hit"))
+        .unsafeRunSync()
       assertEquals(missing, None)
     }
 
@@ -98,11 +105,14 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
       val sid = "11111111-2222-3333-4444-555555555599"
       val sharedTs = 1700005000000L
       val totalMsgs = 240
-      val idxJson = s"""{"activeId":"$sid","sessions":[{"agentName":"Nebula","id":"$sid","name":"SameTs Session","createdAt":$sharedTs,"updatedAt":$sharedTs,"hasUnread":false}],"folders":[]}"""
+      val idxJson =
+        s"""{"activeId":"$sid","sessions":[{"agentName":"Nebula","id":"$sid","name":"SameTs Session","createdAt":$sharedTs,"updatedAt":$sharedTs,"hasUnread":false}],"folders":[]}"""
       os.write(sessionsDir / "_index.json", idxJson)
-      val rawMsgs = (0 until totalMsgs).map { i =>
-        f"""{"role":"user","content":"sametstoken $i%04d","timestamp":$sharedTs}"""
-      }.mkString("[", ",", "]")
+      val rawMsgs = (0 until totalMsgs)
+        .map { i =>
+          f"""{"role":"user","content":"sametstoken $i%04d","timestamp":$sharedTs}"""
+        }
+        .mkString("[", ",", "]")
       os.write(sessionsDir / s"$sid.json", rawMsgs)
 
       // Initialize memory.db and upsert this session
@@ -113,14 +123,17 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
       var pages = 0
       var reportedTotal = -1
       while
-        val res = RecallEngine.queryChatSearch(
-          dataRoot = dataRoot,
-          q = "sametstoken",
-          kinds = List("message"),
-          sid = Some(sid),
-          limit = 50,
-          cursor = cursor
-        ).toOption.getOrElse(fail("Expected Right(QueryResult)"))
+        val res = RecallEngine
+          .queryChatSearch(
+            dataRoot = dataRoot,
+            q = "sametstoken",
+            kinds = List("message"),
+            sid = Some(sid),
+            limit = 50,
+            cursor = cursor
+          )
+          .toOption
+          .getOrElse(fail("Expected Right(QueryResult)"))
         if reportedTotal < 0 then reportedTotal = res.total
         assertEquals(res.degraded, false)
         seenIds ++= res.hits.map(_.stableId)
@@ -135,7 +148,9 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
       assertEquals(seenIds.distinct.size, totalMsgs, "No duplicate hits across cursor pages")
     }
 
-  test("RecallEngine queryChatSearch reports degraded=true when global sessions exist but DB is empty and changes ETag on watermark"):
+  test(
+    "RecallEngine queryChatSearch reports degraded=true when global sessions exist but DB is empty and changes ETag on watermark"
+  ):
     withTempDir { root =>
       val dataRoot = os.Path(root.toAbsolutePath.toString)
       val sessionsDir = dataRoot / "sessions"
@@ -148,27 +163,36 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
       // Write a session on disk AFTER DB init (DB has 0 chat sessions)
       val sid = "22222222-3333-4444-5555-666666666601"
       val ts = 1700006000000L
-      os.write.over(sessionsDir / "_index.json", s"""{"activeId":"$sid","sessions":[{"agentName":"Nebula","id":"$sid","name":"Uncovered Session","createdAt":$ts,"updatedAt":$ts,"hasUnread":false}],"folders":[]}""")
+      os.write.over(
+        sessionsDir / "_index.json",
+        s"""{"activeId":"$sid","sessions":[{"agentName":"Nebula","id":"$sid","name":"Uncovered Session","createdAt":$ts,"updatedAt":$ts,"hasUnread":false}],"folders":[]}"""
+      )
       os.write(sessionsDir / s"$sid.json", s"""[{"role":"user","content":"uncoveredtoken","timestamp":$ts}]""")
 
-      val resDegraded = RecallEngine.queryChatSearch(
-        dataRoot = dataRoot,
-        q = "uncoveredtoken",
-        kinds = List("message"),
-        sid = None,
-        limit = 50
-      ).toOption.getOrElse(fail("Expected Right(QueryResult)"))
+      val resDegraded = RecallEngine
+        .queryChatSearch(
+          dataRoot = dataRoot,
+          q = "uncoveredtoken",
+          kinds = List("message"),
+          sid = None,
+          limit = 50
+        )
+        .toOption
+        .getOrElse(fail("Expected Right(QueryResult)"))
       assertEquals(resDegraded.degraded, true, "Global search with uncovered disk sessions must set degraded=true")
 
       // Now sync into DB and verify degraded becomes false and ETag changes
       RecallEngine.upsertSession(dataRoot, sid)
-      val resSynced = RecallEngine.queryChatSearch(
-        dataRoot = dataRoot,
-        q = "uncoveredtoken",
-        kinds = List("message"),
-        sid = None,
-        limit = 50
-      ).toOption.getOrElse(fail("Expected Right(QueryResult)"))
+      val resSynced = RecallEngine
+        .queryChatSearch(
+          dataRoot = dataRoot,
+          q = "uncoveredtoken",
+          kinds = List("message"),
+          sid = None,
+          limit = 50
+        )
+        .toOption
+        .getOrElse(fail("Expected Right(QueryResult)"))
       assertEquals(resSynced.degraded, false)
       assertEquals(resSynced.hits.size, 1)
       assertNotEquals(resSynced.etag, resDegraded.etag, "ETag must invalidate when watermark/degraded changes")
@@ -200,29 +224,39 @@ class HistorySidecarAndRecallP1Spec extends FunSuite:
         primer.getHistoryPage(sid, limit = 50, beforeIndex = None).unsafeRunSync()
 
         // 30 cold sidecar middle-page seeks (fresh SessionStore instance per sample)
-        val coldMs = (1 to 30).map { s =>
-          val st = newStore(root)
-          val before = math.max(50, size - (s * 20) % (size - 60))
-          val t0 = System.nanoTime()
-          val (pg, tot, _, _) = st.getHistoryPage(sid, limit = 50, beforeIndex = Some(before), maxBytes = Some(128 * 1024)).unsafeRunSync()
-          val dt = (System.nanoTime() - t0) / 1e6
-          assertEquals(tot, size)
-          assert(pg.nonEmpty)
-          dt
-        }.toVector.sorted
+        val coldMs = (1 to 30)
+          .map { s =>
+            val st = newStore(root)
+            val before = math.max(50, size - (s * 20) % (size - 60))
+            val t0 = System.nanoTime()
+            val (pg, tot, _, _) = st
+              .getHistoryPage(sid, limit = 50, beforeIndex = Some(before), maxBytes = Some(128 * 1024))
+              .unsafeRunSync()
+            val dt = (System.nanoTime() - t0) / 1e6
+            assertEquals(tot, size)
+            assert(pg.nonEmpty)
+            dt
+          }
+          .toVector
+          .sorted
 
         // 30 warm cache middle-page slices (same SessionStore instance)
         val warmStore = newStore(root)
         warmStore.getHistoryPage(sid, limit = 50, beforeIndex = None).unsafeRunSync()
-        val warmMs = (1 to 30).map { s =>
-          val before = math.max(50, size - (s * 20) % (size - 60))
-          val t0 = System.nanoTime()
-          val (pg, tot, _, _) = warmStore.getHistoryPage(sid, limit = 50, beforeIndex = Some(before), maxBytes = Some(128 * 1024)).unsafeRunSync()
-          val dt = (System.nanoTime() - t0) / 1e6
-          assertEquals(tot, size)
-          assert(pg.nonEmpty)
-          dt
-        }.toVector.sorted
+        val warmMs = (1 to 30)
+          .map { s =>
+            val before = math.max(50, size - (s * 20) % (size - 60))
+            val t0 = System.nanoTime()
+            val (pg, tot, _, _) = warmStore
+              .getHistoryPage(sid, limit = 50, beforeIndex = Some(before), maxBytes = Some(128 * 1024))
+              .unsafeRunSync()
+            val dt = (System.nanoTime() - t0) / 1e6
+            assertEquals(tot, size)
+            assert(pg.nonEmpty)
+            dt
+          }
+          .toVector
+          .sorted
 
         println(
           f"BENCH_P50_P95 size=$size uiBytes=$uiBytes samples=30 " +

@@ -1,14 +1,16 @@
 // Browser-enforced mobile composer geometry; route a synthetic backend, never a live instance.
 import { chromium } from 'playwright-core';
 import { readFile, mkdir, realpath } from 'node:fs/promises';
-import { resolve, extname, join } from 'node:path';
+import { resolve, extname, join, sep } from 'node:path';
+import { homedir } from 'node:os';
 
 // No backend is launched; fail closed before starting Chromium.
 if (!process.env.STAND_TEST_DATA_ROOT) throw Error('STAND_TEST_DATA_ROOT is required');
+await mkdir(process.env.STAND_TEST_DATA_ROOT, { recursive: true });
 const dataRoot = await realpath(process.env.STAND_TEST_DATA_ROOT);
-const productionRoot = await realpath('/Users/kaiyu/.stand');
+const productionRoot = await realpath(join(homedir(), '.stand')).catch(() => null);
 console.log(`fixture data root: ${dataRoot}`);
-if (dataRoot === productionRoot || dataRoot.startsWith(productionRoot + '/')) throw Error('refusing production data root');
+if (productionRoot && (dataRoot === productionRoot || dataRoot.startsWith(productionRoot + '/'))) throw Error('refusing production data root');
 console.log('PASS isolated data root');
 const web = resolve(process.env.MSS_WEB || 'src/main/resources/web');
 const out = resolve(process.env.MSS_OUT || '/tmp/mobile-send-scale-evidence');
@@ -27,7 +29,7 @@ try {
       const p = decodeURIComponent(new URL(route.request().url()).pathname);
       if (p.startsWith('/api/')) return route.fulfill({json: {}});
       const f = resolve(join(web, p === '/' ? 'index.html' : p));
-      if (!f.startsWith(web + '/')) return route.abort();
+      if (!f.startsWith(web + sep)) return route.abort();
       try {
         const types = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'};
         return route.fulfill({body: await readFile(f), contentType: types[extname(f)] || 'application/octet-stream'});
@@ -42,6 +44,11 @@ try {
     await page.goto('http://fixture.invalid/index.html');
     await page.locator('#input').waitFor({state:'visible',timeout:20000});
     await page.locator('#send-btn').waitFor({state:'visible'});
+    await page.locator('#nf-boot-gate').waitFor({state:'hidden',timeout:10000}).catch(() => {});
+    if (mobile) {
+      await page.evaluate(async () => { const n = await import('/js/mobile/navController.js'); n.navigateTo('chat'); });
+      await page.waitForTimeout(300);
+    }
     if (!mobile && process.env.MSS_DESKTOP_DIAG === '1') {
       await page.evaluate(async () => { const c = await import('/js/canvas.js'); if (document.body.classList.contains('canvas-open')) c.closeCanvas(); });
       await page.waitForFunction(() => !document.body.classList.contains('canvas-open'));

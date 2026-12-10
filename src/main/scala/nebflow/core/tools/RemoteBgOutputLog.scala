@@ -210,9 +210,7 @@ private[nebflow] object RemoteBgOutputLog:
   /** Trims leading UTF-8 continuation bytes (when `trimStart` is true) and trailing incomplete UTF-8 bytes. */
   def utf8ValidWindow(bytes: Array[Byte], trimStart: Boolean): (Int, Int) =
     var start = 0
-    if trimStart then
-      while start < bytes.length && start < 3 && (bytes(start) & 0xc0) == 0x80 do
-        start += 1
+    if trimStart then while start < bytes.length && start < 3 && (bytes(start) & 0xc0) == 0x80 do start += 1
     val sub = if start == 0 then bytes else java.util.Arrays.copyOfRange(bytes, start, bytes.length)
     val validLen = utf8ValidPrefixLength(sub)
     (start, validLen)

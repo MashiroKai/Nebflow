@@ -228,7 +228,10 @@ object RestartRecoveryNotice:
           shutdownMarker.map(_.at).toList ++
           killedBgTasks.map(_.startedAtMs)
       ).filter(ts => ts > 0L && ts < currentStartedAtMs).maxOption
-      prevLastActiveAtMs = prevActivity.map(_.lastActiveAtMs).filter(_ < currentStartedAtMs).orElse(fallbackLastActiveMs)
+      prevLastActiveAtMs = prevActivity
+        .map(_.lastActiveAtMs)
+        .filter(_ < currentStartedAtMs)
+        .orElse(fallbackLastActiveMs)
       cause = RestartNotice.determineCause(
         shutdownMarker = shutdownMarker,
         watchdogRecord = watchdogRecord,
@@ -286,9 +289,7 @@ object RestartRecoveryNotice:
                 killedBgTasks = ownerBg
               )
               notifyRoot(rootSid, msg)
-                .handleErrorWith(e =>
-                  logger.warn(s"[restart-notice] failed to notify root $rootSid: ${e.getMessage}")
-                )
+                .handleErrorWith(e => logger.warn(s"[restart-notice] failed to notify root $rootSid: ${e.getMessage}"))
                 .as(Some(rootSid))
         yield res
       }

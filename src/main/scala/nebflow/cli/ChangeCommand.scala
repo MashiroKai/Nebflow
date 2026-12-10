@@ -42,6 +42,7 @@ object ChangeCommand extends CliCommand:
   private object SubmitSub extends CliSubcommand:
     def name = "submit"
     def description = "Submit a change request into ChangeAcceptanceEngine (never mutates target ref)"
+
     def params = List(
       CliParam("task", description = "Task ID"),
       CliParam("spec", description = "Primary Spec ID", required = true),
@@ -50,7 +51,11 @@ object ChangeCommand extends CliCommand:
       CliParam("branch", description = "Source branch (defaults to TaskBinding / current HEAD branch)"),
       CliParam("sha", description = "Source commit SHA (defaults to branch tip)"),
       CliParam("project", short = Some('p'), description = "Project name"),
-      CliParam("spec-op", description = "Spec operation: reference | add | replace | retire", default = Some("reference")),
+      CliParam(
+        "spec-op",
+        description = "Spec operation: reference | add | replace | retire",
+        default = Some("reference")
+      ),
       CliParam("retired-by", description = "OpenSpec change reference when --spec-op=retire"),
       CliParam("by", description = "Submitted-by delegate address (defaults to TaskBinding.delegate)"),
       CliParam("note", description = "Optional change note"),
@@ -82,7 +87,9 @@ object ChangeCommand extends CliCommand:
             .map(_.trim)
             .filter(_.nonEmpty)
             .orElse(bindingOpt.map(_.targetLine).filter(_.nonEmpty))
-            .getOrElse(DeliveryMergeCoordinator.resolvePolicy(repoRoot, None).map(_.integrationLine).getOrElse("feat/base"))
+            .getOrElse(
+              DeliveryMergeCoordinator.resolvePolicy(repoRoot, None).map(_.integrationLine).getOrElse("feat/base")
+            )
           val sourceShaRes = ctx.args.get("sha").map(_.trim).filter(_.nonEmpty) match
             case Some(s) => Right(s)
             case None if sourceBranch.nonEmpty =>
@@ -97,10 +104,25 @@ object ChangeCommand extends CliCommand:
             case Right(sourceSha) =>
               val repoId = bindingOpt.map(_.repoId).filter(_.nonEmpty).getOrElse(repoRoot.toString.replace('\\', '/'))
               val worktreeId = bindingOpt.map(_.worktreeId).filter(_.nonEmpty).getOrElse(s"task-$taskId")
-              val project = ctx.args.get("project").map(_.trim).filter(_.nonEmpty).orElse(bindingOpt.map(_.owner).filter(_.nonEmpty)).getOrElse("stand")
-              val submittedBy = ctx.args.get("by").map(_.trim).filter(_.nonEmpty).orElse(bindingOpt.map(_.delegate).filter(_.nonEmpty)).getOrElse("")
-              val idemKey = ctx.args.get("idempotency-key").map(_.trim).filter(_.nonEmpty).getOrElse(s"cli:$taskId:$specId:$sourceSha")
-              val specRefs = List(ChangeQueueModels.SpecRef(specId = specId, op = specOp, retiredByOpenSpec = retiredBy))
+              val project = ctx.args
+                .get("project")
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .orElse(bindingOpt.map(_.owner).filter(_.nonEmpty))
+                .getOrElse("stand")
+              val submittedBy = ctx.args
+                .get("by")
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .orElse(bindingOpt.map(_.delegate).filter(_.nonEmpty))
+                .getOrElse("")
+              val idemKey = ctx.args
+                .get("idempotency-key")
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .getOrElse(s"cli:$taskId:$specId:$sourceSha")
+              val specRefs =
+                List(ChangeQueueModels.SpecRef(specId = specId, op = specOp, retiredByOpenSpec = retiredBy))
               val input = ChangeAcceptanceEngine.SubmitInput(
                 repoId = repoId,
                 project = project,
@@ -141,13 +163,16 @@ object ChangeCommand extends CliCommand:
                     )
                   else
                     CliResult.Text(
-                      List(s"Submitted change ${ack.change.changeId} r${ack.change.currentRevision} (${ack.change.status.value}) -> ${ack.change.targetRef}")
+                      List(
+                        s"Submitted change ${ack.change.changeId} r${ack.change.currentRevision} (${ack.change.status.value}) -> ${ack.change.targetRef}"
+                      )
                     )
     }
 
   private object StatusSub extends CliSubcommand:
     def name = "status"
     def description = "Query change request status"
+
     def params = List(
       CliParam("id", description = "Change ID", required = true),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
@@ -166,6 +191,7 @@ object ChangeCommand extends CliCommand:
   private object ListSub extends CliSubcommand:
     def name = "list"
     def description = "List change requests"
+
     def params = List(
       CliParam("target", description = "Filter by target ref"),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
@@ -173,17 +199,24 @@ object ChangeCommand extends CliCommand:
 
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
       val repoRoot = resolveRepoWorkspace(ctx.args.get("workspace"))
-      val targetFilter = ctx.args.get("target").map(_.trim).filter(_.nonEmpty).map(ChangeAcceptanceEngine.normalizeFullRef)
+      val targetFilter =
+        ctx.args.get("target").map(_.trim).filter(_.nonEmpty).map(ChangeAcceptanceEngine.normalizeFullRef)
       val store = new ChangeQueueStore(repoRoot)
       val changes = store.listChanges().filter(c => targetFilter.forall(_ == c.targetRef))
       if ctx.json then CliResult.Json(Json.obj("changes" -> changes.asJson))
       else if changes.isEmpty then CliResult.Text(List("No changes."))
-      else CliResult.Text(changes.map(c => s"${c.changeId} r${c.currentRevision} ${c.status.value} -> ${c.targetRef} (task=${c.taskId})"))
+      else
+        CliResult.Text(
+          changes.map(c =>
+            s"${c.changeId} r${c.currentRevision} ${c.status.value} -> ${c.targetRef} (task=${c.taskId})"
+          )
+        )
     }
 
   private object TaskQuerySub extends CliSubcommand:
     def name = "task-query"
     def description = "Query worktree/branch/baseSha/targetLine/delegate for a taskId"
+
     def params = List(
       CliParam("task", description = "Task ID", required = true),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
@@ -196,12 +229,18 @@ object ChangeCommand extends CliCommand:
         case None => CliResult.Error(s"TaskBinding not found: $taskId")
         case Some(res) =>
           if ctx.json then CliResult.Json(res.asJson)
-          else CliResult.Text(List(s"task=${res.taskId} worktree=${res.worktreePath} branch=${res.sourceBranch} baseSha=${res.baseSha} target=${res.targetLine} delegate=${res.delegate} state=${res.state}"))
+          else
+            CliResult.Text(
+              List(
+                s"task=${res.taskId} worktree=${res.worktreePath} branch=${res.sourceBranch} baseSha=${res.baseSha} target=${res.targetLine} delegate=${res.delegate} state=${res.state}"
+              )
+            )
     }
 
   private object SpecQuerySub extends CliSubcommand:
     def name = "spec-query"
     def description = "Query reverse index for a spec ID"
+
     def params = List(
       CliParam("spec", description = "Spec ID", required = true),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
@@ -213,7 +252,12 @@ object ChangeCommand extends CliCommand:
       val hits = ChangeAcceptanceEngine.queryBySpecId(repoRoot, specId)
       if ctx.json then CliResult.Json(Json.obj("specId" -> specId.asJson, "entries" -> hits.asJson))
       else if hits.isEmpty then CliResult.Text(List(s"No changes referencing spec $specId"))
-      else CliResult.Text(hits.map(h => s"${h.specId} op=${h.op} by=${h.submittedBy} change=${h.changeId} r${h.revision} round=${h.roundNumber.getOrElse(0L)} landed=${h.landed}"))
+      else
+        CliResult.Text(
+          hits.map(h =>
+            s"${h.specId} op=${h.op} by=${h.submittedBy} change=${h.changeId} r${h.revision} round=${h.roundNumber.getOrElse(0L)} landed=${h.landed}"
+          )
+        )
     }
 
   def subcommands: List[CliSubcommand] = List(SubmitSub, StatusSub, ListSub, TaskQuerySub, SpecQuerySub)

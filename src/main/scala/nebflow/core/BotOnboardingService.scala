@@ -2,9 +2,9 @@ package nebflow.core
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Decoder, Encoder, Json}
 import io.circe.generic.semiauto.{deriveDecoder, deriveEncoder}
 import io.circe.syntax.*
+import io.circe.{Decoder, Encoder, Json}
 import nebflow.shared.{NebflowLogger, PathUtil, UiMessage}
 
 import java.nio.file.{Files, StandardCopyOption}
@@ -30,10 +30,10 @@ object BotOnboardingService:
   private val ioLock = new ReentrantLock()
 
   case class OnboardingV2State(
-      state: String = "pending",
-      profileSaved: Boolean = false,
-      injectedSessionId: Option[String] = None,
-      updatedAt: Long = 0L
+    state: String = "pending",
+    profileSaved: Boolean = false,
+    injectedSessionId: Option[String] = None,
+    updatedAt: Long = 0L
   )
 
   object OnboardingV2State:
@@ -110,17 +110,21 @@ object BotOnboardingService:
       timestamp = baseTs,
       isRoot = Some(true)
     )
-    val profilePayload = Json.obj(
-      "botId" -> bot.id.asJson,
-      "botName" -> bot.name.asJson
-    ).noSpaces
+    val profilePayload = Json
+      .obj(
+        "botId" -> bot.id.asJson,
+        "botName" -> bot.name.asJson
+      )
+      .noSpaces
     val profileMsg = UiMessage.Ai(
       text = s"$ProfileCardPrefix$profilePayload",
       timestamp = baseTs + 1L
     )
-    val modelPayload = Json.obj(
-      "botId" -> bot.id.asJson
-    ).noSpaces
+    val modelPayload = Json
+      .obj(
+        "botId" -> bot.id.asJson
+      )
+      .noSpaces
     val modelMsg = UiMessage.Ai(
       text = s"$ModelCardPrefix$modelPayload",
       timestamp = baseTs + 2L
@@ -154,9 +158,9 @@ object BotOnboardingService:
         else s"$content\n- 称呼：$cleanName\n"
 
   def ensureFirstRunOnboarding(
-      dataRoot: os.Path,
-      botStore: BotStore,
-      sessionStore: SessionStore
+    dataRoot: os.Path,
+    botStore: BotStore,
+    sessionStore: SessionStore
   ): IO[Result] =
     withLock(readStateSync(dataRoot)).flatMap {
       case Some(st) if st.state == "done" =>

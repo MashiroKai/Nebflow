@@ -164,10 +164,13 @@ final class LocalMessageCacheStore(
   def purgeScope(authorityId: String, accountSub: String, domain: String, scopeId: String): IO[Int] = IO.blocking {
     lock.synchronized {
       val root = ensureLoadedLocked()
-      val targets = index.filter { case (_, m) =>
-        m.key.authorityId == authorityId && m.key.accountSub == accountSub &&
+      val targets = index
+        .filter { case (_, m) =>
+          m.key.authorityId == authorityId && m.key.accountSub == accountSub &&
           m.key.domain == domain && m.key.scopeId == scopeId
-      }.keys.toList
+        }
+        .keys
+        .toList
       targets.foreach { ck =>
         index.remove(ck).foreach { m =>
           totalBytes = math.max(0L, totalBytes - m.bytes)
@@ -209,6 +212,7 @@ final class LocalMessageCacheStore(
 end LocalMessageCacheStore
 
 object LocalMessageCacheStore:
+
   final case class MsgKey(
     authorityId: String,
     accountSub: String,

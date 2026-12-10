@@ -912,9 +912,7 @@ object SocialChannels:
       "isLegacyFallback" -> isLegacyFallback.asJson
     )
 
-  /**
-   * Check whether `appId` is already actively bound to another bot.
-   */
+  /** Check whether `appId` is already actively bound to another bot. */
   def findAppIdConflict(
     root: os.Path,
     botId: String,
@@ -928,7 +926,8 @@ object SocialChannels:
         other.id != botId && {
           val (entry, _) = effectiveFeishuEntry(root, other.id, other.isDefault)
           val otherEnabled = entry.hcursor.downField("enabled").as[Boolean].getOrElse(false)
-          val otherAppId = entry.hcursor.downField("fields").downField("app_id").as[String].toOption.map(_.trim).getOrElse("")
+          val otherAppId =
+            entry.hcursor.downField("fields").downField("app_id").as[String].toOption.map(_.trim).getOrElse("")
           otherEnabled && otherAppId == normalized
         }
       }
@@ -1003,7 +1002,10 @@ object SocialChannels:
                   )
                 )
                 persistBot(root, botId, Some(entry)).map { _ =>
-                  Json.obj("ok" -> true.asJson, "probe" -> probeOfFields(root, spec, Json.fromJsonObject(finalFieldsObj)))
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "probe" -> probeOfFields(root, spec, Json.fromJsonObject(finalFieldsObj))
+                  )
                 }
 
   def unbindForBot(root: os.Path, botId: String): Either[Failure, Unit] =
@@ -1044,7 +1046,8 @@ object SocialChannels:
         case Right(rootJson) =>
           val social = rootJson.hcursor.downField("socialChannels").focus.getOrElse(Json.obj())
           val botChannels = social.hcursor.downField(BotChannelsKey).focus.getOrElse(Json.obj())
-          val botObj = botChannels.hcursor.downField(botId).focus.getOrElse(Json.obj()).asObject.getOrElse(JsonObject.empty)
+          val botObj =
+            botChannels.hcursor.downField(botId).focus.getOrElse(Json.obj()).asObject.getOrElse(JsonObject.empty)
           val nextBotChannels = entryOpt match
             case Some(entry) =>
               val nextBotObj = Json.fromJsonObject(botObj.add("feishu", entry))
@@ -1052,13 +1055,18 @@ object SocialChannels:
             case None =>
               Json.fromJsonObject(botChannels.asObject.getOrElse(JsonObject.empty).remove(botId))
           val nextSocial = Json.fromJsonObject(
-            social.asObject.getOrElse(JsonObject.empty).add("version", Json.fromInt(1)).add(BotChannelsKey, nextBotChannels)
+            social.asObject
+              .getOrElse(JsonObject.empty)
+              .add("version", Json.fromInt(1))
+              .add(BotChannelsKey, nextBotChannels)
           )
           val out = Json.fromJsonObject(
             rootJson.asObject.getOrElse(JsonObject.empty).add("socialChannels", nextSocial)
           )
           AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(root), out.noSpaces)
-          logger.infoSync(s"socialChannels: bot '$botId' feishu config ${if entryOpt.isDefined then "written" else "deleted"}")
+          logger.infoSync(
+            s"socialChannels: bot '$botId' feishu config ${if entryOpt.isDefined then "written" else "deleted"}"
+          )
           Right(())
       end match
     catch case e: Exception => Left(Failure.Io(s"could not persist bot social channel config: ${e.getMessage}"))

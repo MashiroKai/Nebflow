@@ -311,7 +311,7 @@ final class ConsoleTakeover(
           java.nio.file.StandardCopyOption.REPLACE_EXISTING,
           java.nio.file.StandardCopyOption.ATOMIC_MOVE
         )
-      }.handleErrorWith(e => IO(logger.warn(s"console-takeover: pending ledger persist failed — ${e.getMessage}")))
+      }.handleErrorWith(e => logger.warn(s"console-takeover: pending ledger persist failed — ${e.getMessage}"))
     }
 
   private def updatePending(f: Map[String, Long] => Map[String, Long]): IO[Unit] =
@@ -744,9 +744,10 @@ final class ConsoleTakeover(
                 s"seat takeover: stale=${if seatAgeMs < 0 then "-1" else (seatAgeMs / 1000L).toString}s — " +
                   s"${label(key)} took the seat unconditionally (owner ${label(prevOwner)} " +
                   (if prev.isEmpty then "has no live account"
-                   else s"has sent nothing for ${seatAgeMs / 1000L}s > ${vacantMs / 1000L}s" +
-                     (if identityKnown then " — identity-known seat, background-suspend grace window"
-                      else " — identity-less seat, stale window")) +
+                   else
+                     s"has sent nothing for ${seatAgeMs / 1000L}s > ${vacantMs / 1000L}s" +
+                       (if identityKnown then " — identity-known seat, background-suspend grace window"
+                        else " — identity-less seat, stale window")) +
                   "); no prompt, no blocking card",
                 key,
                 prevOwner

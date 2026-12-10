@@ -3,6 +3,7 @@ package nebflow.gateway
 import cats.effect.IO
 import nebflow.gateway.ExternalOpenPolicy as P
 import nebflow.gateway.ExternalOpenPolicy.Refusal
+import nebflow.net.SocketFaces
 
 import java.io.{BufferedInputStream, FileOutputStream, InputStream}
 import java.net.{InetAddress, URI}
@@ -10,7 +11,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.util.Locale
-import nebflow.net.SocketFaces
 
 import scala.util.control.NoStackTrace
 

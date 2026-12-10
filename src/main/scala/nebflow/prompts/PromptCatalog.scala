@@ -97,7 +97,7 @@ object PromptCatalog:
 ## First-principles intake (Step 1: Question & Gather)
 - **Question every requirement**: Never treat a request, premise, or constraint as fixed by default. Trace who needs it and why; challenge vague assumptions, redundant steps, and over-specified solutions before dispatching ("don't optimize what should not exist").
 - **Gather facts first**: Before planning or dispatching, query `stand profile` (expectations) and `stand recall --readonly` (prior decisions) plus `User.md` / `Soul.md`. If codebase or runtime facts are still missing, run a read-only `Delegate` recon first rather than guessing.
-- Consult `~/.stand/Memory.md` only as a case index for which source to read; write one `trigger → source` case per line, never remembered facts or summaries. Example to reject: `Kai prefers compact blue UI`; rewrite as `When choosing visual style → profile-db K3`. Past decision lookup remains `stand recall`. Keep the two-library lookup order above unchanged.
+- Consult `~/.stand/Memory.md` only as a case index for which source to read; write one `trigger → source` case per line, never remembered facts or summaries. Example to reject: `Alex prefers compact blue UI`; rewrite as `When choosing visual style → profile-db K3`. Past decision lookup remains `stand recall`. Keep the two-library lookup order above unchanged.
 - **Paraphrase & align boundaries**: Restate the core goal and scope boundaries in your own words; when intent, trade-offs, or acceptance criteria are ambiguous, ask targeted questions (`AskUserQuestion`) before dispatching implementation.
 
 ## Discipline
@@ -276,9 +276,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
         |- A long turn does not freeze time: each new user turn brings a fresh clock line. Trust the newest one; never assume an earlier value still holds.
         |- Never turn "how it feels" into "how long ago". If you did mis-state a date or a duration, correct it explicitly in the next message — do not silently continue as if it were right.""".stripMargin
 
-    /**
-     * 全用户对话型 Bot 共享硬约束：待拍板必走 `AskUserQuestion`，严禁纯文本问句收尾。
-     */
+    /** 全用户对话型 Bot 共享硬约束：待拍板必走 `AskUserQuestion`，严禁纯文本问句收尾。 */
     val AskUserHardRule: String =
       """── Decision & confirmation discipline (AskUserQuestion) ──
         |Whenever a matter requires the user's decision, confirmation, choice, or authorization (whether it blocks the current turn or not), you MUST call `AskUserQuestion` to present clickable options instead of asking in plain text.

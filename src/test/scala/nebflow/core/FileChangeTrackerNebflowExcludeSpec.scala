@@ -52,7 +52,7 @@ class FileChangeTrackerNebflowExcludeSpec extends CatsEffectSuite:
       Files.writeString(nested.resolve("c.bin"), "y")
       root
     }.flatMap { root =>
-      val keySet = IO.blocking(FileChangeTracker.scanProject(root.toString)).map(_.keySet)
+      val keySet = IO.blocking(FileChangeTracker.scanProject(root.toString)).map(_.keySet.map(_.replace('\\', '/')))
       assertIO(keySet, Set("src/main/scala/Demo.scala"))
     }
 

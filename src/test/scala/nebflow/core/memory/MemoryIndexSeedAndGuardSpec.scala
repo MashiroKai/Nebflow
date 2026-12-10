@@ -103,7 +103,8 @@ class MemoryIndexSeedAndGuardSpec extends FunSuite:
       assert(!os.exists(indexFile))
 
       // Approving valid case writes to Memory.md and marks it approved
-      val okApprove = MemoryIndexSeed.approveProposedCase(tmpDir, indexFile, validCase.caseId, dryRun = false).fold(fail(_), identity)
+      val okApprove =
+        MemoryIndexSeed.approveProposedCase(tmpDir, indexFile, validCase.caseId, dryRun = false).fold(fail(_), identity)
       assertEquals(okApprove.addedToIndex, true)
       assert(os.read(indexFile).contains("StructuredMemorySearch 按 entityId 查"))
       assertEquals(MemoryIndexSeed.listPendingProposedCases(tmpDir), Nil)
@@ -116,7 +117,10 @@ class MemoryIndexSeedAndGuardSpec extends FunSuite:
       // Live refusal check (default dataRoot without --force-live and with --apply)
       val liveCtx = CliContext.offline(args = Map("apply" -> "true"))
       val liveRes = MemoryDbCommand.subcommands.find(_.name == "init-index").get.run(liveCtx).unsafeRunSync()
-      assert(liveRes.isInstanceOf[CliResult.Error], s"Expected Error when targeting live Memory.md without --force-live, got $liveRes")
+      assert(
+        liveRes.isInstanceOf[CliResult.Error],
+        s"Expected Error when targeting live Memory.md without --force-live, got $liveRes"
+      )
 
       // Isolated file with --apply succeeds
       val isoCtx = CliContext.offline(args = Map("file" -> indexFile.toString, "apply" -> "true"))

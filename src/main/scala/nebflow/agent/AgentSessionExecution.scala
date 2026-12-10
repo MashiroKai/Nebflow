@@ -827,8 +827,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
               if isRootAgent || isTempSession then
-                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled.flatMap {
-                  case (rts, bots) =>
+                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
+                  .flatMap { case (rts, bots) =>
                     val (visibleRts, danglingRefs) = botRecordOpt match
                       case Some(bot) =>
                         BotIdentityResolver.resolveProjectsForBot(rts, bot)(
@@ -875,7 +875,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       )
                     })
                     warnDanglingIO.as(rendered)
-                }
+                  }
               else IO.pure("")
             // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理
             // only——数据源 = GET /api/executors 检测面快照（每次现读，安装/卸载
@@ -3930,7 +3930,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         }
   end routeWebFetchThroughProvider
 
-  // scalafix:off DisableSyntax
   protected def buildAllowedToolSet(
     agentDef: AgentDef,
     depth: Int = 0,
@@ -4129,8 +4128,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           nebflow.core.plugin.SessionPluginMounts
             .builtinToolsFor(sessionId)
             .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
-        nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
-      else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName then ordinary
+        nebflow.core.ask.AskSessions
+          .tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
+      else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
+      then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
         ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
       else ordinary + "request_plugin_mount"
@@ -4156,7 +4157,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       agentDef.name != nebflow.core.entity.BuiltinAgents.ExecutorName &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentName &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentWorkerName
-  // scalafix:on DisableSyntax
 
   protected def buildToolList(
     agentDef: AgentDef,

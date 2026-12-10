@@ -1655,202 +1655,204 @@ private[gateway] object WsSessionChatHandlers:
                 nebflow.core.tools.BgTaskRegistry.waitingBySession
                   .flatMap { waitingBySession =>
                     active.traverse { rec =>
-                    // retryCount 来自 taskStore（2026-08-22 缺口 2：快照自带三
-                    // 字段之一；Ephemeral/无任务记录 → 0）
-                    sharedResources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap { taskOpt =>
-                      // 显示名契约批（2026-10-22 · 子智能体面板行显示名修复）：快照面
-                      // 的 delegate/SubTask 行名**不再回落 sessionId**——权威主源 =
-                      // DelegateRegistry.Record.title（spawn 落盘、跨重启存活）；任务
-                      // 记录 description 为回填源（`delegateDisplayTitle` 单一解析缝，
-                      // 纯函数可单测）。不命中 = None（既有三档链逐字不动）。
-                      val delegateTitleIO: IO[Option[String]] =
-                        IO
-                          .blocking {
-                            val registryTitle =
+                      // retryCount 来自 taskStore（2026-08-22 缺口 2：快照自带三
+                      // 字段之一；Ephemeral/无任务记录 → 0）
+                      sharedResources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap { taskOpt =>
+                        // 显示名契约批（2026-10-22 · 子智能体面板行显示名修复）：快照面
+                        // 的 delegate/SubTask 行名**不再回落 sessionId**——权威主源 =
+                        // DelegateRegistry.Record.title（spawn 落盘、跨重启存活）；任务
+                        // 记录 description 为回填源（`delegateDisplayTitle` 单一解析缝，
+                        // 纯函数可单测）。不命中 = None（既有三档链逐字不动）。
+                        val delegateTitleIO: IO[Option[String]] =
+                          IO
+                            .blocking {
+                              val registryTitle =
+                                if rec.kind == AgentKind.Delegate then
+                                  nebflow.core.delegate.DelegateRegistry
+                                    .find(rec.sessionId)
+                                    .map(rec0 => nebflow.core.delegate.SessionResumption.displayTitle(rec0))
+                                    .filter(_.trim.nonEmpty)
+                                else None
+                              WebSocketRoutes.delegateDisplayTitle(
+                                rec.kind,
+                                registryTitle,
+                                taskOpt
+                                  .map(t =>
+                                    nebflow.core.delegate.SessionResumption.stripContinuationPrefix(t.description)
+                                  )
+                                  .filter(_.trim.nonEmpty)
+                              )
+                            }
+                            .handleErrorWith(_ => IO.pure(None))
+                        // 面板命名批（2026-10-31 · 作者令②）：批次短名同缝解析——
+                        // DelegateRegistry.Record.name（≤12 字）⇒ 快照 delegateName 键；
+                        // 空/旧盘 = None（前端回落既有标题截断显示，零迁移）。
+                        val delegateNameIO: IO[Option[String]] =
+                          IO
+                            .blocking {
                               if rec.kind == AgentKind.Delegate then
                                 nebflow.core.delegate.DelegateRegistry
                                   .find(rec.sessionId)
-                                  .map(rec0 => nebflow.core.delegate.SessionResumption.displayTitle(rec0))
-                                  .filter(_.trim.nonEmpty)
+                                  .flatMap(_.name)
+                                  .map(_.trim)
+                                  .filter(_.nonEmpty)
                               else None
-                            WebSocketRoutes.delegateDisplayTitle(
-                              rec.kind,
-                              registryTitle,
-                              taskOpt
-                                .map(t =>
-                                  nebflow.core.delegate.SessionResumption.stripContinuationPrefix(t.description)
-                                )
-                                .filter(_.trim.nonEmpty)
-                            )
-                          }
-                          .handleErrorWith(_ => IO.pure(None))
-                      // 面板命名批（2026-10-31 · 作者令②）：批次短名同缝解析——
-                      // DelegateRegistry.Record.name（≤12 字）⇒ 快照 delegateName 键；
-                      // 空/旧盘 = None（前端回落既有标题截断显示，零迁移）。
-                      val delegateNameIO: IO[Option[String]] =
-                        IO
-                          .blocking {
-                            if rec.kind == AgentKind.Delegate then
-                              nebflow.core.delegate.DelegateRegistry
-                                .find(rec.sessionId)
-                                .flatMap(_.name)
-                                .map(_.trim)
-                                .filter(_.nonEmpty)
-                            else None
-                          }
-                          .handleErrorWith(_ => IO.pure(None))
-                      // 案A 待命批（2026-10-31 · 状态矩阵批收编）：快照行待命徽标——
-                      // 与 delegateTitle 同款单次 lookup 带出（Delegate kind 才查；
-                      // fail-soft None = 非待命）。
-                      // 错误冻结批（2026-11-01）：同一次 lookup 顺带带出冻结三件
-                      // （frozenSince / frozenReason / wakeAddress）——快照复原后的
-                      // 「已冻结」徽标、原因 tooltip 与详情卡唤醒入口都靠它（缺省
-                      // None ⇒ 前端零徽标，与 standby 同契约）。
-                      val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String])] =
-                        if rec.kind == AgentKind.Delegate then
+                            }
+                            .handleErrorWith(_ => IO.pure(None))
+                        // 案A 待命批（2026-10-31 · 状态矩阵批收编）：快照行待命徽标——
+                        // 与 delegateTitle 同款单次 lookup 带出（Delegate kind 才查；
+                        // fail-soft None = 非待命）。
+                        // 错误冻结批（2026-11-01）：同一次 lookup 顺带带出冻结三件
+                        // （frozenSince / frozenReason / wakeAddress）——快照复原后的
+                        // 「已冻结」徽标、原因 tooltip 与详情卡唤醒入口都靠它（缺省
+                        // None ⇒ 前端零徽标，与 standby 同契约）。
+                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String])] =
+                          if rec.kind == AgentKind.Delegate then
+                            IO
+                              .blocking {
+                                nebflow.core.delegate.DelegateRegistry.find(rec.sessionId) match
+                                  case Some(r) =>
+                                    (r.standbySince, r.frozenSince, r.frozenReason.filter(_.trim.nonEmpty))
+                                  case None => (None, None, None)
+                              }
+                              .handleErrorWith(_ => IO.pure((None, None, None)))
+                          else IO.pure((None, None, None))
+                        // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
+                        // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
+                        // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
+                        // 探测）。fail-soft：任何读数异常 = 未投影（三 false，前端零钮）——快照
+                        // 绝不因投影读数失败而失败。全程纯读，零副作用。
+                        val watchRowIO: IO[WebSocketRoutes.BrowserWatchRow] =
                           IO
                             .blocking {
-                              nebflow.core.delegate.DelegateRegistry.find(rec.sessionId) match
-                                case Some(r) =>
-                                  (r.standbySince, r.frozenSince, r.frozenReason.filter(_.trim.nonEmpty))
-                                case None => (None, None, None)
-                            }
-                            .handleErrorWith(_ => IO.pure((None, None, None)))
-                        else IO.pure((None, None, None))
-                      // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
-                      // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
-                      // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
-                      // 探测）。fail-soft：任何读数异常 = 未投影（三 false，前端零钮）——快照
-                      // 绝不因投影读数失败而失败。全程纯读，零副作用。
-                      val watchRowIO: IO[WebSocketRoutes.BrowserWatchRow] =
-                        IO
-                          .blocking {
-                            val owned =
-                              nebflow.core.browser.BrowserSessions.takeoverRegistry
-                                .sessionsOwnedBy(rec.sessionId)
-                            val mounted =
-                              (rec.kind == AgentKind.Delegate && nebflow.core.delegate.DelegateRegistry
-                                .find(rec.sessionId)
-                                .flatMap(_.plugins)
-                                .exists(_.contains("browser-use"))) ||
-                                owned.exists(nebflow.core.browser.BrowserSessions.isSessionLive)
-                            val sessions = owned.map(n =>
-                              (
-                                nebflow.core.browser.BrowserSessions.isSessionLive(n),
-                                nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                              val owned =
+                                nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                  .sessionsOwnedBy(rec.sessionId)
+                              val mounted =
+                                (rec.kind == AgentKind.Delegate && nebflow.core.delegate.DelegateRegistry
+                                  .find(rec.sessionId)
+                                  .flatMap(_.plugins)
+                                  .exists(_.contains("browser-use"))) ||
+                                  owned.exists(nebflow.core.browser.BrowserSessions.isSessionLive)
+                              val sessions = owned.map(n =>
+                                (
+                                  nebflow.core.browser.BrowserSessions.isSessionLive(n),
+                                  nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                                )
                               )
-                            )
-                            // BU 按需围观入口批 · 支3：在途接管请求关联号投影（名下会话
-                            // 逐个问账本，首个命中即桥面读数；无 = None = 桥不渲染）。
-                            val pendingRequest =
-                              owned.iterator
-                                .flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n))
-                                .nextOption()
-                            val windows = owned.flatMap { n =>
-                              val taking = nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
-                              nebflow.core.browser.BrowserSessions.livePageTargets(n).map { t =>
-                                val winPending = nebflow.core.tools.AskHostLedger.pendingTakeoverId(n, Some(t.id))
-                                WebSocketRoutes.WindowSummary(
-                                  session = n,
-                                  tabId = t.id,
-                                  title = t.title,
-                                  url = nebflow.core.browser.BrowserPolicy.redactUrl(t.url),
-                                  takingOver = taking,
-                                  pendingRequest = winPending
-                                )
-                              }
-                            }
-                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest, windows)
-                          }
-                          .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
-                      delegateTitleIO.flatMap { delegateTitle =>
-                        delegateNameIO.flatMap { delegateName =>
-                          freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
-                            watchRowIO.flatMap { watchRow =>
-                              nebflow.agent.BotIdentityResolver
-                                .resolveBotIdForHierarchy(
-                                  sessionId = rec.sessionId,
-                                  parentSessionId = rec.parentSessionId,
-                                  rootSessionId = rec.rootSessionId,
-                                  registry = registry,
-                                  sessionStore = sessionStore,
-                                  preloadedBots = Some(bots)
-                                )
-                                .flatMap { ownerBotIdOpt =>
-                                  val ownerBotNameOpt =
-                                    ownerBotIdOpt.flatMap(bid => bots.find(_.id == bid).map(_.name))
-                                  sessionStore.getSessionMeta(rec.sessionId).map { meta =>
-                                    WebSocketRoutes.activeAgentEntryJson(
-                                      rec,
-                                      meta,
-                                      taskOpt.map(_.retryCount),
-                                      taskTitle = rec.taskId.flatMap(titles.get),
-                                      delegateTitle = delegateTitle,
-                                      delegateName = delegateName,
-                                      bgWaiting = waitingBySession
-                                        .getOrElse(rec.sessionId, Nil)
-                                        .map(t =>
-                                          (
-                                            t.jobId,
-                                            t.description,
-                                            t.startedAtMs,
-                                            nebflow.core.tools.BgHealth.of(t),
-                                            t.ownerName
-                                          )
-                                        ),
-                                      standbySince = standbySince,
-                                      frozenSince = frozenSince,
-                                      frozenReason = frozenReason,
-                                      wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
-                                      // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
-                                      // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
-                                      // 前端面板只读不算）。纯函数，零额外 IO。
-                                      mailAddress = nebflow.core.delegate.MailAddress
-                                        .of(rec.kind, rec.sessionId, rec.displayName),
-                                      // 冻结状态两套真相批（2026-11-05）：**预算好的单一真相**随快照
-                                      // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
-                                      // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
-                                      freezeTruth = Some(
-                                        nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
-                                      ),
-                                      // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
-                                      // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）
-                                      // 在落盘侧已经知道，快照行必须照抄这一事实（旧调用方缺省 None =
-                                      // 逐字节兼容）。只加位，不筛行、不动恢复入口。
-                                      // 陈旧后台代理面板批（2026-11-08）：**同一份** taskOpt 同时出终态
-                                      // 硬事实（status + completedAt）——本拍已读一次，零额外 IO ⇒ 面板
-                                      // 行能「显式结束 + 真实时长」，不再让滞留行的运行时长无上界走表。
-                                      taskStatus = taskOpt.map(_.status),
-                                      taskEndedAt = taskOpt.flatMap(_.completedAt),
-                                      // BU 按需围观入口批 · 支1：三态块随行出帧（上方单点预算，fail-soft）。
-                                      browserWatch = watchRow,
-                                      ownerBotId = ownerBotIdOpt,
-                                      ownerBotName = ownerBotNameOpt
-                                    )
-                                  }
+                              // BU 按需围观入口批 · 支3：在途接管请求关联号投影（名下会话
+                              // 逐个问账本，首个命中即桥面读数；无 = None = 桥不渲染）。
+                              val pendingRequest =
+                                owned.iterator
+                                  .flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n))
+                                  .nextOption()
+                              val windows = owned.flatMap { n =>
+                                val taking = nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                                nebflow.core.browser.BrowserSessions.livePageTargets(n).map { t =>
+                                  val winPending = nebflow.core.tools.AskHostLedger.pendingTakeoverId(n, Some(t.id))
+                                  WebSocketRoutes.WindowSummary(
+                                    session = n,
+                                    tabId = t.id,
+                                    title = t.title,
+                                    url = nebflow.core.browser.BrowserPolicy.redactUrl(t.url),
+                                    takingOver = taking,
+                                    pendingRequest = winPending
+                                  )
                                 }
+                              }
+                              WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest, windows)
+                            }
+                            .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
+                        delegateTitleIO.flatMap { delegateTitle =>
+                          delegateNameIO.flatMap { delegateName =>
+                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
+                              watchRowIO.flatMap { watchRow =>
+                                nebflow.agent.BotIdentityResolver
+                                  .resolveBotIdForHierarchy(
+                                    sessionId = rec.sessionId,
+                                    parentSessionId = rec.parentSessionId,
+                                    rootSessionId = rec.rootSessionId,
+                                    registry = registry,
+                                    sessionStore = sessionStore,
+                                    preloadedBots = Some(bots)
+                                  )
+                                  .flatMap { ownerBotIdOpt =>
+                                    val ownerBotNameOpt =
+                                      ownerBotIdOpt.flatMap(bid => bots.find(_.id == bid).map(_.name))
+                                    sessionStore.getSessionMeta(rec.sessionId).map { meta =>
+                                      WebSocketRoutes.activeAgentEntryJson(
+                                        rec,
+                                        meta,
+                                        taskOpt.map(_.retryCount),
+                                        taskTitle = rec.taskId.flatMap(titles.get),
+                                        delegateTitle = delegateTitle,
+                                        delegateName = delegateName,
+                                        bgWaiting = waitingBySession
+                                          .getOrElse(rec.sessionId, Nil)
+                                          .map(t =>
+                                            (
+                                              t.jobId,
+                                              t.description,
+                                              t.startedAtMs,
+                                              nebflow.core.tools.BgHealth.of(t),
+                                              t.ownerName
+                                            )
+                                          ),
+                                        standbySince = standbySince,
+                                        frozenSince = frozenSince,
+                                        frozenReason = frozenReason,
+                                        wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
+                                        // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
+                                        // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
+                                        // 前端面板只读不算）。纯函数，零额外 IO。
+                                        mailAddress = nebflow.core.delegate.MailAddress
+                                          .of(rec.kind, rec.sessionId, rec.displayName),
+                                        // 冻结状态两套真相批（2026-11-05）：**预算好的单一真相**随快照
+                                        // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
+                                        // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
+                                        freezeTruth = Some(
+                                          nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
+                                        ),
+                                        // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
+                                        // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）
+                                        // 在落盘侧已经知道，快照行必须照抄这一事实（旧调用方缺省 None =
+                                        // 逐字节兼容）。只加位，不筛行、不动恢复入口。
+                                        // 陈旧后台代理面板批（2026-11-08）：**同一份** taskOpt 同时出终态
+                                        // 硬事实（status + completedAt）——本拍已读一次，零额外 IO ⇒ 面板
+                                        // 行能「显式结束 + 真实时长」，不再让滞留行的运行时长无上界走表。
+                                        taskStatus = taskOpt.map(_.status),
+                                        taskEndedAt = taskOpt.flatMap(_.completedAt),
+                                        // BU 按需围观入口批 · 支1：三态块随行出帧（上方单点预算，fail-soft）。
+                                        browserWatch = watchRow,
+                                        ownerBotId = ownerBotIdOpt,
+                                        ownerBotName = ownerBotNameOpt
+                                      )
+                                    }
+                                  }
+                              }
                             }
                           }
                         }
                       }
                     }
                   }
-                  }
-                    .flatMap { agents =>
-                      wsSend(
-                        io.circe.Json.obj(
-                          "type" -> "activeAgents".asJson,
-                          "agents" -> agents.asJson
+                  .flatMap { agents =>
+                    wsSend(
+                      io.circe.Json.obj(
+                        "type" -> "activeAgents".asJson,
+                        "agents" -> agents.asJson
+                      )
+                    ) *>
+                      IO.blocking(nebflow.core.delegate.DelegateRegistry.list()).flatMap { records =>
+                        wsSend(
+                          nebflow.core.delegate.FreezeNotice
+                            .digestJson(
+                              nebflow.core.delegate.FreezeNotice.fullDigest(records, System.currentTimeMillis())
+                            )
                         )
-                      ) *>
-                        IO.blocking(nebflow.core.delegate.DelegateRegistry.list()).flatMap { records =>
-                          wsSend(
-                            nebflow.core.delegate.FreezeNotice
-                              .digestJson(nebflow.core.delegate.FreezeNotice.fullDigest(records, System.currentTimeMillis()))
-                          )
-                        } *>
-                        nebflow.neblink.sync.AgentSessionSync.pushRemoteRowsTo(wsSend)
-                    }
+                      } *>
+                      nebflow.neblink.sync.AgentSessionSync.pushRemoteRowsTo(wsSend)
+                  }
               }
           }
       }
@@ -1965,7 +1967,11 @@ private[gateway] object WsSessionChatHandlers:
   // Invalidated automatically when SessionStore.uiCacheRevision(sessionId) advances.
   private val wsHistoryPageCache: java.util.Map[(Int, String, Int, Int), CachedWsHistoryPage] =
     java.util.Collections.synchronizedMap(
-      new java.util.LinkedHashMap[(Int, String, Int, Int), CachedWsHistoryPage](MaxCachedWsHistoryPages + 1, 0.75f, true):
+      new java.util.LinkedHashMap[(Int, String, Int, Int), CachedWsHistoryPage](
+        MaxCachedWsHistoryPages + 1,
+        0.75f,
+        true
+      ):
         override def removeEldestEntry(
           eldest: java.util.Map.Entry[(Int, String, Int, Int), CachedWsHistoryPage]
         ): Boolean = size() > MaxCachedWsHistoryPages
@@ -2054,8 +2060,10 @@ private[gateway] object WsSessionChatHandlers:
         val delta = total - knownTotal
         val msgsOpt = fullFrame.hcursor.downField("messages").as[List[Json]].toOption
         msgsOpt match
-          case Some(msgs) if knownTotal > 0 && delta > 0 && delta < limit && msgs.size > delta && (offset + msgs.size == total) =>
-            val prevTailTs = msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
+          case Some(msgs)
+              if knownTotal > 0 && delta > 0 && delta < limit && msgs.size > delta && (offset + msgs.size == total) =>
+            val prevTailTs =
+              msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
             if prevTailTs == knownLastAt then
               Json.obj(
                 "type" -> "historyPage".asJson,
@@ -2267,13 +2275,12 @@ private[gateway] object WsSessionChatHandlers:
           if beforeIndex.isEmpty && isSuccessPage then replayPendingAsks(sessionId, wsSend)
           else IO.unit
         )
+      }.handleErrorWith { e =>
+        wsSend(
+          io.circe.Json
+            .obj("type" -> "error".asJson, "message" -> s"getHistory failed: ${e.getMessage}".asJson)
+        )
       }
-        .handleErrorWith { e =>
-          wsSend(
-            io.circe.Json
-              .obj("type" -> "error".asJson, "message" -> s"getHistory failed: ${e.getMessage}".asJson)
-          )
-        }
     else IO.unit
     end if
   end handleGetHistory
@@ -2300,11 +2307,13 @@ private[gateway] object WsSessionChatHandlers:
         .flatMap {
           case None =>
             wsSend(
-              Json.obj(
-                "type" -> "historyAnchorResult".asJson,
-                "sessionId" -> sessionId.asJson,
-                "found" -> false.asJson
-              ).deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
+              Json
+                .obj(
+                  "type" -> "historyAnchorResult".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "found" -> false.asJson
+                )
+                .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
             )
           case Some((idx, total)) =>
             val (targetBefore, targetLimit, replaceMode) = currentOffset match
@@ -2326,26 +2335,30 @@ private[gateway] object WsSessionChatHandlers:
               None
             ).flatMap { pageFrame =>
               wsSend(
-                Json.obj(
-                  "type" -> "historyAnchorResult".asJson,
-                  "sessionId" -> sessionId.asJson,
-                  "found" -> true.asJson,
-                  "index" -> idx.asJson,
-                  "total" -> total.asJson,
-                  "replace" -> replaceMode.asJson,
-                  "page" -> pageFrame
-                ).deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
+                Json
+                  .obj(
+                    "type" -> "historyAnchorResult".asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "found" -> true.asJson,
+                    "index" -> idx.asJson,
+                    "total" -> total.asJson,
+                    "replace" -> replaceMode.asJson,
+                    "page" -> pageFrame
+                  )
+                  .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
               )
             }
         }
         .handleErrorWith { e =>
           wsSend(
-            Json.obj(
-              "type" -> "historyAnchorResult".asJson,
-              "sessionId" -> sessionId.asJson,
-              "found" -> false.asJson,
-              "error" -> Option(e.getMessage).getOrElse("locate failed").asJson
-            ).deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
+            Json
+              .obj(
+                "type" -> "historyAnchorResult".asJson,
+                "sessionId" -> sessionId.asJson,
+                "found" -> false.asJson,
+                "error" -> Option(e.getMessage).getOrElse("locate failed").asJson
+              )
+              .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
           )
         }
     end if

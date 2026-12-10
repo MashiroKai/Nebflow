@@ -522,7 +522,8 @@ private[gateway] object PresenceRoutes:
             // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
             BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
           }
-      yield res)
+      yield res
+    )
 
   def routes(wsb: WebSocketBuilder2[IO], ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -1077,7 +1078,11 @@ private[gateway] object PresenceRoutes:
                               "status" -> "running".asJson,
                               "available" -> true.asJson,
                               "output" -> text.asJson,
-                              "tailBytes" -> text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong.asJson,
+                              "tailBytes" -> text
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                                .length
+                                .toLong
+                                .asJson,
                               "truncated" -> (text
                                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)
                                 .length
@@ -1106,55 +1111,60 @@ private[gateway] object PresenceRoutes:
                         )
                       )
                     case Some(re) =>
-                      re.readBgLogChunk(t.deviceName, t.outputPath, genOpt, math.max(0L, clientOffset), maxBytes).flatMap {
-                        case Right(Right(chunk)) if chunk.kind == "missing" =>
-                          Ok(
-                            unavailableRemoteTail(
-                              jobId,
-                              t.deviceName,
-                              t.outputPath,
-                              "remote log file not yet created",
-                              "pullFailed"
+                      re.readBgLogChunk(t.deviceName, t.outputPath, genOpt, math.max(0L, clientOffset), maxBytes)
+                        .flatMap {
+                          case Right(Right(chunk)) if chunk.kind == "missing" =>
+                            Ok(
+                              unavailableRemoteTail(
+                                jobId,
+                                t.deviceName,
+                                t.outputPath,
+                                "remote log file not yet created",
+                                "pullFailed"
+                              )
                             )
-                          )
-                        case Right(Right(chunk)) =>
-                          Ok(
-                            Json.obj(
-                              "taskId" -> jobId.asJson,
-                              "protocol" -> "stream-v1".asJson,
-                              "kind" -> chunk.kind.asJson,
-                              "generation" -> chunk.generation.asJson,
-                              "from" -> chunk.from.asJson,
-                              "next" -> chunk.next.asJson,
-                              "data" -> chunk.data.asJson,
-                              "more" -> chunk.more.asJson,
-                              "truncated" -> chunk.truncated.asJson,
-                              "status" -> "running".asJson,
-                              "available" -> true.asJson,
-                              "deviceName" -> t.deviceName.asJson,
-                              "outputPath" -> t.outputPath.asJson
+                          case Right(Right(chunk)) =>
+                            Ok(
+                              Json.obj(
+                                "taskId" -> jobId.asJson,
+                                "protocol" -> "stream-v1".asJson,
+                                "kind" -> chunk.kind.asJson,
+                                "generation" -> chunk.generation.asJson,
+                                "from" -> chunk.from.asJson,
+                                "next" -> chunk.next.asJson,
+                                "data" -> chunk.data.asJson,
+                                "more" -> chunk.more.asJson,
+                                "truncated" -> chunk.truncated.asJson,
+                                "status" -> "running".asJson,
+                                "available" -> true.asJson,
+                                "deviceName" -> t.deviceName.asJson,
+                                "outputPath" -> t.outputPath.asJson
+                              )
                             )
-                          )
-                        case Right(Left(tailText)) =>
-                          Ok(
-                            Json.obj(
-                              "taskId" -> jobId.asJson,
-                              "protocol" -> "legacy-tail".asJson,
-                              "status" -> "running".asJson,
-                              "available" -> true.asJson,
-                              "output" -> tailText.asJson,
-                              "tailBytes" -> tailText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong.asJson,
-                              "truncated" -> (tailText
-                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                                .length
-                                .toLong >= nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes).asJson,
-                              "deviceName" -> t.deviceName.asJson,
-                              "outputPath" -> t.outputPath.asJson
+                          case Right(Left(tailText)) =>
+                            Ok(
+                              Json.obj(
+                                "taskId" -> jobId.asJson,
+                                "protocol" -> "legacy-tail".asJson,
+                                "status" -> "running".asJson,
+                                "available" -> true.asJson,
+                                "output" -> tailText.asJson,
+                                "tailBytes" -> tailText
+                                  .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                                  .length
+                                  .toLong
+                                  .asJson,
+                                "truncated" -> (tailText
+                                  .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                                  .length
+                                  .toLong >= nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes).asJson,
+                                "deviceName" -> t.deviceName.asJson,
+                                "outputPath" -> t.outputPath.asJson
+                              )
                             )
-                          )
-                        case Left(reason) =>
-                          Ok(unavailableRemoteTail(jobId, t.deviceName, t.outputPath, reason, "pullFailed"))
-                      }
+                          case Left(reason) =>
+                            Ok(unavailableRemoteTail(jobId, t.deviceName, t.outputPath, reason, "pullFailed"))
+                        }
                 case _ =>
                   legacyFallback()
               end match
@@ -2201,8 +2211,8 @@ private[gateway] object PresenceRoutes:
                                         )
                                     }
                               val runPinUpdate =
-                                if applyToRunning && slotName == nebflow.core.ModelRoles.canonicalSlotName(agentName) then
-                                  sharedResources.repinRunningSlot(slotName, own)
+                                if applyToRunning && slotName == nebflow.core.ModelRoles.canonicalSlotName(agentName)
+                                then sharedResources.repinRunningSlot(slotName, own)
                                 else IO.pure(0)
                               for
                                 _ <- configLeg
@@ -2818,7 +2828,8 @@ private[gateway] object PresenceRoutes:
           if !isValidAgentName(name) then BadRequest(Json.obj("error" -> "Invalid plugin name".asJson))
           else
             req.as[Json].attempt.flatMap {
-              case Left(_) => BadRequest(Json.obj("error" -> "Invalid JSON body; expected {\"projects\": [...]}".asJson))
+              case Left(_) =>
+                BadRequest(Json.obj("error" -> "Invalid JSON body; expected {\"projects\": [...]}".asJson))
               case Right(body) =>
                 body.hcursor.downField("projects").as[List[String]] match
                   case Left(_) =>

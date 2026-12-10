@@ -5,8 +5,8 @@ import io.circe.generic.semiauto.*
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json}
-import nebflow.core.memory.{StructuredMemoryStore, VisibleMessageFilter}
 import nebflow.core.memory.VisibleMessageFilter.MessageEnvelope
+import nebflow.core.memory.{StructuredMemoryStore, VisibleMessageFilter}
 import nebflow.core.tools.{MemoryCommitTool, MemoryLookupTool}
 import org.sqlite.SQLiteConfig
 
@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, StandardCopyOption}
 import java.sql.DriverManager
 import java.util.UUID
+
 import scala.concurrent.duration.*
 
 /**
@@ -52,6 +53,7 @@ object MemoryBackfillRunner:
     cursorId: Option[Long],
     errors: List[String]
   ):
+
     def toJson: Json = Json.obj(
       "dryRun" -> dryRun.asJson,
       "reverseChronological" -> reverseChronological.asJson,
@@ -67,7 +69,9 @@ object MemoryBackfillRunner:
     )
 
     def renderText: List[String] = List(
-      s"Memory Backfill (${if dryRun then "DRY-RUN" else "APPLY"}, order=${if reverseChronological then "DESC" else "ASC"})",
+      s"Memory Backfill (${
+          if dryRun then "DRY-RUN" else "APPLY"
+        }, order=${if reverseChronological then "DESC" else "ASC"})",
       s"  scannedMessages:        $scannedMessages",
       s"  filteredEnvelopes:      $filteredEnvelopes",
       s"  windowsTotal:           $windowsTotal",
@@ -78,6 +82,7 @@ object MemoryBackfillRunner:
     ) ++ (if errors.isEmpty then Nil else List("  errors:") ++ errors.map(e => s"    - $e"))
 
   private final case class CursorPoint(ts: Long, id: Long)
+
   private final case class CursorState(
     reverseCursor: Option[CursorPoint] = None,
     forwardCursor: Option[CursorPoint] = None
@@ -175,8 +180,7 @@ object MemoryBackfillRunner:
                 if exists then
                   skippedExisting += 1
                   stepWindows(tail, isFirst)
-                else if config.dryRun then
-                  stepWindows(tail, isFirst)
+                else if config.dryRun then stepWindows(tail, isFirst)
                 else
                   val pause =
                     if !isFirst && config.batchIntervalMs > 0 then IO.sleep(config.batchIntervalMs.millis)
@@ -265,8 +269,7 @@ object MemoryBackfillRunner:
         val rs = ps.executeQuery()
         val buf = List.newBuilder[(Long, String, Long, String, String)]
         try
-          while rs.next() do
-            buf += ((rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getString(5)))
+          while rs.next() do buf += ((rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getString(5)))
         finally rs.close()
         buf.result()
       finally ps.close()

@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.migration
 
 import io.circe.Json
@@ -9,6 +10,7 @@ import nebflow.core.root.AccountRoot
 import nebflow.core.secrets.SecretsStore
 import nebflow.db.DbHost
 import nebflow.shared.SessionMeta
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.sql.DriverManager

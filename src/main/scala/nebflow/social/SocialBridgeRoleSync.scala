@@ -40,7 +40,8 @@ object SocialBridgeRoleSync:
             if bots.nonEmpty then FeishuBridgePlugin.syncAll(manager, root, store, readBinding)
             else FeishuBridgePlugin.sync(manager, root, feishuFactory, readBinding)
           (
-            IO.blocking(writeDrainState(root, settled = true)).attempt *> // promotion clears any pending-unsettled marker
+            IO.blocking(writeDrainState(root, settled = true))
+              .attempt *> // promotion clears any pending-unsettled marker
               syncFeishu *>
               WeixinIlinkBridgePlugin.sync(manager, root, weixinFactory, readBinding)
           ).as(Outcome(drainsSettled = true))
@@ -50,7 +51,8 @@ object SocialBridgeRoleSync:
         for
           regNames <- manager.registeredNames
           targetNames = regNames.toList.filter(n =>
-            n == FeishuBridgePlugin.Name || n.startsWith(s"${FeishuBridgePlugin.Name}:") || n == WeixinIlinkBridgePlugin.Name
+            n == FeishuBridgePlugin.Name || n
+              .startsWith(s"${FeishuBridgePlugin.Name}:") || n == WeixinIlinkBridgePlugin.Name
           )
           insts <- targetNames.traverse(manager.plugin).map(_.flatten)
           _ <- logger.info(

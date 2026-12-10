@@ -13,7 +13,8 @@ class RestartNoticeSpec extends CatsEffectSuite:
     val tBootAfter = tActive + 60_000L
     val tBootBefore = tActive - 60_000L
 
-    val mkMarker = (cause: String) => BootDispatcherWake.ShutdownMarker(1, "graceful", tActive + 1000L, "old-boot", cause)
+    val mkMarker =
+      (cause: String) => BootDispatcherWake.ShutdownMarker(1, "graceful", tActive + 1000L, "old-boot", cause)
     val watchdog = WatchdogRestartNotice.Record(
       schemaVersion = 1,
       triggeredAt = "2026-12-04T18:00:00+08:00",
@@ -28,7 +29,8 @@ class RestartNoticeSpec extends CatsEffectSuite:
     )
 
     // 1. hotRestartActive -> Upgrade
-    val cHot = RestartNotice.determineCause(None, Some(watchdog), Some(tBootAfter), Some(tActive), 999L, hotRestartActive = true)
+    val cHot =
+      RestartNotice.determineCause(None, Some(watchdog), Some(tBootAfter), Some(tActive), 999L, hotRestartActive = true)
     assert(cHot.isInstanceOf[RestartNotice.RestartCause.Upgrade])
 
     // 2. graceful shutdown markers
@@ -101,8 +103,17 @@ class RestartNoticeSpec extends CatsEffectSuite:
     val home = os.temp.dir(prefix = "restart-notice-bg")
     try
       val entries = List(
-        RestartNotice.BgTaskSnapshotEntry("job-old", "root-1", "root-1", "old build", "local", 1000L, persistent = false),
-        RestartNotice.BgTaskSnapshotEntry("job-new", "root-1", "root-1", "new build", "local", 5000L, persistent = false)
+        RestartNotice
+          .BgTaskSnapshotEntry("job-old", "root-1", "root-1", "old build", "local", 1000L, persistent = false),
+        RestartNotice.BgTaskSnapshotEntry(
+          "job-new",
+          "root-1",
+          "root-1",
+          "new build",
+          "local",
+          5000L,
+          persistent = false
+        )
       )
       RestartNotice.writeBgTasksInFlight(home, entries)
       val res = RestartNotice.consumeKilledBgTasks(home, currentStartedAtMs = 3000L).unsafeRunSync()
@@ -111,7 +122,9 @@ class RestartNoticeSpec extends CatsEffectSuite:
     finally os.remove.all(home)
   }
 
-  test("ResumeHandoff.rollbackToCheckpoint handles clean history, single crash, consecutive crashes, and unrecoverable prefix") {
+  test(
+    "ResumeHandoff.rollbackToCheckpoint handles clean history, single crash, consecutive crashes, and unrecoverable prefix"
+  ) {
     val u1 = Message(MessageRole.User, Left("step 1"))
     val a1 = Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse("c1", "Read", JsonObject.empty))))
     val r1 = Message(MessageRole.User, Right(List(ContentBlock.ToolResult("c1", "ok"))))

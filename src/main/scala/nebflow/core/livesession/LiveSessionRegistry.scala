@@ -107,9 +107,8 @@ final class LiveSessionRegistry(
         slot.controller = if agentActive then ControllerState.Agent else ControllerState.Idle
         slot.connection = ConnectionState.Live
         recordAudit(slot, "register", prev, slot.controller)
-      else
-        if slot.connection == ConnectionState.Disconnected || slot.connection == ConnectionState.LastFrame then
-          slot.connection = ConnectionState.Live
+      else if slot.connection == ConnectionState.Disconnected || slot.connection == ConnectionState.LastFrame then
+        slot.connection = ConnectionState.Live
       slot.agentName = agentName
       slot.title = title
       slot.redactedUrl = redactedUrl
@@ -157,36 +156,42 @@ final class LiveSessionRegistry(
 
   /** Enumerate only authorized live/paused targets for the given owner (R1/A5). */
   def listForOwner(owner: String, taskSessionFilter: Option[Set[String]] = None): List[LiveSessionSummary] =
-    slots.values().asScala.iterator.flatMap { slot =>
-      slot.synchronized {
-        val ownerMatches = slot.owner.nonEmpty && slot.owner == owner
-        val sessionMatches = taskSessionFilter.forall(_.contains(slot.key.taskSessionId))
-        val visible = slot.generation > 0L && slot.connection != ConnectionState.Closed
-        if ownerMatches && sessionMatches && visible then
-          Some(
-            LiveSessionSummary(
-              identity = TargetIdentity(
-                slot.owner,
-                slot.key.taskSessionId,
-                slot.key.kind,
-                slot.key.deviceId,
-                slot.key.targetKey,
-                slot.generation
-              ),
-              agentName = slot.agentName,
-              title = slot.title,
-              redactedUrl = slot.redactedUrl,
-              connection = slot.connection,
-              controller = slot.controller,
-              pendingAskHostId = slot.pendingAskHostId,
-              canObserve = slot.canObserve,
-              canTakeover = slot.canTakeover,
-              unsupportedReason = slot.unsupportedReason
+    slots
+      .values()
+      .asScala
+      .iterator
+      .flatMap { slot =>
+        slot.synchronized {
+          val ownerMatches = slot.owner.nonEmpty && slot.owner == owner
+          val sessionMatches = taskSessionFilter.forall(_.contains(slot.key.taskSessionId))
+          val visible = slot.generation > 0L && slot.connection != ConnectionState.Closed
+          if ownerMatches && sessionMatches && visible then
+            Some(
+              LiveSessionSummary(
+                identity = TargetIdentity(
+                  slot.owner,
+                  slot.key.taskSessionId,
+                  slot.key.kind,
+                  slot.key.deviceId,
+                  slot.key.targetKey,
+                  slot.generation
+                ),
+                agentName = slot.agentName,
+                title = slot.title,
+                redactedUrl = slot.redactedUrl,
+                connection = slot.connection,
+                controller = slot.controller,
+                pendingAskHostId = slot.pendingAskHostId,
+                canObserve = slot.canObserve,
+                canTakeover = slot.canTakeover,
+                unsupportedReason = slot.unsupportedReason
+              )
             )
-          )
-        else None
+          else None
+        }
       }
-    }.toList.sortBy(s => (s.identity.taskSessionId, s.identity.kind.wire, s.identity.targetKey))
+      .toList
+      .sortBy(s => (s.identity.taskSessionId, s.identity.kind.wire, s.identity.targetKey))
 
   /** Read-only observation check: never acquires a write lease and never pauses the agent (R3). */
   def authorizeObserver(
@@ -204,12 +209,9 @@ final class LiveSessionRegistry(
         slot.synchronized {
           if slot.connection == ConnectionState.Closed || slot.generation == 0L then
             Left(TakeoverRejectReason.TargetGone)
-          else if slot.owner != owner then
-            Left(TakeoverRejectReason.Unauthorized)
-          else if generation.exists(_ != slot.generation) then
-            Left(TakeoverRejectReason.GenerationMismatch)
-          else if !slot.canObserve then
-            Left(TakeoverRejectReason.Unsupported)
+          else if slot.owner != owner then Left(TakeoverRejectReason.Unauthorized)
+          else if generation.exists(_ != slot.generation) then Left(TakeoverRejectReason.GenerationMismatch)
+          else if !slot.canObserve then Left(TakeoverRejectReason.Unsupported)
           else
             Right(
               LiveSessionSummary(
@@ -283,18 +285,13 @@ final class LiveSessionRegistry(
         slot.synchronized {
           if slot.connection == ConnectionState.Closed || slot.generation == 0L then
             Left(TakeoverRejectReason.TargetGone)
-          else if slot.owner != owner then
-            Left(TakeoverRejectReason.Unauthorized)
-          else if slot.generation != generation then
-            Left(TakeoverRejectReason.GenerationMismatch)
+          else if slot.owner != owner then Left(TakeoverRejectReason.Unauthorized)
+          else if slot.generation != generation then Left(TakeoverRejectReason.GenerationMismatch)
           else if origin != TakeoverOrigin.AskHost || !slot.pendingAskHostId.contains(requestId) then
             Left(TakeoverRejectReason.Unauthorized)
-          else if !slot.canTakeover then
-            Left(TakeoverRejectReason.Unsupported)
-          else if slot.connection == ConnectionState.Disconnected then
-            Left(TakeoverRejectReason.Disconnected)
-          else if slot.inFlightWrites > 0 then
-            Left(TakeoverRejectReason.InFlightAgentWrite)
+          else if !slot.canTakeover then Left(TakeoverRejectReason.Unsupported)
+          else if slot.connection == ConnectionState.Disconnected then Left(TakeoverRejectReason.Disconnected)
+          else if slot.inFlightWrites > 0 then Left(TakeoverRejectReason.InFlightAgentWrite)
           else
             val effectiveOrigin = TakeoverOrigin.AskHost
             val effectiveReqId = requestId
@@ -309,7 +306,8 @@ final class LiveSessionRegistry(
               case None =>
                 val prev = slot.controller
                 val leaseId = UUID.randomUUID().toString
-                slot.activeLease = Some(ActiveLease(leaseId, owner, effectiveOrigin, effectiveReqId, inputEnabled = true))
+                slot.activeLease =
+                  Some(ActiveLease(leaseId, owner, effectiveOrigin, effectiveReqId, inputEnabled = true))
                 slot.controller = ControllerState.Human
                 recordAudit(slot, "takeover_begin", prev, slot.controller, Some(effectiveOrigin.wire))
                 Right(
@@ -363,8 +361,7 @@ final class LiveSessionRegistry(
         val prev = slot.controller
         slot.activeLease = slot.activeLease.map(_.copy(inputEnabled = false))
         slot.connection = if lastFrameAvailable then ConnectionState.LastFrame else ConnectionState.Disconnected
-        if prev == ControllerState.Human then
-          slot.controller = ControllerState.Paused
+        if prev == ControllerState.Human then slot.controller = ControllerState.Paused
         recordAudit(slot, "disconnect", prev, slot.controller, Some(slot.connection.wire))
       }
     }

@@ -124,10 +124,21 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
         store <- IO(new SessionStore(root / "sessions", root / "tasks"))
         _ <- store.appendUiMessages("bot-sess-pscube", List(userRow))
         // Default historyPage strips diffText even though disk has it
-        page <- store.getHistoryPage("bot-sess-pscube", limit = 50, beforeIndex = None, maxBytes = Some(2 * 1024 * 1024))
+        page <- store.getHistoryPage(
+          "bot-sess-pscube",
+          limit = 50,
+          beforeIndex = None,
+          maxBytes = Some(2 * 1024 * 1024)
+        )
         (compacted, _, _) = WsSessionChatHandlers.compactHistoryMessagesForWs(page._1, page._3)
         _ = assert(
-          compacted.head.hcursor.downField("fileChanges").downField("files").downN(0).downField("diffText").focus.isEmpty
+          compacted.head.hcursor
+            .downField("fileChanges")
+            .downField("files")
+            .downN(0)
+            .downField("diffText")
+            .focus
+            .isEmpty
         )
         // On-demand query returns full diffText
         found <- SessionRoutes.queryFileChanges(
@@ -191,7 +202,9 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
     val totalBytes = compactedJson.asJson.noSpaces.getBytes(UTF_8).length
     assert(totalBytes < PortalMaxWsBytes, s"expected <4MiB, got $totalBytes")
 
-  test("large 8.2MB .ui.json warm history cache hits in <20ms, supports knownFingerprint unchanged fast-path, and invalidates on append"):
+  test(
+    "large 8.2MB .ui.json warm history cache hits in <20ms, supports knownFingerprint unchanged fast-path, and invalidates on append"
+  ):
     val savedRoot = PathUtil.dataRoot
     val tmpDir = Files.createTempDirectory("nb-history-cache-perf")
     PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
@@ -221,7 +234,12 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       store <- IO(new SessionStore(root / "sessions", root / "tasks"))
       // Cold fetch (populates SessionStore uiCacheState + WsSessionChatHandlers wsHistoryPageCache)
       coldFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
-        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = None
+        store,
+        sid,
+        limit = 50,
+        beforeIndex = None,
+        effectiveMaxBytes = 2 * 1024 * 1024,
+        knownFingerprint = None
       )
       fp = coldFrame.hcursor.downField("pageFingerprint").focus.get
       _ = assertEquals(coldFrame.hcursor.get[Int]("total").toOption, Some(50))
@@ -230,7 +248,12 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       // Warm fetch (without knownFingerprint) must hit cache in < 20ms
       t0 = System.nanoTime()
       warmFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
-        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = None
+        store,
+        sid,
+        limit = 50,
+        beforeIndex = None,
+        effectiveMaxBytes = 2 * 1024 * 1024,
+        knownFingerprint = None
       )
       warmMs = (System.nanoTime() - t0) / 1e6
       _ = assert(warmMs < 20.0, s"expected warm cache hit <20ms, got ${warmMs}ms")
@@ -239,7 +262,12 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       // Warm fetch WITH matching knownFingerprint returns tiny unchanged=true frame in < 20ms
       t1 = System.nanoTime()
       unchangedFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
-        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = Some(fp)
+        store,
+        sid,
+        limit = 50,
+        beforeIndex = None,
+        effectiveMaxBytes = 2 * 1024 * 1024,
+        knownFingerprint = Some(fp)
       )
       unchangedMs = (System.nanoTime() - t1) / 1e6
       _ = assert(unchangedMs < 20.0, s"expected unchanged fast-path <20ms, got ${unchangedMs}ms")
@@ -249,7 +277,12 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       // Incremental append invalidates cache revision; old knownFingerprint must return full updated page
       _ <- store.appendUiMessages(sid, List(UiMessage.Ai("new-turn", timestamp = 1796634759999L)))
       afterAppend <- WsSessionChatHandlers.fetchHistoryPageFrame(
-        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = Some(fp)
+        store,
+        sid,
+        limit = 50,
+        beforeIndex = None,
+        effectiveMaxBytes = 2 * 1024 * 1024,
+        knownFingerprint = Some(fp)
       )
       _ = assert(afterAppend.hcursor.get[Boolean]("unchanged").toOption.isEmpty)
       _ = assertEquals(afterAppend.hcursor.get[Int]("total").toOption, Some(51))

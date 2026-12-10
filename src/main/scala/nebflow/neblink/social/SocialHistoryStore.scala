@@ -5,10 +5,9 @@ import io.circe.*
 import io.circe.parser.*
 import io.circe.syntax.*
 import nebflow.core.SocialSearchMessageHit
-import nebflow.shared.PathUtil
 import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
-import nebflow.shared.{FriendSummary, GroupSummary, SocialMessageEntry, SocialMessageWindow}
+import nebflow.shared.{FriendSummary, GroupSummary, PathUtil, SocialMessageEntry, SocialMessageWindow}
 import org.slf4j.LoggerFactory
 import org.sqlite.SQLiteConfig
 
@@ -20,6 +19,7 @@ final case class SocialStoreError(
   message: String,
   quarantinedPath: Option[String] = None
 ):
+
   def asStructuredJson: Json =
     Json.obj(
       "error" -> Json.fromString(code),
@@ -292,8 +292,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
                   finally rs.close()
                 finally st.close()
               finally conn.close()
-            catch
-              case t: Throwable => Some(Option(t.getMessage).getOrElse(t.getClass.getSimpleName))
+            catch case t: Throwable => Some(Option(t.getMessage).getOrElse(t.getClass.getSimpleName))
 
           checkErr match
             case None => Right(())
@@ -326,7 +325,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     else
       val normKind = kind match
         case "group" | "device" | "friend" => kind
-        case _                             => "friend"
+        case _ => "friend"
       val now = System.currentTimeMillis()
       withWrite { conn =>
         val validMsgs = messages.filter(_.id > 0L)
@@ -358,16 +357,16 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
               ps.setLong(6, m.createdAt)
               m.origin match
                 case Some(o) => ps.setString(7, o)
-                case None    => ps.setNull(7, java.sql.Types.VARCHAR)
+                case None => ps.setNull(7, java.sql.Types.VARCHAR)
               m.senderDeviceId match
                 case Some(sd) => ps.setString(8, sd)
-                case None     => ps.setNull(8, java.sql.Types.VARCHAR)
+                case None => ps.setNull(8, java.sql.Types.VARCHAR)
               m.attachments.filter(_.nonEmpty) match
                 case Some(atts) => ps.setString(9, atts.asJson.noSpaces)
-                case None       => ps.setNull(9, java.sql.Types.VARCHAR)
+                case None => ps.setNull(9, java.sql.Types.VARCHAR)
               mediaPathsByMsgId.get(m.id).flatMap(encodeMediaPaths) match
                 case Some(mp) => ps.setString(10, mp)
-                case None     => ps.setNull(10, java.sql.Types.VARCHAR)
+                case None => ps.setNull(10, java.sql.Types.VARCHAR)
               ps.addBatch()
             }
             ps.executeBatch()
@@ -526,7 +525,11 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         createdAt = rs.getLong("created_at")
       )
 
-    def queryDesc(conn: java.sql.Connection, sql: String, setup: java.sql.PreparedStatement => Unit): List[SocialMessageEntry] =
+    def queryDesc(
+      conn: java.sql.Connection,
+      sql: String,
+      setup: java.sql.PreparedStatement => Unit
+    ): List[SocialMessageEntry] =
       val ps = conn.prepareStatement(sql)
       try
         setup(ps)
@@ -752,8 +755,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         try
           params.zipWithIndex.foreach {
             case (s: String, idx) => ps.setString(idx + 1, s)
-            case (l: Long, idx)   => ps.setLong(idx + 1, l)
-            case (other, idx)     => ps.setString(idx + 1, other.toString)
+            case (l: Long, idx) => ps.setLong(idx + 1, l)
+            case (other, idx) => ps.setString(idx + 1, other.toString)
           }
           ps.setInt(params.size + 1, boundedLimit)
 
@@ -858,7 +861,10 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       finally ps.close()
     }
 
-  def saveRosterFriends(friends: List[FriendSummary], syncedAt: Long = System.currentTimeMillis()): IO[Either[SocialStoreError, Unit]] =
+  def saveRosterFriends(
+    friends: List[FriendSummary],
+    syncedAt: Long = System.currentTimeMillis()
+  ): IO[Either[SocialStoreError, Unit]] =
     withWrite { conn =>
       val del = conn.createStatement()
       try del.executeUpdate("DELETE FROM roster_friends")
@@ -902,7 +908,10 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       finally ps.close()
     }.map(_.map(_.getOrElse(Nil)))
 
-  def saveRosterGroups(groups: List[GroupSummary], syncedAt: Long = System.currentTimeMillis()): IO[Either[SocialStoreError, Unit]] =
+  def saveRosterGroups(
+    groups: List[GroupSummary],
+    syncedAt: Long = System.currentTimeMillis()
+  ): IO[Either[SocialStoreError, Unit]] =
     withWrite { conn =>
       val del = conn.createStatement()
       try del.executeUpdate("DELETE FROM roster_groups")
@@ -1176,8 +1185,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     IO.blocking {
       writeLock.synchronized {
         val db = currentDbPath
-        if !os.isFile(db) then
-          Left(SocialStoreError(CodeUnavailable, "social.db does not exist yet"))
+        if !os.isFile(db) then Left(SocialStoreError(CodeUnavailable, "social.db does not exist yet"))
         else
           try
             os.makeDir.all(targetDir)

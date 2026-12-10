@@ -512,13 +512,20 @@ object WeixinSidecarSupervisor:
     manifest: Option[String],
     expectedNodeSha256: String = InstallLayout.weixinNodeSha256
   ): Option[(String, os.Path)] =
-    (node, sidecarDir) match
-      case (Some(n), Some(d)) if validBundledNode(n, manifest, expectedNodeSha256 = expectedNodeSha256) && new java.io.File(d, "shim.mjs").isFile =>
+    (node, sidecarDir) match {
+      case (Some(n), Some(d))
+          if validBundledNode(n, manifest, expectedNodeSha256 = expectedNodeSha256) && new java.io.File(
+            d,
+            "shim.mjs"
+          ).isFile =>
         Some(n -> (os.Path(d) / "shim.mjs"))
       case (Some(_), _) | (_, Some(_)) =>
-        logger.warnSync("sidecar supervisor: bundled Node/sidecar payload failed manifest validation or is incomplete; falling back to PATH/upward lookup")
+        logger.warnSync(
+          "sidecar supervisor: bundled Node/sidecar payload failed manifest validation or is incomplete; falling back to PATH/upward lookup"
+        )
         None
       case _ => None
+    }
 
   def resolveBundledRuntime: Option[(String, os.Path)] =
     resolveBundledPaths(

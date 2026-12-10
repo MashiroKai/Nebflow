@@ -260,7 +260,10 @@ class DataPackRoutesSpec extends CatsEffectSuite:
       val targetRoot = tmp / "target"
       os.makeDir.all(targetRoot / "sessions")
       os.write.over(targetRoot / "device.json", """{"deviceId":"target-dev-2"}""")
-      os.write.over(targetRoot / "sessions" / "local-existing.jsonl", """{"role":"user","content":"local-old"}""" + "\n")
+      os.write.over(
+        targetRoot / "sessions" / "local-existing.jsonl",
+        """{"role":"user","content":"local-old"}""" + "\n"
+      )
 
       assertEquals(HostMigrationApply.inspectLocalDataState(targetRoot).isEmpty, false)
 
@@ -299,7 +302,10 @@ class DataPackRoutesSpec extends CatsEffectSuite:
         backupDir = os.Path(backupPathStr)
         _ = assert(os.isDir(backupDir), s"Backup directory should exist: $backupDir")
         _ = assert(os.isFile(backupDir / "sessions" / "local-existing.jsonl"), "Existing local data must be in backup")
-        _ = assert(os.isFile(targetRoot / "sessions" / "sess-pack-1.jsonl"), "Imported data must be placed in targetRoot")
+        _ = assert(
+          os.isFile(targetRoot / "sessions" / "sess-pack-1.jsonl"),
+          "Imported data must be placed in targetRoot"
+        )
       yield ()
     }
   }

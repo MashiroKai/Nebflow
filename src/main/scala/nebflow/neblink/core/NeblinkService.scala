@@ -5,9 +5,9 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.{AtomicJson, NeblinkServicePort}
 import nebflow.core.root.{RootLadder, RootLayer}
 import nebflow.core.tools.P2pReachability
+import nebflow.core.{AtomicJson, NeblinkServicePort}
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.{PresenceCandidateProbe, *}

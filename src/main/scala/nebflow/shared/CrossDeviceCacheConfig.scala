@@ -62,7 +62,8 @@ object CrossDeviceCacheConfig:
   def current: CrossDeviceCacheConfig =
     val cfgJson = Try {
       val p = PathUtil.dataRoot / "config.json"
-      if os.exists(p) then io.circe.parser.parse(os.read(p)).toOption.flatMap(_.hcursor.downField("crossDeviceCache").as[Json].toOption)
+      if os.exists(p) then
+        io.circe.parser.parse(os.read(p)).toOption.flatMap(_.hcursor.downField("crossDeviceCache").as[Json].toOption)
       else None
     }.toOption.flatten
     load(cfgJson)

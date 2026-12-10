@@ -632,7 +632,8 @@ class HealthRoutesSpec extends FunSuite:
     assertEquals(header(optOk, "Access-Control-Allow-Methods"), Some("GET, OPTIONS"))
     assertEquals(header(optOk, "Access-Control-Allow-Private-Network"), Some("true"))
 
-    val getLan = app.run(req(path = "/health", origin = Some(PortalOrigin), remote = Some(SpecRequests.Lan))).unsafeRunSync()
+    val getLan =
+      app.run(req(path = "/health", origin = Some(PortalOrigin), remote = Some(SpecRequests.Lan))).unsafeRunSync()
     assertEquals(getLan.status, Status.Ok)
     assertEquals(header(getLan, "Access-Control-Allow-Origin"), None)
 

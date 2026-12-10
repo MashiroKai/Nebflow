@@ -1,10 +1,10 @@
 package nebflow.core.tools
 
 import io.circe.JsonObject
-import nebflow.core.memory.{MemoryOutputValidator, StructuredMemoryStore}
 import nebflow.core.memory.MemoryOutputValidator.{RejectedItem, SchemaFailure}
 import nebflow.core.memory.StructuredMemoryStore.CommitReport
 import nebflow.core.memory.VisibleMessageFilter.MessageEnvelope
+import nebflow.core.memory.{MemoryOutputValidator, StructuredMemoryStore}
 import nebflow.core.project.TaskLedgerStore
 
 /**

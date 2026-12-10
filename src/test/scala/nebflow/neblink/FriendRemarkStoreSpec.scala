@@ -166,8 +166,10 @@ class FriendRemarkStoreSpec extends CatsEffectSuite:
 
   test("searchSocialByScope：群会话不误用 friend remarkRef，且清除备注后回落原名") {
     val fs = service()
-    val friendMsg = MessageSummary(id = 201L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000001000L)
-    val groupMsg = MessageSummary(id = 202L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000002000L)
+    val friendMsg =
+      MessageSummary(id = 201L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000001000L)
+    val groupMsg =
+      MessageSummary(id = 202L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000002000L)
     for
       _ <- fs.historyStore.initOrRecover()
       _ <- fs.historyStore.upsertMessages("conv-bob-001", "friend", "u-bob", "Bob", List(friendMsg))

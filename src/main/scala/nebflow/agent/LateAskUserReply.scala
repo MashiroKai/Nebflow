@@ -2,8 +2,8 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.actor.{ActorRef, AgentCommand, AskUserAnswerSource, InteractionAnswered}
 import nebflow.core.delegate.{DelegateLiveness, DelegateRegistry, SessionResumption}
 import nebflow.core.executor.ExecutorRegistry

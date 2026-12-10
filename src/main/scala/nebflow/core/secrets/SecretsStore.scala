@@ -204,7 +204,8 @@ class SecretsStore(
                 val existing = current.get(name)
                 val resolvedScope = scope match
                   case Some(s) => SecretsCatalog.normalizeScope(s)
-                  case None => existing.map(m => SecretsCatalog.normalizeScope(m.scope)).getOrElse(SecretsCatalog.ScopeAccount)
+                  case None =>
+                    existing.map(m => SecretsCatalog.normalizeScope(m.scope)).getOrElse(SecretsCatalog.ScopeAccount)
                 val (resolvedDevId, resolvedDevName) =
                   if resolvedScope == SecretsCatalog.ScopeDevice then
                     (

@@ -1,9 +1,8 @@
 package nebflow.core
 
 import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneId}
 
 /**
  * Windows 启动脚本对账与自动刷新（windows-launcher-encoding 批）：

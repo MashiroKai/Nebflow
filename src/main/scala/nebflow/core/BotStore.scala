@@ -1,8 +1,8 @@
 package nebflow.core
 
 import cats.effect.IO
-import io.circe.{Decoder, Encoder, Json}
 import io.circe.syntax.*
+import io.circe.{Decoder, Encoder, Json}
 import nebflow.shared.PathUtil
 
 import java.util.UUID
@@ -34,9 +34,12 @@ object BotAvatar:
     for
       color <- c.downField("color").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse("#6366f1"))
       pattern <- c.downField("pattern").as[Option[List[String]]].map(_.getOrElse(Nil))
-      palette <- c.downField("palette").as[Option[List[String]]].map(
-        _.getOrElse(Nil).map(_.trim).filter(_.nonEmpty).take(9)
-      )
+      palette <- c
+        .downField("palette")
+        .as[Option[List[String]]]
+        .map(
+          _.getOrElse(Nil).map(_.trim).filter(_.nonEmpty).take(9)
+        )
     yield BotAvatar(color, pattern, palette)
   }
 
@@ -286,8 +289,7 @@ final class BotStore(storeFile: => os.Path):
   def bindProject(botId: String, projectName: String): IO[Either[String, BotRecord]] =
     val cleanBotId = botId.trim
     val cleanProject = projectName.trim
-    if cleanBotId.isEmpty || cleanProject.isEmpty then
-      IO.pure(Left("botId and projectName must not be empty"))
+    if cleanBotId.isEmpty || cleanProject.isEmpty then IO.pure(Left("botId and projectName must not be empty"))
     else
       IO.blocking {
         ioLock.lock()

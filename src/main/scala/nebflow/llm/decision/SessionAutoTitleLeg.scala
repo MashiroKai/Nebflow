@@ -9,6 +9,7 @@ import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
 import nebflow.shared.{Defaults, Message, MessageRole}
 
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.concurrent.duration.*
 
 /**
@@ -21,6 +22,7 @@ import scala.concurrent.duration.*
 object SessionAutoTitleLeg:
 
   val DefaultTimeout: FiniteDuration = 4.seconds
+
   /**
    * Max single-line display width in `.bot-conv-name` (full-width/CJK = 2, half-width/ASCII = 1).
    * Measured from desktop default sidebar (`236px` outer -> `136px` `.bot-conv-main` -> `81-100px`
@@ -51,18 +53,18 @@ object SessionAutoTitleLeg:
       charType == Character.COMBINING_SPACING_MARK.toInt
     then 0
     else if (cp >= 0x1100 && cp <= 0x11ff) ||
-      (cp >= 0x2600 && cp <= 0x27bf) ||
-      (cp >= 0x2e80 && cp <= 0x303f) ||
-      (cp >= 0x3040 && cp <= 0x33ff) ||
-      (cp >= 0x3400 && cp <= 0x4dbf) ||
-      (cp >= 0x4e00 && cp <= 0x9fff) ||
-      (cp >= 0xac00 && cp <= 0xd7af) ||
-      (cp >= 0xf900 && cp <= 0xfaff) ||
-      (cp >= 0xff01 && cp <= 0xff60) ||
-      (cp >= 0xffe0 && cp <= 0xffe6) ||
-      (cp >= 0x1f300 && cp <= 0x1faff) ||
-      (cp >= 0x20000 && cp <= 0x2fa1f) ||
-      cp == 0x2026 // '…' renders at full-width in CJK UI fonts
+    (cp >= 0x2600 && cp <= 0x27bf) ||
+    (cp >= 0x2e80 && cp <= 0x303f) ||
+    (cp >= 0x3040 && cp <= 0x33ff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x2fa1f) ||
+    cp == 0x2026 // '…' renders at full-width in CJK UI fonts
     then 2
     else 1
 
@@ -94,11 +96,9 @@ object SessionAutoTitleLeg:
           sb.appendCodePoint(cp)
           w += cw
           i += Character.charCount(cp)
-        else
-          stop = true
+        else stop = true
       // Never leave a dangling ZWJ at the end
-      while sb.length() > 0 && sb.charAt(sb.length() - 1) == '\u200d' do
-        sb.deleteCharAt(sb.length() - 1)
+      while sb.length() > 0 && sb.charAt(sb.length() - 1) == '\u200d' do sb.deleteCharAt(sb.length() - 1)
       sb.toString
 
   private def truncateWithEllipsis(s: String, maxWidth: Int): String =
@@ -155,8 +155,7 @@ object SessionAutoTitleLeg:
         }
 
   def firstUserMessageText(messages: List[Message]): Option[String] =
-    messages
-      .iterator
+    messages.iterator
       .filter(m => m.role == MessageRole.User && m.source.isEmpty)
       .map(m => stripSystemReminders(m.textContent))
       .find(_.nonEmpty)
@@ -203,8 +202,7 @@ object SessionAutoTitleLeg:
                 else IO.unit
 
               immediateStep *> generator(registry, cleanText, timeout).flatMap { title =>
-                if title == fallback && fallback != meta.name.trim then
-                  IO.pure(Some(fallback))
+                if title == fallback && fallback != meta.name.trim then IO.pure(Some(fallback))
                 else
                   // Re-check meta after async LLM call so a manual rename or concurrent update is never overwritten.
                   sessionStore.getSessionMeta(sessionId).flatMap {

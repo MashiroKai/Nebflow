@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.project
 
 import io.circe.Json
@@ -10,6 +11,7 @@ import nebflow.shared.NebflowLogger
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardOpenOption}
 import java.time.Instant
+
 import scala.util.Try
 
 /**

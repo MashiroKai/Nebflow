@@ -246,7 +246,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
             }.flatMap { case (path, parent, entries, files, err) =>
               val base = wsBrowseEvent("wsBrowseList", path, parent, entries, Option(err))
               val frame =
-                if includeFiles then base.deepMerge(io.circe.Json.obj("files" -> io.circe.Json.arr(files.map(io.circe.Json.fromString)*)))
+                if includeFiles then
+                  base.deepMerge(io.circe.Json.obj("files" -> io.circe.Json.arr(files.map(io.circe.Json.fromString)*)))
                 else base
               wsSend(frame)
             }.handleErrorWith { e =>

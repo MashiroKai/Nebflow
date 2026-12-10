@@ -2264,8 +2264,7 @@ class RemoteExecutor(
         case None => IO.pure(Left(s"device '$deviceName' not reachable (offline or unknown)"))
         case Some(peer) =>
           val connKey = peerConnectionKey(peer)
-          if unsupportedStreamPeers.containsKey(connKey) then
-            readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
+          if unsupportedStreamPeers.containsKey(connKey) then readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
           else
             val cmd = RemoteBgOutputLog.streamCommand(remotePath, clientGen, clientOffset, maxBytes)
             val params = JsonObject(
@@ -2291,7 +2290,10 @@ class RemoteExecutor(
                 val msg = err.message
                 val lower = msg.toLowerCase
                 val isTimeout = lower.contains("timeout") || lower.contains("timed out")
-                val isUnsupported = !isTimeout && (lower.contains("unsupported") || lower.contains("command not found") || lower.contains("syntax error"))
+                val isUnsupported =
+                  !isTimeout && (lower.contains("unsupported") || lower.contains("command not found") || lower.contains(
+                    "syntax error"
+                  ))
                 if isUnsupported then
                   unsupportedStreamPeers.put(connKey, System.currentTimeMillis())
                   readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))

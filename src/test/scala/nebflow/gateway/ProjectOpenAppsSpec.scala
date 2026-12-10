@@ -30,8 +30,7 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
     val script = dir.resolve(s"my-editor$ext")
     try
       java.nio.file.Files.writeString(script, "echo ok\n")
-      if !os.contains("windows") then
-        script.toFile.setExecutable(true)
+      if !os.contains("windows") then script.toFile.setExecutable(true)
       val res = ProjectOpenApps.validateCustomCommand(script.toString)
       assert(res.isRight, s"Expected Right for $script, got $res")
       assertEquals(res.map(_.id), Right("custom"))
@@ -39,8 +38,7 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
 
       val nonExec = dir.resolve("readme.txt")
       java.nio.file.Files.writeString(nonExec, "not an exe")
-      if os.contains("windows") then
-        assert(ProjectOpenApps.validateCustomCommand(nonExec.toString).isLeft)
+      if os.contains("windows") then assert(ProjectOpenApps.validateCustomCommand(nonExec.toString).isLeft)
       assert(ProjectOpenApps.validateCustomCommand(dir.toString).isLeft)
     finally
       java.nio.file.Files.deleteIfExists(script)

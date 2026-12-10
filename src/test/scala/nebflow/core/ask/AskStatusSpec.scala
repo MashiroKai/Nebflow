@@ -20,7 +20,9 @@ final class AskStatusSpec extends munit.FunSuite:
     val file = (root / "doc.md").toString
     val b = reg1.bind(file, "doc.md").unsafeRunSync()
 
-    reg1.recordTerminal(b.id, AskTerminalStatus.Completed, endedAt = 1000L, resultPreview = "done summary").unsafeRunSync()
+    reg1
+      .recordTerminal(b.id, AskTerminalStatus.Completed, endedAt = 1000L, resultPreview = "done summary")
+      .unsafeRunSync()
     val reg2 = new AskSessionRegistry(root)
     val loaded1 = reg2.terminalOf(b.id).unsafeRunSync()
     assertEquals(loaded1, Some(AskTerminalRecord(AskTerminalStatus.Completed, "", 1000L, "done summary")))
@@ -32,7 +34,10 @@ final class AskStatusSpec extends munit.FunSuite:
 
     reg3.recordTerminal(b.id, AskTerminalStatus.Cancelled, endedAt = 3000L).unsafeRunSync()
     val reg4 = new AskSessionRegistry(root)
-    assertEquals(reg4.terminalOf(b.id).unsafeRunSync(), Some(AskTerminalRecord(AskTerminalStatus.Cancelled, "", 3000L, "")))
+    assertEquals(
+      reg4.terminalOf(b.id).unsafeRunSync(),
+      Some(AskTerminalRecord(AskTerminalStatus.Cancelled, "", 3000L, ""))
+    )
 
     reg4.clearTerminal(b.id).unsafeRunSync()
     val reg5 = new AskSessionRegistry(root)

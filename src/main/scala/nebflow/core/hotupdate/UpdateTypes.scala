@@ -173,9 +173,7 @@ enum UpdateStep(val wire: String, val defaultIndex: Int):
   case Failed extends UpdateStep("failed", 0)
 end UpdateStep
 
-/**
- * 细粒度更新进度明细（字节/百分比/速率/卡点步骤），作为 additive 字段并入 `updateProgress` 帧。
- */
+/** 细粒度更新进度明细（字节/百分比/速率/卡点步骤），作为 additive 字段并入 `updateProgress` 帧。 */
 final case class UpdateProgressDetail(
   step: UpdateStep,
   stepIndex: Int,

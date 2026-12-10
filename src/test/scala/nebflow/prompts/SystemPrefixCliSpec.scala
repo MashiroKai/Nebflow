@@ -30,8 +30,7 @@ class SystemPrefixCliSpec extends FunSuite:
 
     val lines = text.split("\r?\n", -1).toList
     val startIdx = lines.indexWhere(_.trim == "## System CLI")
-    if startIdx < 0 then
-      errors += "missing `## System CLI` section"
+    if startIdx < 0 then errors += "missing `## System CLI` section"
     else
       val rest = lines.drop(startIdx + 1)
       val endIdx = rest.indexWhere(_.trim.startsWith("## "))

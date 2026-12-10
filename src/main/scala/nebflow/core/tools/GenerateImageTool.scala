@@ -90,7 +90,9 @@ object GenerateImageTool extends Tool:
 
   private[tools] def isAuthorizedCaller(ctx: ToolContext): Boolean =
     ctx.isRootAgent ||
-      (ctx.depth == 0 && ctx.executionIdentity.exists(id => id.role == "root" || id.role == "bot" || id.role == "temp")) ||
+      (ctx.depth == 0 && ctx.executionIdentity.exists(id =>
+        id.role == "root" || id.role == "bot" || id.role == "temp"
+      )) ||
       (ctx.depth == 0 && ctx.agentDef.exists(_.name == "temp")) ||
       (ctx.depth == 0 &&
         !ctx.agentDef.exists(d => DisallowedAgentNames.contains(d.name)) &&

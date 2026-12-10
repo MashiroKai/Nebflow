@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.project
 
 import io.circe.Json
@@ -5,6 +6,7 @@ import io.circe.parser.decode
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

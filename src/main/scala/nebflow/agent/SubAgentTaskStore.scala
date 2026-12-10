@@ -64,6 +64,7 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
   def currentVersion: Long = storeVersion.get()
   def totalDiskScans: Long = diskScanCount.get()
   def totalDiskBytesRead: Long = diskBytesRead.get()
+
   def invalidateCache(): Unit =
     lock.lock()
     try
@@ -518,8 +519,7 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
                 .flatMap { f =>
                   val raw = os.read.bytes(f)
                   diskBytesRead.addAndGet(raw.length.toLong)
-                  decode[List[SubAgentTask]](new String(raw, java.nio.charset.StandardCharsets.UTF_8))
-                    .toOption
+                  decode[List[SubAgentTask]](new String(raw, java.nio.charset.StandardCharsets.UTF_8)).toOption
                     .getOrElse(List.empty[SubAgentTask])
                 }
                 .toList

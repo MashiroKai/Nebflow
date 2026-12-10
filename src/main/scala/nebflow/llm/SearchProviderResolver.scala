@@ -278,11 +278,11 @@ object SearchProviderResolver:
     else c.providers.flatMap(_.get(active)).map(e => (active, e))
 
   def standaloneConfigForEntry(
-      providerType: String,
-      apiKey: String,
-      baseUrl: Option[String],
-      engine: Option[String] = None,
-      plan: Option[String] = None
+    providerType: String,
+    apiKey: String,
+    baseUrl: Option[String],
+    engine: Option[String] = None,
+    plan: Option[String] = None
   ): Option[StandaloneSearchConfig] =
     val resolvedKey = resolveSecretKey(None, apiKey)
     if resolvedKey.trim.isEmpty then None
@@ -310,7 +310,8 @@ object SearchProviderResolver:
             StandaloneSearchConfig(
               provider = "deepseek",
               apiKey = resolvedKey,
-              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
+              baseUrl =
+                resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
               engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("deepseek_search"),
               kind = StandaloneSearchKind.DeepSeekWebSearch
             )
@@ -320,7 +321,8 @@ object SearchProviderResolver:
             StandaloneSearchConfig(
               provider = "kimi",
               apiKey = resolvedKey,
-              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultKimiSearchBaseUrl),
+              baseUrl =
+                resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultKimiSearchBaseUrl),
               engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("kimi_search"),
               kind = StandaloneSearchKind.KimiWebSearch
             )
@@ -362,10 +364,10 @@ object SearchProviderResolver:
         case _ => None
 
   def standaloneFetchConfigForEntry(
-      providerType: String,
-      apiKey: String,
-      baseUrl: Option[String],
-      plan: Option[String] = None
+    providerType: String,
+    apiKey: String,
+    baseUrl: Option[String],
+    plan: Option[String] = None
   ): Option[StandaloneFetchConfig] =
     val resolvedKey = resolveSecretKey(None, apiKey)
     if resolvedKey.trim.isEmpty then None
@@ -391,7 +393,8 @@ object SearchProviderResolver:
             StandaloneFetchConfig(
               provider = "deepseek",
               apiKey = resolvedKey,
-              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl),
+              baseUrl =
+                resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl),
               kind = StandaloneFetchKind.DeepSeekFetch
             )
           )
@@ -400,7 +403,8 @@ object SearchProviderResolver:
             StandaloneFetchConfig(
               provider = "kimi",
               apiKey = resolvedKey,
-              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultKimiFetchBaseUrl),
+              baseUrl =
+                resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultKimiFetchBaseUrl),
               kind = StandaloneFetchKind.KimiFetch
             )
           )
@@ -733,70 +737,79 @@ object SearchProviderResolver:
       }
 
   private def parseOpenAiResponsesResults(json: Json): Option[List[(String, String, String)]] =
-    json.hcursor.downField("output").as[List[Json]].toOption.map { outputs =>
-      val citations = outputs.flatMap { item =>
-        val ih = item.hcursor
-        val contentArr = ih.downField("content").as[List[Json]].toOption.getOrElse(Nil)
-        contentArr.flatMap { c =>
-          val ch = c.hcursor
-          val textFallback = ch.downField("text").as[String].toOption.getOrElse("").take(300)
-          val anns = ch.downField("annotations").as[List[Json]].toOption.getOrElse(Nil)
-          anns.flatMap { ann =>
-            val ah = ann.hcursor
-            val urlOpt = ah.downField("url").as[String].toOption.filter(_.startsWith("http"))
-            urlOpt.map { u =>
-              val title = ah.downField("title").as[String].toOption.getOrElse("")
-              val start = ah.downField("start_index").as[Int].toOption
-              val end = ah.downField("end_index").as[Int].toOption
-              val snippet = (start, end) match
-                case (Some(s), Some(e)) if s >= 0 && e > s && textFallback.length >= e =>
-                  textFallback.substring(s, e)
-                case _ => textFallback
-              (title, u, snippet)
+    json.hcursor
+      .downField("output")
+      .as[List[Json]]
+      .toOption
+      .map { outputs =>
+        val citations = outputs.flatMap { item =>
+          val ih = item.hcursor
+          val contentArr = ih.downField("content").as[List[Json]].toOption.getOrElse(Nil)
+          contentArr.flatMap { c =>
+            val ch = c.hcursor
+            val textFallback = ch.downField("text").as[String].toOption.getOrElse("").take(300)
+            val anns = ch.downField("annotations").as[List[Json]].toOption.getOrElse(Nil)
+            anns.flatMap { ann =>
+              val ah = ann.hcursor
+              val urlOpt = ah.downField("url").as[String].toOption.filter(_.startsWith("http"))
+              urlOpt.map { u =>
+                val title = ah.downField("title").as[String].toOption.getOrElse("")
+                val start = ah.downField("start_index").as[Int].toOption
+                val end = ah.downField("end_index").as[Int].toOption
+                val snippet = (start, end) match
+                  case (Some(s), Some(e)) if s >= 0 && e > s && textFallback.length >= e =>
+                    textFallback.substring(s, e)
+                  case _ => textFallback
+                (title, u, snippet)
+              }
             }
           }
         }
+        val distinct = citations.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
+          if acc.exists(_._2 == item._2) then acc else acc :+ item
+        }
+        distinct
       }
-      val distinct = citations.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
-        if acc.exists(_._2 == item._2) then acc else acc :+ item
-      }
-      distinct
-    }.filter(_.nonEmpty)
+      .filter(_.nonEmpty)
 
   private def parseAnthropicSearchResults(json: Json): Option[List[(String, String, String)]] =
-    json.hcursor.downField("content").as[List[Json]].toOption.map { blocks =>
-      val fromToolResults = blocks.flatMap { blk =>
-        val bh = blk.hcursor
-        if bh.downField("type").as[String].toOption.contains("web_search_tool_result") then
-          bh.downField("content").as[List[Json]].toOption.getOrElse(Nil).flatMap { entry =>
-            val eh = entry.hcursor
-            eh.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
-              val title = eh.downField("title").as[String].toOption.getOrElse("")
-              val age = eh.downField("page_age").as[String].toOption.map(a => s"Updated: $a").getOrElse("")
-              (title, u, age)
+    json.hcursor
+      .downField("content")
+      .as[List[Json]]
+      .toOption
+      .map { blocks =>
+        val fromToolResults = blocks.flatMap { blk =>
+          val bh = blk.hcursor
+          if bh.downField("type").as[String].toOption.contains("web_search_tool_result") then
+            bh.downField("content").as[List[Json]].toOption.getOrElse(Nil).flatMap { entry =>
+              val eh = entry.hcursor
+              eh.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
+                val title = eh.downField("title").as[String].toOption.getOrElse("")
+                val age = eh.downField("page_age").as[String].toOption.map(a => s"Updated: $a").getOrElse("")
+                (title, u, age)
+              }
             }
-          }
-        else if bh.downField("type").as[String].toOption.contains("text") then
-          bh.downField("citations").as[List[Json]].toOption.getOrElse(Nil).flatMap { cit =>
-            val ch = cit.hcursor
-            ch.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
-              val title = ch.downField("title").as[String].toOption.getOrElse("")
-              val cited = ch.downField("cited_text").as[String].toOption.getOrElse("")
-              (title, u, cited)
+          else if bh.downField("type").as[String].toOption.contains("text") then
+            bh.downField("citations").as[List[Json]].toOption.getOrElse(Nil).flatMap { cit =>
+              val ch = cit.hcursor
+              ch.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
+                val title = ch.downField("title").as[String].toOption.getOrElse("")
+                val cited = ch.downField("cited_text").as[String].toOption.getOrElse("")
+                (title, u, cited)
+              }
             }
-          }
-        else Nil
+          else Nil
+        }
+        fromToolResults.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
+          if acc.exists(_._2 == item._2) then acc else acc :+ item
+        }
       }
-      fromToolResults.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
-        if acc.exists(_._2 == item._2) then acc else acc :+ item
-      }
-    }.filter(_.nonEmpty)
+      .filter(_.nonEmpty)
 
   private[llm] def parseMcpJsonRpcPayload(body: String): Option[Json] =
     val trimmed = body.trim
     if trimmed.isEmpty then None
-    else if trimmed.startsWith("{") || trimmed.startsWith("[") then
-      io.circe.parser.parse(trimmed).toOption
+    else if trimmed.startsWith("{") || trimmed.startsWith("[") then io.circe.parser.parse(trimmed).toOption
     else
       val dataJsons = trimmed.linesIterator
         .map(_.trim)
@@ -818,7 +831,10 @@ object SearchProviderResolver:
     val envelopeCode = h.downField("code").as[Int].toOption
     if successFalse || envelopeCode.exists(_ >= 400) then
       val c = envelopeCode.getOrElse(400)
-      val msg = h.downField("msg").as[String].toOption
+      val msg = h
+        .downField("msg")
+        .as[String]
+        .toOption
         .orElse(h.downField("message").as[String].toOption)
         .getOrElse(json.noSpaces.take(200))
       if c == 401 || c == 403 then Some(s"standalone search API auth failed (code $c): $msg")
@@ -827,7 +843,10 @@ object SearchProviderResolver:
     else
       val rpcErr = h.downField("error")
       if rpcErr.focus.isDefined then
-        val msg = rpcErr.downField("message").as[String].toOption
+        val msg = rpcErr
+          .downField("message")
+          .as[String]
+          .toOption
           .getOrElse(rpcErr.focus.map(_.noSpaces).getOrElse("MCP error"))
         Some(s"MCP tool error: ${msg.take(200)}")
       else None
@@ -849,15 +868,16 @@ object SearchProviderResolver:
         else Right(combined)
 
   private[llm] def selectMcpToolName(
-      availableTools: List[String],
-      preferredNames: Seq[String],
-      matchKeywords: Seq[String] = Nil
+    availableTools: List[String],
+    preferredNames: Seq[String],
+    matchKeywords: Seq[String] = Nil
   ): Option[String] =
     val nonEmpty = availableTools.map(_.trim).filter(_.nonEmpty)
     if nonEmpty.isEmpty then None
     else
       def norm(s: String): String = s.toLowerCase.replace("_", "").replace("-", "")
-      preferredNames.collectFirst(Function.unlift(p => nonEmpty.find(_ == p)))
+      preferredNames
+        .collectFirst(Function.unlift(p => nonEmpty.find(_ == p)))
         .orElse {
           val byNorm = nonEmpty.map(t => norm(t) -> t).toMap
           preferredNames.collectFirst(Function.unlift(p => byNorm.get(norm(p))))
@@ -874,13 +894,13 @@ object SearchProviderResolver:
     lower.contains("tool not found") || lower.contains("unknown tool") || lower.contains("method not found")
 
   private[llm] def executeMcpToolCall(
-      endpointUrl: String,
-      apiKey: String,
-      toolName: String,
-      arguments: Json,
-      timeoutMs: Int,
-      fallbackToolNames: Seq[String] = Nil,
-      matchKeywords: Seq[String] = Nil
+    endpointUrl: String,
+    apiKey: String,
+    toolName: String,
+    arguments: Json,
+    timeoutMs: Int,
+    fallbackToolNames: Seq[String] = Nil,
+    matchKeywords: Seq[String] = Nil
   ): Either[String, String] =
     try
       val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
@@ -942,14 +962,14 @@ object SearchProviderResolver:
         )
       )
       val initResp = sendRpc(initPayload, None)
-      if !initResp.code.isSuccess then
-        Left(classifyStandaloneError(initResp.code.code, initResp.body, timeout = false))
+      if !initResp.code.isSuccess then Left(classifyStandaloneError(initResp.code.code, initResp.body, timeout = false))
       else
         val initErr = parseMcpJsonRpcPayload(initResp.body).flatMap(checkMcpEnvelopeError)
         initErr match
           case Some(err) => Left(err)
           case None =>
-            val sid = initResp.header("Mcp-Session-Id").orElse(initResp.header("mcp-session-id")).map(_.trim).filter(_.nonEmpty)
+            val sid =
+              initResp.header("Mcp-Session-Id").orElse(initResp.header("mcp-session-id")).map(_.trim).filter(_.nonEmpty)
             invokeTool(toolName, sid, rpcId = 2) match
               case Right(ok) => Right(ok)
               case Left(err) if isMcpToolNotFoundError(err) =>
@@ -1065,16 +1085,24 @@ object SearchProviderResolver:
       parseJsonUnwrappingString(trimmed) match
         case Some(json) =>
           val h = json.hcursor
-          val zhipuReader = h.downField("reader_result").downField("content").as[String].toOption
+          val zhipuReader = h
+            .downField("reader_result")
+            .downField("content")
+            .as[String]
+            .toOption
             .map(_.trim)
             .filter(_.nonEmpty)
             .map { content =>
-              val title = h.downField("reader_result").downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              val title =
+                h.downField("reader_result").downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
               title match
                 case Some(t) if !content.startsWith(s"# $t") => s"# $t\n\n$content"
                 case _ => content
             }
-          val topContentWithTitle = h.downField("content").as[String].toOption
+          val topContentWithTitle = h
+            .downField("content")
+            .as[String]
+            .toOption
             .map(_.trim)
             .filter(_.nonEmpty)
             .map { content =>
@@ -1084,13 +1112,22 @@ object SearchProviderResolver:
                 case _ => content
             }
           val anthropicFetch = h.downField("content").as[List[Json]].toOption.flatMap { blocks =>
-            val toolData = blocks.collectFirst {
-              case blk if blk.hcursor.downField("type").as[String].toOption.contains("web_fetch_tool_result") =>
-                val inner = blk.hcursor.downField("content")
-                inner.downField("content").downField("source").downField("data").as[String].toOption
-                  .orElse(inner.downField("content").downField("text").as[String].toOption)
-                  .orElse(inner.downField("text").as[String].toOption)
-            }.flatten.map(_.trim).filter(_.nonEmpty)
+            val toolData = blocks
+              .collectFirst {
+                case blk if blk.hcursor.downField("type").as[String].toOption.contains("web_fetch_tool_result") =>
+                  val inner = blk.hcursor.downField("content")
+                  inner
+                    .downField("content")
+                    .downField("source")
+                    .downField("data")
+                    .as[String]
+                    .toOption
+                    .orElse(inner.downField("content").downField("text").as[String].toOption)
+                    .orElse(inner.downField("text").as[String].toOption)
+              }
+              .flatten
+              .map(_.trim)
+              .filter(_.nonEmpty)
             toolData.orElse {
               val texts = blocks.flatMap { blk =>
                 if blk.hcursor.downField("type").as[String].toOption.contains("text") then

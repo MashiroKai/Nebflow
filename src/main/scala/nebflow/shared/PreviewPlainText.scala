@@ -83,7 +83,8 @@ object PreviewPlainText:
     if l == "mermaid" || l == "svg" then " [图表] "
     else if l == "uicard" then " [卡片] "
     else
-      val firstLine = Option(body).getOrElse("")
+      val firstLine = Option(body)
+        .getOrElse("")
         .split("\\r?\\n")
         .iterator
         .map(_.trim)
@@ -127,16 +128,17 @@ object PreviewPlainText:
           val inner = Option(m.group(1)).getOrElse("")
           val rep = innerMsg.findFirstMatchIn(inner) match
             case Some(mm) => s" ${formatMsgReplacement(mm.group(1))} "
-            case None     => " [引用消息] "
+            case None => " [引用消息] "
           java.util.regex.Matcher.quoteReplacement(rep)
       )
       out = UnresolvedQuoteOpen.replaceAllIn(
         out,
         m =>
           val tail = Option(m.group(1)).getOrElse("")
-          val rep = innerMsgOpen.findFirstMatchIn(tail).map(mm => extractMsgShortName(mm.group(1))).filter(_.nonEmpty) match
-            case Some(sn) => s" [引用: $sn] "
-            case None     => " [引用消息] "
+          val rep =
+            innerMsgOpen.findFirstMatchIn(tail).map(mm => extractMsgShortName(mm.group(1))).filter(_.nonEmpty) match
+              case Some(sn) => s" [引用: $sn] "
+              case None => " [引用消息] "
           java.util.regex.Matcher.quoteReplacement(rep)
       )
 

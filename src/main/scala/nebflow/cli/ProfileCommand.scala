@@ -16,10 +16,10 @@ object ProfileCommand extends CliCommand:
 
   def examples = List(
     "stand profile list",
-    "stand profile get kai.K1",
-    "stand profile get kai.K1 --field style --json",
+    "stand profile get user.K1",
+    "stand profile get user.K1 --field style --json",
     "stand profile match compact",
-    "stand profile evidence kai.K1",
+    "stand profile evidence user.K1",
     "stand profile calibrate",
     "stand profile check"
   )
@@ -32,6 +32,7 @@ object ProfileCommand extends CliCommand:
   private object Get extends CliSubcommand:
     def name = "get"
     def description = "读取维度或字段值"
+
     def params = List(
       CliParam("field", None, "仅输出指定字段"),
       dataRootParam
@@ -55,8 +56,9 @@ object ProfileCommand extends CliCommand:
   private object ListCmd extends CliSubcommand:
     def name = "list"
     def description = "列出维度总目"
+
     def params = List(
-      CliParam("ns", None, "按命名空间过滤（kai | agent-requirements）"),
+      CliParam("ns", None, "按命名空间过滤（user | agent-requirements）"),
       dataRootParam
     )
 
@@ -107,8 +109,9 @@ object ProfileCommand extends CliCommand:
   private object Calibrate extends CliSubcommand:
     def name = "calibrate"
     def description = "列出待裁定观测项"
+
     def params = List(
-      CliParam("ns", None, "按命名空间过滤（kai | agent-requirements）"),
+      CliParam("ns", None, "按命名空间过滤（user | agent-requirements）"),
       dataRootParam
     )
 
@@ -126,8 +129,9 @@ object ProfileCommand extends CliCommand:
   private object Decide extends CliSubcommand:
     def name = "decide"
     def description = "裁定入库（分配 D-NNN 决策号并更新维度文件）"
+
     def params = List(
-      CliParam("dim", None, "维度 ID（如 kai.K1）", required = true),
+      CliParam("dim", None, "维度 ID（如 user.K1）", required = true),
       CliParam("field", None, "字段名", required = true),
       CliParam("value", None, "裁定值", required = true),
       CliParam("quote", None, "原文摘录（必填）", required = true),

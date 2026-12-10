@@ -48,13 +48,34 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
     )
 
   test("detectTier covers T-7d, T-3d, T-0, overdue, nextCheckAt, staleAfter"):
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("1", dueTime = Some(T0 + 6 * DayMs)), T0), Some(TaskLedgerDueReminder.DueTier.DueT7d))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("2", dueTime = Some(T0 + 2 * DayMs)), T0), Some(TaskLedgerDueReminder.DueTier.DueT3d))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("3", dueTime = Some(T0 + 12 * 3_600_000L)), T0), Some(TaskLedgerDueReminder.DueTier.DueT0))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("4", dueTime = Some(T0 - 1000L)), T0), Some(TaskLedgerDueReminder.DueTier.Overdue))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("5", nextCheckAt = Some(T0 - 100L)), T0), Some(TaskLedgerDueReminder.DueTier.NextCheck))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("6", staleAfter = Some(T0 - 100L)), T0), Some(TaskLedgerDueReminder.DueTier.Stale))
-    assertEquals(TaskLedgerDueReminder.detectTier(entry("7", status = Status.Completed, dueTime = Some(T0 - 100L)), T0), None)
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("1", dueTime = Some(T0 + 6 * DayMs)), T0),
+      Some(TaskLedgerDueReminder.DueTier.DueT7d)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("2", dueTime = Some(T0 + 2 * DayMs)), T0),
+      Some(TaskLedgerDueReminder.DueTier.DueT3d)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("3", dueTime = Some(T0 + 12 * 3_600_000L)), T0),
+      Some(TaskLedgerDueReminder.DueTier.DueT0)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("4", dueTime = Some(T0 - 1000L)), T0),
+      Some(TaskLedgerDueReminder.DueTier.Overdue)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("5", nextCheckAt = Some(T0 - 100L)), T0),
+      Some(TaskLedgerDueReminder.DueTier.NextCheck)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("6", staleAfter = Some(T0 - 100L)), T0),
+      Some(TaskLedgerDueReminder.DueTier.Stale)
+    )
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("7", status = Status.Completed, dueTime = Some(T0 - 100L)), T0),
+      None
+    )
 
   test("evaluate sorts by importance desc, caps at maxItems, and suppresses repeated polls within backoff"):
     val tasks = List(
@@ -62,7 +83,8 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
       entry("20", "High imp overdue", importance = Some(5), dueTime = Some(T0 - 1000L)),
       entry("30", "Med imp nextCheck", importance = Some(3), nextCheckAt = Some(T0 - 500L))
     )
-    val (alerts1, state1) = TaskLedgerDueReminder.evaluate(tasks, TaskLedgerDueReminder.ReminderState(), T0, maxItems = 2)
+    val (alerts1, state1) =
+      TaskLedgerDueReminder.evaluate(tasks, TaskLedgerDueReminder.ReminderState(), T0, maxItems = 2)
     assertEquals(alerts1.map(_.task.id), List("20", "30"))
 
     // 10s later: already alerted tasks suppressed within 24h backoff, only unalerted #10 fires
@@ -94,7 +116,8 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
     assertEquals(alerts3.head.tier, TaskLedgerDueReminder.DueTier.NextCheck)
 
     // Completing task permanently clears its record
-    val t1Done = t1Updated.copy(status = Status.Completed, updatedAt = Some(Instant.ofEpochMilli(T0 + 3_601_000L).toString))
+    val t1Done =
+      t1Updated.copy(status = Status.Completed, updatedAt = Some(Instant.ofEpochMilli(T0 + 3_601_000L).toString))
     val (alerts4, state4) = TaskLedgerDueReminder.evaluate(List(t1Done), state3, T0 + 3_602_000L)
     assertEquals(alerts4, Nil)
     assert(!state4.records.contains("1"))
@@ -127,28 +150,31 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
         loadTasks = () => List(dueEntry)
       )
 
-      Dispatcher.parallel[IO].use { dispatcher =>
-        val svc = new ScheduledTaskService(
-          dispatcher = dispatcher,
-          taskStore = taskStore,
-          routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
-          broadcast = j => IO.delay { broadcasts += j }.void,
-          sessionStore = sessionStore,
-          taskLedgerDueReminder = Some(monitor)
-        )
-        svc.fireDueTasksBody *> svc.fireDueTasksBody
-      }.map { _ =>
-        // Fired exactly once across two consecutive ticks
-        assertEquals(routed.size, 1)
-        assertEquals(routed.head._1, "root-sess-1")
-        assert(routed.head._2.payload.contains("#3988"))
-        assert(routed.head._2.payload.contains("自动消警"))
-        assertEquals(appendedUi.size, 1)
-        val uiMsg = appendedUi.head._2.head.asInstanceOf[UiMessage.User]
-        assertEquals(uiMsg.injected, true)
-        assertEquals(uiMsg.source, Some("schedule"))
-        assertEquals(uiMsg.eventType, Some("trigger"))
-      }
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new ScheduledTaskService(
+            dispatcher = dispatcher,
+            taskStore = taskStore,
+            routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = sessionStore,
+            taskLedgerDueReminder = Some(monitor)
+          )
+          svc.fireDueTasksBody *> svc.fireDueTasksBody
+        }
+        .map { _ =>
+          // Fired exactly once across two consecutive ticks
+          assertEquals(routed.size, 1)
+          assertEquals(routed.head._1, "root-sess-1")
+          assert(routed.head._2.payload.contains("#3988"))
+          assert(routed.head._2.payload.contains("自动消警"))
+          assertEquals(appendedUi.size, 1)
+          val uiMsg = appendedUi.head._2.head.asInstanceOf[UiMessage.User]
+          assertEquals(uiMsg.injected, true)
+          assertEquals(uiMsg.source, Some("schedule"))
+          assertEquals(uiMsg.eventType, Some("trigger"))
+        }
     finally os.remove.all(tempRoot)
 
 end TaskLedgerDueReminderSpec

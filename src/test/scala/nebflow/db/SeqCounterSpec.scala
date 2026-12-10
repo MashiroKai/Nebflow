@@ -73,7 +73,9 @@ class SeqCounterSpec extends FunSuite:
     val reloaded = SeqCounter.open(f, treeHasData = true, interval = 4).toTry.get
     assertEquals(reloaded.persistedNext, 105L, "抬升已持久化并随新区间推进")
 
-  test("Db.inspectSeqCounter and Db.recoverSeqCounter rebuild missing counter.json at maxExistingSeq + 1 (never from 0)"):
+  test(
+    "Db.inspectSeqCounter and Db.recoverSeqCounter rebuild missing counter.json at maxExistingSeq + 1 (never from 0)"
+  ):
     val dataRoot = newRoot
     assert(Db.inspectSeqCounter(dataRoot).isInstanceOf[SeqCounterStatus.Fresh])
 

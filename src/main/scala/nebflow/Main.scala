@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow
 
 import cats.effect.{ExitCode, IO, IOApp}

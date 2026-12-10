@@ -1,9 +1,8 @@
 package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
-import io.circe.parser
 import io.circe.syntax.*
-import io.circe.Json
+import io.circe.{Json, parser}
 import nebflow.core.root.{MigrationPlan, MigrationReport, RootLadder, RootLayer, RootLayout}
 import nebflow.neblink.identity.{DeviceCredential, NeblinkEnrollment}
 import nebflow.neblink.logto.LogtoAuthCode
@@ -11,8 +10,8 @@ import nebflow.net.HttpFaces
 import nebflow.shared.{Config, PathUtil, PortRefusal}
 import sttp.client4.*
 
-import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneId}
 
 /**
  * `stand migrate [--force] [--dry-run] [--keep] [--json]` —— 平铺老用户显式迁移入口（步骤 3）：
@@ -40,6 +39,7 @@ object MigrateCommand extends CliCommand:
   def description =
     "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (moves by default; --keep keeps the originals)"
   def subcommands = List(MigrateRun)
+
   def examples = List(
     "stand account migrate --dry-run",
     "stand account migrate",
@@ -83,7 +83,8 @@ object MigrateCommand extends CliCommand:
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
     val dryRun = ctx.args.get("dry-run").contains("true")
-    val mode = if ctx.args.get("keep").contains("true") then RootLayout.MigrateMode.Copy else RootLayout.MigrateMode.Move
+    val mode =
+      if ctx.args.get("keep").contains("true") then RootLayout.MigrateMode.Copy else RootLayout.MigrateMode.Move
     GatewayClient.readPort
       .flatMap { port =>
         executeMigrate(force, json, dryRun, mode, defaultDeps(port, mode))
@@ -104,182 +105,186 @@ object MigrateCommand extends CliCommand:
     if dryRun then executeDryRun(mr, json, deps)
     else
       deps.resolveLayer(mr) match
-      case RootLayer.Account(_, sub, accountRoot) =>
-        if json then
-          IO.pure(
-            CliResult.Json(
-              Json.obj(
-                "migrated" -> false.asJson,
-                "alreadyMigrated" -> true.asJson,
-                "rootLayer" -> RootLayer.AccountName.asJson,
-                "accountSub" -> sub.asJson,
-                "accountRoot" -> accountRoot.toString.asJson
+        case RootLayer.Account(_, sub, accountRoot) =>
+          if json then
+            IO.pure(
+              CliResult.Json(
+                Json.obj(
+                  "migrated" -> false.asJson,
+                  "alreadyMigrated" -> true.asJson,
+                  "rootLayer" -> RootLayer.AccountName.asJson,
+                  "accountSub" -> sub.asJson,
+                  "accountRoot" -> accountRoot.toString.asJson
+                )
               )
             )
-          )
-        else
-          IO.pure(
-            CliResult.Text(
-              List(s"Already on account root ($accountRoot) for '$sub' — no migration needed.")
-            )
-          )
-
-      case RootLayer.Unauthenticated(_, unauthRoot) =>
-        if json then
-          IO.pure(
-            CliResult.Json(
-              Json.obj(
-                "migrated" -> false.asJson,
-                "alreadyMigrated" -> true.asJson,
-                "rootLayer" -> RootLayer.UnauthenticatedName.asJson,
-                "root" -> unauthRoot.toString.asJson
+          else
+            IO.pure(
+              CliResult.Text(
+                List(s"Already on account root ($accountRoot) for '$sub' — no migration needed.")
               )
             )
-          )
-        else
-          IO.pure(
-            CliResult.Text(
-              List(
-                s"Already using multi-tenant layout (unauthenticated at $unauthRoot). " +
-                  "Run 'stand login' (or 'stand start' and sign in) to establish your account root."
+
+        case RootLayer.Unauthenticated(_, unauthRoot) =>
+          if json then
+            IO.pure(
+              CliResult.Json(
+                Json.obj(
+                  "migrated" -> false.asJson,
+                  "alreadyMigrated" -> true.asJson,
+                  "rootLayer" -> RootLayer.UnauthenticatedName.asJson,
+                  "root" -> unauthRoot.toString.asJson
+                )
               )
             )
-          )
+          else
+            IO.pure(
+              CliResult.Text(
+                List(
+                  s"Already using multi-tenant layout (unauthenticated at $unauthRoot). " +
+                    "Run 'stand login' (or 'stand start' and sign in) to establish your account root."
+                )
+              )
+            )
 
-      case RootLayer.Flat(_, _) =>
-        deps.isEngineRunning().flatMap { running =>
-          val taskGate: IO[Either[CliResult, Unit]] =
-            if !running || force then IO.pure(Right(()))
-            else
-              deps.checkTasks().map {
-                case Right(()) => Right(())
-                case Left(blocker) =>
-                  val taskLines =
-                    if blocker.tasks.nonEmpty then blocker.tasks.map(t => s"  - $t").mkString("\n")
-                    else s"  - ${blocker.detail}"
-                  val msg =
-                    s"Cannot migrate while background tasks are running (nothing changed):\n$taskLines\n" +
-                      "Wait for them to finish or re-run with '--force' to stop them together with the engine."
-                  Left(CliResult.Error(msg, 1))
-              }
+        case RootLayer.Flat(_, _) =>
+          deps.isEngineRunning().flatMap { running =>
+            val taskGate: IO[Either[CliResult, Unit]] =
+              if !running || force then IO.pure(Right(()))
+              else
+                deps.checkTasks().map {
+                  case Right(()) => Right(())
+                  case Left(blocker) =>
+                    val taskLines =
+                      if blocker.tasks.nonEmpty then blocker.tasks.map(t => s"  - $t").mkString("\n")
+                      else s"  - ${blocker.detail}"
+                    val msg =
+                      s"Cannot migrate while background tasks are running (nothing changed):\n$taskLines\n" +
+                        "Wait for them to finish or re-run with '--force' to stop them together with the engine."
+                    Left(CliResult.Error(msg, 1))
+                }
 
-          taskGate.flatMap {
-            case Left(err) => IO.pure(err)
-            case Right(()) =>
-              val stopStep: IO[Either[String, Unit]] =
-                if running then deps.stopEngine() else IO.pure(Right(()))
-              stopStep.flatMap {
-                case Left(err) =>
-                  IO.pure(CliResult.Error(s"Failed to stop running engine before migration (nothing changed): $err", 1))
-                case Right(()) =>
-                  deps.readCredentialIdentity(mr).flatMap {
-                    case Some((sub, email)) =>
-                      val now = IsoUtcFormatter.format(Instant.now())
-                      deps.migrateSignedIn(mr, sub, email, now).flatMap {
-                        case Left(err) =>
-                          IO.pure(
-                            CliResult.Error(
-                              s"Migration failed (rolled back; original flat root at $mr is untouched): $err",
-                              1
-                            )
-                          )
-                        case Right(accountDir) =>
-                          val restartStep: IO[Either[String, Unit]] =
-                            if running then deps.startEngine() else IO.pure(Right(()))
-                          restartStep.map {
-                            case Left(err) =>
+            taskGate.flatMap {
+              case Left(err) => IO.pure(err)
+              case Right(()) =>
+                val stopStep: IO[Either[String, Unit]] =
+                  if running then deps.stopEngine() else IO.pure(Right(()))
+                stopStep.flatMap {
+                  case Left(err) =>
+                    IO.pure(
+                      CliResult.Error(s"Failed to stop running engine before migration (nothing changed): $err", 1)
+                    )
+                  case Right(()) =>
+                    deps.readCredentialIdentity(mr).flatMap {
+                      case Some((sub, email)) =>
+                        val now = IsoUtcFormatter.format(Instant.now())
+                        deps.migrateSignedIn(mr, sub, email, now).flatMap {
+                          case Left(err) =>
+                            IO.pure(
                               CliResult.Error(
-                                s"Migration to $accountDir succeeded (originals preserved at $mr), " +
-                                  s"but restarting the engine failed: $err. Run 'stand start' manually.",
+                                s"Migration failed (rolled back; original flat root at $mr is untouched): $err",
                                 1
                               )
-                            case Right(()) =>
-                              val label = if email.nonEmpty then email else sub
-                              if json then
-                                CliResult.Json(
-                                  Json.obj(
-                                    "migrated" -> true.asJson,
-                                    "pendingClaim" -> false.asJson,
-                                    "accountSub" -> sub.asJson,
-                                    "accountRoot" -> accountDir.toString.asJson,
-                                    "machineRoot" -> mr.toString.asJson,
-                                    "restarted" -> running.asJson
-                                  )
-                                )
-                              else
-                                val tail =
-                                  if running then " Engine restarted on the new account root."
-                                  else " Run 'stand start' to launch with the new account root."
-                                val originalsNote =
-                                  if mode == RootLayout.MigrateMode.Move then
-                                    s"originals moved out of '$mr'"
-                                  else s"originals preserved at '$mr'"
-                                CliResult.Text(
-                                  List(
-                                    s"Migrated flat data root to account root '$accountDir' for '$label' " +
-                                      s"(mode=${if mode == RootLayout.MigrateMode.Move then RootLayout.ModeMove else RootLayout.ModeCopy}; " +
-                                      s"$originalsNote).$tail"
-                                  )
-                                )
-                          }
-                      }
-
-                    case None =>
-                      deps.migratePending(mr, mode).flatMap {
-                        case Left(err) =>
-                          IO.pure(
-                            CliResult.Error(
-                              s"Migration failed (original flat root at $mr is untouched): $err",
-                              1
                             )
-                          )
-                        case Right(report) =>
-                          val restartStep: IO[Either[String, Unit]] =
-                            if running then deps.startEngine() else IO.pure(Right(()))
-                          restartStep.map {
-                            case Left(err) =>
+                          case Right(accountDir) =>
+                            val restartStep: IO[Either[String, Unit]] =
+                              if running then deps.startEngine() else IO.pure(Right(()))
+                            restartStep.map {
+                              case Left(err) =>
+                                CliResult.Error(
+                                  s"Migration to $accountDir succeeded (originals preserved at $mr), " +
+                                    s"but restarting the engine failed: $err. Run 'stand start' manually.",
+                                  1
+                                )
+                              case Right(()) =>
+                                val label = if email.nonEmpty then email else sub
+                                if json then
+                                  CliResult.Json(
+                                    Json.obj(
+                                      "migrated" -> true.asJson,
+                                      "pendingClaim" -> false.asJson,
+                                      "accountSub" -> sub.asJson,
+                                      "accountRoot" -> accountDir.toString.asJson,
+                                      "machineRoot" -> mr.toString.asJson,
+                                      "restarted" -> running.asJson
+                                    )
+                                  )
+                                else
+                                  val tail =
+                                    if running then " Engine restarted on the new account root."
+                                    else " Run 'stand start' to launch with the new account root."
+                                  val originalsNote =
+                                    if mode == RootLayout.MigrateMode.Move then s"originals moved out of '$mr'"
+                                    else s"originals preserved at '$mr'"
+                                  CliResult.Text(
+                                    List(
+                                      s"Migrated flat data root to account root '$accountDir' for '$label' " +
+                                        s"(mode=${
+                                            if mode == RootLayout.MigrateMode.Move then RootLayout.ModeMove
+                                            else RootLayout.ModeCopy
+                                          }; " +
+                                        s"$originalsNote).$tail"
+                                    )
+                                  )
+                            }
+                        }
+
+                      case None =>
+                        deps.migratePending(mr, mode).flatMap {
+                          case Left(err) =>
+                            IO.pure(
                               CliResult.Error(
-                                s"Migrated to pending-claim '${report.accountRoot}' (originals preserved at $mr), " +
-                                  s"but restarting the engine failed: $err. Run 'stand start' manually.",
+                                s"Migration failed (original flat root at $mr is untouched): $err",
                                 1
                               )
-                            case Right(()) =>
-                              if json then
-                                CliResult.Json(
-                                  Json.obj(
-                                    "migrated" -> true.asJson,
-                                    "pendingClaim" -> true.asJson,
-                                    "pendingClaimRoot" -> report.accountRoot.toString.asJson,
-                                    "machineRoot" -> mr.toString.asJson,
-                                    "mode" -> report.mode.asJson,
-                                    "keptOriginals" -> report.keptOriginals.asJson,
-                                    "beforeEntries" -> report.beforeEntries.asJson,
-                                    "beforeBytes" -> report.beforeBytes.asJson,
-                                    "afterEntries" -> report.afterEntries.asJson,
-                                    "afterBytes" -> report.afterBytes.asJson,
-                                    "sourceEntriesLeft" -> report.sourceEntriesLeft.asJson,
-                                    "movedEntries" -> report.movedEntries.asJson,
-                                    "restarted" -> running.asJson
-                                  )
+                            )
+                          case Right(report) =>
+                            val restartStep: IO[Either[String, Unit]] =
+                              if running then deps.startEngine() else IO.pure(Right(()))
+                            restartStep.map {
+                              case Left(err) =>
+                                CliResult.Error(
+                                  s"Migrated to pending-claim '${report.accountRoot}' (originals preserved at $mr), " +
+                                    s"but restarting the engine failed: $err. Run 'stand start' manually.",
+                                  1
                                 )
-                              else
-                                CliResult.Text(
-                                  List(
-                                    s"Migrated flat data root to pending-claim directory '${report.accountRoot}' " +
-                                      s"(mode=${report.mode}, originals kept=${report.keptOriginals}).",
-                                    s"Entries: ${report.beforeEntries} -> ${report.afterEntries}, " +
-                                      s"bytes: ${report.beforeBytes} -> ${report.afterBytes} " +
-                                      s"(source entries left: ${report.sourceEntriesLeft.size}).",
-                                    "Sign in with 'stand login' (or 'stand start' and sign in via web) to claim it " +
-                                      "into your account root."
+                              case Right(()) =>
+                                if json then
+                                  CliResult.Json(
+                                    Json.obj(
+                                      "migrated" -> true.asJson,
+                                      "pendingClaim" -> true.asJson,
+                                      "pendingClaimRoot" -> report.accountRoot.toString.asJson,
+                                      "machineRoot" -> mr.toString.asJson,
+                                      "mode" -> report.mode.asJson,
+                                      "keptOriginals" -> report.keptOriginals.asJson,
+                                      "beforeEntries" -> report.beforeEntries.asJson,
+                                      "beforeBytes" -> report.beforeBytes.asJson,
+                                      "afterEntries" -> report.afterEntries.asJson,
+                                      "afterBytes" -> report.afterBytes.asJson,
+                                      "sourceEntriesLeft" -> report.sourceEntriesLeft.asJson,
+                                      "movedEntries" -> report.movedEntries.asJson,
+                                      "restarted" -> running.asJson
+                                    )
                                   )
-                                )
-                          }
-                      }
-                  }
-              }
+                                else
+                                  CliResult.Text(
+                                    List(
+                                      s"Migrated flat data root to pending-claim directory '${report.accountRoot}' " +
+                                        s"(mode=${report.mode}, originals kept=${report.keptOriginals}).",
+                                      s"Entries: ${report.beforeEntries} -> ${report.afterEntries}, " +
+                                        s"bytes: ${report.beforeBytes} -> ${report.afterBytes} " +
+                                        s"(source entries left: ${report.sourceEntriesLeft.size}).",
+                                      "Sign in with 'stand login' (or 'stand start' and sign in via web) to claim it " +
+                                        "into your account root."
+                                    )
+                                  )
+                            }
+                        }
+                    }
+                }
+            }
           }
-        }
 
   /**
    * `--dry-run` 分支（P3 的预演档）：**零写盘**，只报会迁什么、多大、落到哪。
@@ -302,8 +307,7 @@ object MigrateCommand extends CliCommand:
             "bytes" -> p.bytes.asJson
           )
         )
-      else if p.alreadyMigrated then
-        CliResult.Text(List(s"Nothing to migrate - already on an account layout ($mr)."))
+      else if p.alreadyMigrated then CliResult.Text(List(s"Nothing to migrate - already on an account layout ($mr)."))
       else
         CliResult.Text(
           List(

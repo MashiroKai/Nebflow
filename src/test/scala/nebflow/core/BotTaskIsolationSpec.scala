@@ -44,7 +44,15 @@ class BotTaskIsolationSpec extends FunSuite:
   test("matchesScope isolates bot tasks and assigns legacy unattributed tasks to bot-default") {
     assert(BotTaskIsolation.matchesScope(Some("bot-a"), "bot-sess-bot-a", Some("bot-a"), Some("bot-sess-bot-a"), bots))
     assert(!BotTaskIsolation.matchesScope(Some("bot-a"), "bot-sess-bot-a", Some("bot-b"), Some("bot-sess-bot-b"), bots))
-    assert(!BotTaskIsolation.matchesScope(Some("bot-a"), "bot-sess-bot-a", Some("bot-default"), Some("main-legacy-sess"), bots))
+    assert(
+      !BotTaskIsolation.matchesScope(
+        Some("bot-a"),
+        "bot-sess-bot-a",
+        Some("bot-default"),
+        Some("main-legacy-sess"),
+        bots
+      )
+    )
 
     // Legacy task with no botId and legacy session defaults to bot-default, never leaks to bot-a/bot-b
     assert(BotTaskIsolation.matchesScope(None, "legacy-root", Some("bot-default"), Some("main-legacy-sess"), bots))

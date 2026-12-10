@@ -1,9 +1,11 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core
 
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 
 import java.time.{Instant, OffsetDateTime}
+
 import scala.collection.mutable.ListBuffer
 import scala.util.matching.Regex
 
@@ -33,6 +35,7 @@ object MessagesEngine:
     timestamp: Option[Long],
     text: String
   ):
+
     def asJson: Json = Json.obj(
       "window" -> window.asJson,
       "name" -> name.asJson,
@@ -49,14 +52,14 @@ object MessagesEngine:
 
   private val EpochMsRe: Regex = """^\d{1,15}$""".r
   private val IsoWithZoneRe: Regex = """.*(?:Z|[+-]\d{2}:\d{2})$""".r
+
   private val SensitiveRe: Regex =
     """(?i)(password|passwd|secret|api[_-]?key|access[_-]?token|bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9]{16,})""".r
 
   def parseTime(raw: String, flagName: String): Long =
     val s = Option(raw).map(_.trim).getOrElse("")
     if s.isEmpty then throw MessagesError(s"invalid $flagName: empty")
-    if EpochMsRe.matches(s) then
-      s.toLongOption.getOrElse(throw MessagesError(s"invalid $flagName: $raw"))
+    if EpochMsRe.matches(s) then s.toLongOption.getOrElse(throw MessagesError(s"invalid $flagName: $raw"))
     else if IsoWithZoneRe.matches(s) then
       try OffsetDateTime.parse(s).toInstant.toEpochMilli
       catch case _: Exception => throw MessagesError(s"invalid $flagName: $raw")
@@ -78,10 +81,17 @@ object MessagesEngine:
     val indexMap: Map[String, IndexMeta] =
       if !os.exists(indexFile) then Map.empty
       else
-        val parsed = parser.parse(os.read(indexFile)).left.map(e => throw MessagesError(s"invalid _index.json: ${e.message}")).merge
-        val arr = parsed.hcursor.downField("sessions").as[List[Json]].getOrElse(
-          throw MessagesError("invalid _index.json: missing 'sessions' array")
-        )
+        val parsed = parser
+          .parse(os.read(indexFile))
+          .left
+          .map(e => throw MessagesError(s"invalid _index.json: ${e.message}"))
+          .merge
+        val arr = parsed.hcursor
+          .downField("sessions")
+          .as[List[Json]]
+          .getOrElse(
+            throw MessagesError("invalid _index.json: missing 'sessions' array")
+          )
         arr.flatMap { item =>
           val c = item.hcursor
           c.downField("id").as[String].toOption.map { id =>
@@ -130,11 +140,17 @@ object MessagesEngine:
                     case "user" => c.downField("sender").as[String].toOption.filter(_.nonEmpty).getOrElse("user")
                     case "ai" => c.downField("sender").as[String].toOption.filter(_.nonEmpty).getOrElse("assistant")
                     case "agent" =>
-                      c.downField("agentId").as[String].toOption.filter(_.nonEmpty)
+                      c.downField("agentId")
+                        .as[String]
+                        .toOption
+                        .filter(_.nonEmpty)
                         .orElse(c.downField("sender").as[String].toOption.filter(_.nonEmpty))
                         .getOrElse("agent")
                     case _ => role
-                  val ts = c.downField("timestamp").as[Long].toOption
+                  val ts = c
+                    .downField("timestamp")
+                    .as[Long]
+                    .toOption
                     .orElse(c.downField("timestamp").as[Double].toOption.filter(_.isFinite).map(_.toLong))
 
                   val isSensitive =

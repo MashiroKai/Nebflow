@@ -1140,9 +1140,9 @@ class FreezeGateSpec extends CatsEffectSuite:
         // 失败1 → retry（5s backoff）→ 失败2（预算耗尽）→ ErrorFrozen
         _ <- waitUntil(System.currentTimeMillis() + 15000)(counter.get.map(_ >= 2))
         _ <- waitUntil(System.currentTimeMillis() + 15000)(
-          resources.agentRegistry.get.map(_.get(sid).exists(r =>
-            r.status == AgentStatus.Frozen && r.frozenReason.contains("llm-transient")
-          ))
+          resources.agentRegistry.get.map(
+            _.get(sid).exists(r => r.status == AgentStatus.Frozen && r.frozenReason.contains("llm-transient"))
+          )
         )
         reg <- resources.agentRegistry.get.map(_.get(sid))
         _ = assertEquals(reg.flatMap(_.frozenReason), Some("llm-transient"), "frozenReason must be llm-transient")

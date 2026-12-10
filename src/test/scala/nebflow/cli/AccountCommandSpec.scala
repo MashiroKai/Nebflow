@@ -204,13 +204,12 @@ class AccountCommandSpec extends munit.FunSuite:
 
       // 2) SwitchCommand.run 在无端口声明的隔离根必须立即 PortRefusal 拒绝，绝不回落 6138 触发登出
       val switchSub = SwitchCommand.subcommands.head
-      val (res, (_, err)) = {
+      val (res, (_, err)) =
         var r: CliResult = CliResult.ok
         val captured = captureAll {
           r = switchSub.run(CliContext.offline()).unsafeRunSync()
         }
         (r, captured)
-      }
       res match
         case CliResult.Error(msg, code) =>
           assertEquals(code, 1)

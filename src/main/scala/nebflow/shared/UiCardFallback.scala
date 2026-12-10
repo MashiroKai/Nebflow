@@ -28,42 +28,41 @@ object UiCardFallback:
 
   private def downgradeUiCards(text: String): String =
     val lines = text.split("\n", -1)
-      val out = new StringBuilder(text.length)
-      var i = 0
-      while i < lines.length do
-        val line = lines(i)
-        val trimmed = line.trim
-        val tickCount = leadingBackticks(trimmed)
-        if tickCount >= 3 && trimmed.substring(tickCount).trim.equalsIgnoreCase("uicard") then
-          val bodyLines = scala.collection.mutable.ListBuffer.empty[String]
-          var j = i + 1
-          var closed = false
-          while j < lines.length && !closed do
-            val closeTrimmed = lines(j).trim
-            val closeTicks = leadingBackticks(closeTrimmed)
-            if closeTicks >= tickCount && closeTrimmed.substring(closeTicks).trim.isEmpty then
-              closed = true
-            else
-              bodyLines += lines(j)
-              j += 1
-          if closed then
-            val rawJson = bodyLines.mkString("\n")
-            val replacement = toFallbackMarkdown(rawJson).getOrElse {
-              lines.slice(i, j + 1).mkString("\n")
-            }
-            if out.nonEmpty then out.append('\n')
-            out.append(replacement)
-            i = j + 1
+    val out = new StringBuilder(text.length)
+    var i = 0
+    while i < lines.length do
+      val line = lines(i)
+      val trimmed = line.trim
+      val tickCount = leadingBackticks(trimmed)
+      if tickCount >= 3 && trimmed.substring(tickCount).trim.equalsIgnoreCase("uicard") then
+        val bodyLines = scala.collection.mutable.ListBuffer.empty[String]
+        var j = i + 1
+        var closed = false
+        while j < lines.length && !closed do
+          val closeTrimmed = lines(j).trim
+          val closeTicks = leadingBackticks(closeTrimmed)
+          if closeTicks >= tickCount && closeTrimmed.substring(closeTicks).trim.isEmpty then closed = true
           else
-            if out.nonEmpty then out.append('\n')
-            out.append(line)
-            i += 1
+            bodyLines += lines(j)
+            j += 1
+        if closed then
+          val rawJson = bodyLines.mkString("\n")
+          val replacement = toFallbackMarkdown(rawJson).getOrElse {
+            lines.slice(i, j + 1).mkString("\n")
+          }
+          if out.nonEmpty then out.append('\n')
+          out.append(replacement)
+          i = j + 1
         else
           if out.nonEmpty then out.append('\n')
           out.append(line)
           i += 1
-      end while
-      out.toString
+      else
+        if out.nonEmpty then out.append('\n')
+        out.append(line)
+        i += 1
+    end while
+    out.toString
 
   def toFallbackMarkdown(rawJson: String): Option[String] =
     parser.parse(rawJson).toOption.flatMap(_.asObject).flatMap(renderObject)
@@ -90,10 +89,10 @@ object UiCardFallback:
     val cap = nonEmptyStr(obj, "cap")
     val bodyOpt: Option[String] = cardType.flatMap {
       case "flow-h" | "flow-v" => renderFlow(obj)
-      case "tree"              => renderTree(obj)
-      case "compare"           => renderCompare(obj)
-      case "kv"                => renderKv(obj)
-      case _                   => None
+      case "tree" => renderTree(obj)
+      case "compare" => renderCompare(obj)
+      case "kv" => renderKv(obj)
+      case _ => None
     }
     bodyOpt.map { body =>
       val sb = new StringBuilder
@@ -118,7 +117,7 @@ object UiCardFallback:
       .map { case ((t, sOpt), idx) =>
         sOpt match
           case Some(s) => s"${idx + 1}. **$t** — $s"
-          case None    => s"${idx + 1}. **$t**"
+          case None => s"${idx + 1}. **$t**"
       }
       .mkString("\n")
 
@@ -139,7 +138,7 @@ object UiCardFallback:
       val header = s"- **$rootT**"
       val rows = parsedChildren.map {
         case (t, Some(s)) => s"  - $t — $s"
-        case (t, None)    => s"  - $t"
+        case (t, None) => s"  - $t"
       }
       (header :: rows).mkString("\n")
 
@@ -205,7 +204,7 @@ object UiCardFallback:
     while it.hasNext && ok do
       f(it.next()) match
         case Some(b) => buf += b
-        case None    => ok = false
+        case None => ok = false
     if ok then Some(buf.toList) else None
 
   // ── Link Layer v0.1 text-channel downgrade ─────────────────────────────
@@ -317,8 +316,7 @@ object UiCardFallback:
         val before = seg.substring(0, start)
         val insideMdLink = before.endsWith("](") || before.endsWith("<")
         sb.append(seg.substring(last, start))
-        if insideMdLink then
-          sb.append(m.matched)
+        if insideMdLink then sb.append(m.matched)
         else
           val clean = trimTrailingPunct(m.matched)
           val trail = m.matched.substring(clean.length)

@@ -190,7 +190,10 @@ class DesktopObserveWindowsSpec extends FunSuite:
   test("CU M2: parseCaptureOutput 解析成功帧与显式隔离失败码") {
     val ok = DesktopObserveWindows.parseCaptureOutput("OK:800:600:AQID", 12345L)
     assertEquals(ok, Right(DesktopObserveWindows.CapturedWindowFrame(800, 600, "AQID", 12345L)))
-    assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:ISOLATED_CAPTURE_UNAVAILABLE", 1L), Left("ISOLATED_CAPTURE_UNAVAILABLE"))
+    assertEquals(
+      DesktopObserveWindows.parseCaptureOutput("ERR:ISOLATED_CAPTURE_UNAVAILABLE", 1L),
+      Left("ISOLATED_CAPTURE_UNAVAILABLE")
+    )
     assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:TARGET_GONE", 1L), Left("TARGET_GONE"))
     assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:GENERATION_MISMATCH", 1L), Left("GENERATION_MISMATCH"))
     assertEquals(DesktopObserveWindows.parseCaptureOutput("garbage", 1L), Left("ISOLATED_CAPTURE_UNAVAILABLE"))

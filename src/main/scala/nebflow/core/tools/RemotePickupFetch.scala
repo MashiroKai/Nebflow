@@ -56,7 +56,7 @@ object RemotePickupFetch:
         re.transferListScoped(peer, normalized.substring(0, slash)).flatMap {
           case Left(err) =>
             // 探测失败 = 旁路（None ⇒ 走全量拉取）。绝不以探测失败放行缓存命中。
-            IO(logger.info(s"[pop-fetch] probe ${peer.deviceName}:$remotePath bypass: $err")).as(None)
+            logger.info(s"[pop-fetch] probe ${peer.deviceName}:$remotePath bypass: $err").as(None)
           case Right(js) =>
             IO.pure(FileOpenCache.fingerprintFromListing(js, normalized.substring(slash + 1)))
         }

@@ -18,8 +18,7 @@ class SessionAutoTitleSpec extends FunSuite:
     try
       val store = new SessionStore(dir / "sessions", dir / "tasks")
       f(store).unsafeRunSync()
-    finally
-      os.remove.all(dir)
+    finally os.remove.all(dir)
 
   test("fallbackTitle truncates long message by display width (<= 14) with ellipsis") {
     assertEquals(SessionAutoTitleLeg.fallbackTitle("   "), "新对话")

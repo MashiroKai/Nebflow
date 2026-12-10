@@ -386,7 +386,8 @@ private[gateway] object NeblinkRoutes:
               case some @ Some(_) => IO.pure(some)
               case None =>
                 DeviceCredential.loadDiagnosed.map { res =>
-                  res.getOrElse(None)
+                  res
+                    .getOrElse(None)
                     .flatMap(_.logto)
                     .flatMap(_.idToken)
                     .flatMap(LogtoAuthCode.decodeIdTokenPicture)

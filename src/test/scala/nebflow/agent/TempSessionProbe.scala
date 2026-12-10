@@ -4,6 +4,7 @@ import nebflow.actor.AgentDef
 import nebflow.core.DynamicToolLoadConfig
 
 private[nebflow] object TempSessionProbe extends AgentCore:
+
   def allowed(defn: AgentDef, tempSession: Boolean, sessionId: Option[String]): Set[String] =
     buildAllowedToolSet(defn, tempSession = tempSession, sessionId = sessionId)
 

@@ -435,7 +435,11 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         "activeProvider" -> "zhipu".asJson,
         "providers" -> Json.obj(
           "zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKey" -> "sk-plain-zhipu".asJson),
-          "deepseek" -> Json.obj("type" -> "deepseek".asJson, "apiKey" -> "sk-plain-ds".asJson, "baseUrl" -> "https://api.deepseek.com".asJson)
+          "deepseek" -> Json.obj(
+            "type" -> "deepseek".asJson,
+            "apiKey" -> "sk-plain-ds".asJson,
+            "baseUrl" -> "https://api.deepseek.com".asJson
+          )
         )
       )
     )
@@ -455,10 +459,16 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   test("providers map: selecting deepseek auto-enables Search + Fetch; builtin falls back to None") {
     val dsCfg = SearchConfig(
       activeProvider = Some("my-ds"),
-      providers = Some(Map(
-        "my-ds" -> SearchProviderEntry(`type` = "deepseek", apiKey = "ds-k", baseUrl = Some("https://api.deepseek.com")),
-        "my-zp" -> SearchProviderEntry(`type` = "zhipu", apiKey = "zp-k")
-      ))
+      providers = Some(
+        Map(
+          "my-ds" -> SearchProviderEntry(
+            `type` = "deepseek",
+            apiKey = "ds-k",
+            baseUrl = Some("https://api.deepseek.com")
+          ),
+          "my-zp" -> SearchProviderEntry(`type` = "zhipu", apiKey = "zp-k")
+        )
+      )
     )
     val s1 = SearchProviderResolver.standaloneConfigFrom(dsCfg)
     val f1 = SearchProviderResolver.standaloneFetchConfigFrom(dsCfg)
@@ -478,18 +488,25 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   }
 
   test("Zhipu Reader Fetch: request body, reader_result parsing, execution & failure fallback") {
-    val reqBody = SearchProviderResolver.standaloneFetchRequestBody("https://example.com", StandaloneFetchKind.ZhipuReader).noSpaces
+    val reqBody =
+      SearchProviderResolver.standaloneFetchRequestBody("https://example.com", StandaloneFetchKind.ZhipuReader).noSpaces
     assert(reqBody.contains("\"url\":\"https://example.com\""), reqBody)
     assert(reqBody.contains("\"return_format\":\"markdown\""), reqBody)
     assert(reqBody.contains("\"retain_images\":false"), reqBody)
 
-    val readerJson = """{"id":"r1","reader_result":{"title":"Example Title","content":"Hello Zhipu Reader","url":"https://example.com"}}"""
+    val readerJson =
+      """{"id":"r1","reader_result":{"title":"Example Title","content":"Hello Zhipu Reader","url":"https://example.com"}}"""
     val parsed = SearchProviderResolver.parseStandaloneFetchContent(readerJson)
     assertEquals(parsed, Some("# Example Title\n\nHello Zhipu Reader"))
 
     val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
     mockServer(200, readerJson, reqBodies).bracket { case (port, _) =>
-      val cfg = StandaloneFetchConfig("zhipu", "zp-key", s"http://127.0.0.1:$port/api/paas/v4/reader", StandaloneFetchKind.ZhipuReader)
+      val cfg = StandaloneFetchConfig(
+        "zhipu",
+        "zp-key",
+        s"http://127.0.0.1:$port/api/paas/v4/reader",
+        StandaloneFetchKind.ZhipuReader
+      )
       SearchProviderResolver.executeProviderFetchFor("https://example.com", standalone = Some(cfg)).map { res =>
         assert(res.isDefined)
         assert(res.get.contains("Fetch source: fetch-api:zhipu"), res.get)
@@ -511,18 +528,28 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     assertEquals(f.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultKimiFetchBaseUrl))
     assertEquals(f.map(_.kind), Some(StandaloneFetchKind.KimiFetch))
 
-    val body = SearchProviderResolver.standaloneRequestBody("moonshot", "kimi_search", StandaloneSearchKind.KimiWebSearch).noSpaces
+    val body = SearchProviderResolver
+      .standaloneRequestBody("moonshot", "kimi_search", StandaloneSearchKind.KimiWebSearch)
+      .noSpaces
     assert(body.contains("\"text_query\":\"moonshot\""), body)
     assert(body.contains("\"limit\":8"), body)
 
-    val kimiSearchResp = """{"search_results":[{"title":"Kimi Docs","url":"https://platform.moonshot.cn","snippet":"Official docs"}]}"""
+    val kimiSearchResp =
+      """{"search_results":[{"title":"Kimi Docs","url":"https://platform.moonshot.cn","snippet":"Official docs"}]}"""
     val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
     mockServer(200, kimiSearchResp, reqBodies).bracket { case (port, _) =>
-      val sc = StandaloneSearchConfig("kimi", "kimi-k", s"http://127.0.0.1:$port/v1/tools/search", "kimi_search", StandaloneSearchKind.KimiWebSearch)
-      SearchProviderResolver.executeProviderSearchFor("moonshot", None, "s", "a", None, standalone = Some(sc)).map { res =>
-        assert(res.isDefined)
-        assert(res.get.contains("Search source: search-api:kimi"), res.get)
-        assert(res.get.contains("https://platform.moonshot.cn"), res.get)
+      val sc = StandaloneSearchConfig(
+        "kimi",
+        "kimi-k",
+        s"http://127.0.0.1:$port/v1/tools/search",
+        "kimi_search",
+        StandaloneSearchKind.KimiWebSearch
+      )
+      SearchProviderResolver.executeProviderSearchFor("moonshot", None, "s", "a", None, standalone = Some(sc)).map {
+        res =>
+          assert(res.isDefined)
+          assert(res.get.contains("Search source: search-api:kimi"), res.get)
+          assert(res.get.contains("https://platform.moonshot.cn"), res.get)
       }
     } { case (_, server) => IO.blocking(server.stop(0)) }
   }
@@ -538,7 +565,9 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     assertEquals(s.map(_.kind), Some(StandaloneSearchKind.OpenAiResponsesWebSearch))
     assertEquals(f, None) // OpenAI has no standalone fetch API -> builtin WebFetch fallback
 
-    val reqBody = SearchProviderResolver.standaloneRequestBody("openai news", "search_std", StandaloneSearchKind.OpenAiResponsesWebSearch).noSpaces
+    val reqBody = SearchProviderResolver
+      .standaloneRequestBody("openai news", "search_std", StandaloneSearchKind.OpenAiResponsesWebSearch)
+      .noSpaces
     assert(reqBody.contains("\"type\":\"web_search\""), reqBody)
     assert(reqBody.contains("\"input\":\"openai news\""), reqBody)
 
@@ -546,11 +575,18 @@ class StandaloneSearchSpec extends CatsEffectSuite:
       """{"output":[{"type":"message","content":[{"type":"output_text","text":"OpenAI released updates.","annotations":[{"type":"url_citation","url":"https://openai.com/news","title":"OpenAI News"}]}]}]}"""
     val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
     mockServer(200, oaiResp, reqBodies).bracket { case (port, _) =>
-      val sc = StandaloneSearchConfig("openai", "sk-oai", s"http://127.0.0.1:$port/v1/responses", "gpt-4o-mini", StandaloneSearchKind.OpenAiResponsesWebSearch)
-      SearchProviderResolver.executeProviderSearchFor("openai news", None, "s", "a", None, standalone = Some(sc)).map { res =>
-        assert(res.isDefined)
-        assert(res.get.contains("Search source: search-api:openai"), res.get)
-        assert(res.get.contains("https://openai.com/news"), res.get)
+      val sc = StandaloneSearchConfig(
+        "openai",
+        "sk-oai",
+        s"http://127.0.0.1:$port/v1/responses",
+        "gpt-4o-mini",
+        StandaloneSearchKind.OpenAiResponsesWebSearch
+      )
+      SearchProviderResolver.executeProviderSearchFor("openai news", None, "s", "a", None, standalone = Some(sc)).map {
+        res =>
+          assert(res.isDefined)
+          assert(res.get.contains("Search source: search-api:openai"), res.get)
+          assert(res.get.contains("https://openai.com/news"), res.get)
       }
     } { case (_, server) => IO.blocking(server.stop(0)) }
   }
@@ -567,9 +603,13 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     assertEquals(f.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultAnthropicMessagesBaseUrl))
     assertEquals(f.map(_.kind), Some(StandaloneFetchKind.AnthropicWebFetch))
 
-    val sReq = SearchProviderResolver.standaloneRequestBody("claude api", "search_std", StandaloneSearchKind.AnthropicWebSearch).noSpaces
+    val sReq = SearchProviderResolver
+      .standaloneRequestBody("claude api", "search_std", StandaloneSearchKind.AnthropicWebSearch)
+      .noSpaces
     assert(sReq.contains("web_search_20250305"), sReq)
-    val fReq = SearchProviderResolver.standaloneFetchRequestBody("https://anthropic.com", StandaloneFetchKind.AnthropicWebFetch).noSpaces
+    val fReq = SearchProviderResolver
+      .standaloneFetchRequestBody("https://anthropic.com", StandaloneFetchKind.AnthropicWebFetch)
+      .noSpaces
     assert(fReq.contains("web_fetch_20250910"), fReq)
 
     val antSearchResp =
@@ -579,16 +619,28 @@ class StandaloneSearchSpec extends CatsEffectSuite:
 
     val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
     mockServer(200, antSearchResp, reqBodies).bracket { case (port, _) =>
-      val sc = StandaloneSearchConfig("anthropic", "sk-ant", s"http://127.0.0.1:$port/v1/messages", "claude-sonnet-4-20250514", StandaloneSearchKind.AnthropicWebSearch)
-      SearchProviderResolver.executeProviderSearchFor("claude api", None, "s", "a", None, standalone = Some(sc)).map { res =>
-        assert(res.isDefined)
-        assert(res.get.contains("Search source: search-api:anthropic"), res.get)
-        assert(res.get.contains("https://docs.anthropic.com"), res.get)
+      val sc = StandaloneSearchConfig(
+        "anthropic",
+        "sk-ant",
+        s"http://127.0.0.1:$port/v1/messages",
+        "claude-sonnet-4-20250514",
+        StandaloneSearchKind.AnthropicWebSearch
+      )
+      SearchProviderResolver.executeProviderSearchFor("claude api", None, "s", "a", None, standalone = Some(sc)).map {
+        res =>
+          assert(res.isDefined)
+          assert(res.get.contains("Search source: search-api:anthropic"), res.get)
+          assert(res.get.contains("https://docs.anthropic.com"), res.get)
       }
     } { case (_, server) => IO.blocking(server.stop(0)) }
 
     mockServer(200, antFetchResp, reqBodies).bracket { case (port, _) =>
-      val fc = StandaloneFetchConfig("anthropic", "sk-ant", s"http://127.0.0.1:$port/v1/messages", StandaloneFetchKind.AnthropicWebFetch)
+      val fc = StandaloneFetchConfig(
+        "anthropic",
+        "sk-ant",
+        s"http://127.0.0.1:$port/v1/messages",
+        StandaloneFetchKind.AnthropicWebFetch
+      )
       SearchProviderResolver.executeProviderFetchFor("https://anthropic.com", standalone = Some(fc)).map { res =>
         assert(res.isDefined)
         assert(res.get.contains("Fetch source: fetch-api:anthropic"), res.get)
@@ -608,14 +660,22 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     assertEquals(s.map(_.kind), Some(StandaloneSearchKind.MiniMaxWebSearch))
     assertEquals(f, None) // MiniMax has no standalone fetch API -> builtin WebFetch fallback
 
-    val mmResp = """{"organic":[{"title":"MiniMax Docs","link":"https://platform.minimaxi.com","snippet":"MiniMax API"}]}"""
+    val mmResp =
+      """{"organic":[{"title":"MiniMax Docs","link":"https://platform.minimaxi.com","snippet":"MiniMax API"}]}"""
     val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
     mockServer(200, mmResp, reqBodies).bracket { case (port, _) =>
-      val sc = StandaloneSearchConfig("minimax", "sk-cp-mm", s"http://127.0.0.1:$port/v1/coding_plan/search", "minimax_search", StandaloneSearchKind.MiniMaxWebSearch)
-      SearchProviderResolver.executeProviderSearchFor("minimax", None, "s", "a", None, standalone = Some(sc)).map { res =>
-        assert(res.isDefined)
-        assert(res.get.contains("Search source: search-api:minimax"), res.get)
-        assert(res.get.contains("https://platform.minimaxi.com"), res.get)
+      val sc = StandaloneSearchConfig(
+        "minimax",
+        "sk-cp-mm",
+        s"http://127.0.0.1:$port/v1/coding_plan/search",
+        "minimax_search",
+        StandaloneSearchKind.MiniMaxWebSearch
+      )
+      SearchProviderResolver.executeProviderSearchFor("minimax", None, "s", "a", None, standalone = Some(sc)).map {
+        res =>
+          assert(res.isDefined)
+          assert(res.get.contains("Search source: search-api:minimax"), res.get)
+          assert(res.get.contains("https://platform.minimaxi.com"), res.get)
       }
     } { case (_, server) => IO.blocking(server.stop(0)) }
   }
@@ -689,7 +749,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         val seenSids = scala.collection.mutable.ListBuffer.empty[Option[String]]
         server.createContext(
           "/api/mcp/web_search_prime/mcp",
-          ex => {
+          ex =>
             val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
             val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
             val method = json.hcursor.downField("method").as[String].getOrElse("")
@@ -702,22 +762,35 @@ class StandaloneSearchSpec extends CatsEffectSuite:
                 ex.getResponseHeaders.add("Mcp-Session-Id", "mcp-sid-123")
                 """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
               else
-                val q = json.hcursor.downField("params").downField("arguments").downField("search_query").as[String].getOrElse("")
+                val q = json.hcursor
+                  .downField("params")
+                  .downField("arguments")
+                  .downField("search_query")
+                  .as[String]
+                  .getOrElse("")
                 // Zhipu web_search_prime returns double-encoded JSON string inside content[0].text
-                val innerArr = Json.arr(Json.obj("title" -> s"Hit $q".asJson, "link" -> "https://example.com/cp".asJson, "content" -> "ok".asJson)).noSpaces
+                val innerArr = Json
+                  .arr(
+                    Json.obj(
+                      "title" -> s"Hit $q".asJson,
+                      "link" -> "https://example.com/cp".asJson,
+                      "content" -> "ok".asJson
+                    )
+                  )
+                  .noSpaces
                 val doubleEncoded = innerArr.asJson.noSpaces
-                val sse = s"event: message\ndata: ${Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson)))).noSpaces}\n\n"
+                val sse =
+                  s"event: message\ndata: ${Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson)))).noSpaces}\n\n"
                 ex.getResponseHeaders.add("Content-Type", "text/event-stream")
                 sse
             val bytes = respBody.getBytes("UTF-8")
             ex.sendResponseHeaders(200, bytes.length.toLong)
             ex.getResponseBody.write(bytes)
             ex.close()
-          }
         )
         server.createContext(
           "/api/mcp/web_reader/mcp",
-          ex => {
+          ex =>
             val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
             val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
             val method = json.hcursor.downField("method").as[String].getOrElse("")
@@ -728,18 +801,37 @@ class StandaloneSearchSpec extends CatsEffectSuite:
                 """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
               else
                 // Zhipu webReader returns double-encoded JSON object string inside content[0].text
-                val innerObj = Json.obj("title" -> "Reader Title".asJson, "url" -> "https://example.com".asJson, "content" -> "Fetched via Coding Plan MCP".asJson).noSpaces
+                val innerObj = Json
+                  .obj(
+                    "title" -> "Reader Title".asJson,
+                    "url" -> "https://example.com".asJson,
+                    "content" -> "Fetched via Coding Plan MCP".asJson
+                  )
+                  .noSpaces
                 val doubleEncoded = innerObj.asJson.noSpaces
-                Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson)))).noSpaces
+                Json
+                  .obj(
+                    "jsonrpc" -> "2.0".asJson,
+                    "id" -> 2.asJson,
+                    "result" -> Json.obj(
+                      "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson))
+                    )
+                  )
+                  .noSpaces
             val bytes = respBody.getBytes("UTF-8")
             ex.getResponseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, bytes.length.toLong)
             ex.getResponseBody.write(bytes)
             ex.close()
-          }
         )
 
-        val sc = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_search_prime/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val sc = StandaloneSearchConfig(
+          "zhipu",
+          "zk",
+          s"http://127.0.0.1:$port/api/mcp/web_search_prime/mcp",
+          "search_std",
+          StandaloneSearchKind.ZhipuCodingPlanMcp
+        )
         val sRes = SearchProviderResolver.executeStandaloneSearch("scala 3", sc)
         assert(sRes.isRight, s"expected Right, got $sRes")
         assert(sRes.exists(_.contains("Hit scala 3")))
@@ -747,7 +839,12 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         assertEquals(seenMethods.toList, List("initialize", "tools/call"))
         assertEquals(seenSids.toList, List(None, Some("mcp-sid-123")))
 
-        val fc = StandaloneFetchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_reader/mcp", StandaloneFetchKind.ZhipuCodingPlanMcp)
+        val fc = StandaloneFetchConfig(
+          "zhipu",
+          "zk",
+          s"http://127.0.0.1:$port/api/mcp/web_reader/mcp",
+          StandaloneFetchKind.ZhipuCodingPlanMcp
+        )
         val fRes = SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)
         assert(fRes.isRight, s"expected Right, got $fRes")
         assert(fRes.exists(_.contains("# Reader Title")))
@@ -757,7 +854,9 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     }
   }
 
-  test("executeMcpToolCall falls back to tools/list discovery on Tool not found and surfaces available tools on mismatch") {
+  test(
+    "executeMcpToolCall falls back to tools/list discovery on Tool not found and surfaces available tools on mismatch"
+  ) {
     val srvRes = cats.effect.Resource.make(IO.blocking {
       val s = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0)
       s.start()
@@ -770,7 +869,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         val seenMethods = scala.collection.mutable.ListBuffer.empty[String]
         server.createContext(
           "/api/mcp/renamed/mcp",
-          ex => {
+          ex =>
             val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
             val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
             val method = json.hcursor.downField("method").as[String].getOrElse("")
@@ -784,20 +883,34 @@ class StandaloneSearchSpec extends CatsEffectSuite:
               else
                 val name = json.hcursor.downField("params").downField("name").as[String].getOrElse("")
                 if name == "zhipu_search_v2" then
-                  val payload = Json.arr(Json.obj("title" -> "Discovered".asJson, "link" -> "https://example.com/v2".asJson, "content" -> "ok".asJson)).noSpaces
-                  Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 4.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> payload.asJson)))).noSpaces
-                else
-                  s"""{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: $name"}}"""
+                  val payload = Json
+                    .arr(
+                      Json.obj(
+                        "title" -> "Discovered".asJson,
+                        "link" -> "https://example.com/v2".asJson,
+                        "content" -> "ok".asJson
+                      )
+                    )
+                    .noSpaces
+                  Json
+                    .obj(
+                      "jsonrpc" -> "2.0".asJson,
+                      "id" -> 4.asJson,
+                      "result" -> Json.obj(
+                        "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> payload.asJson))
+                      )
+                    )
+                    .noSpaces
+                else s"""{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: $name"}}"""
             val bytes = respBody.getBytes("UTF-8")
             ex.getResponseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, bytes.length.toLong)
             ex.getResponseBody.write(bytes)
             ex.close()
-          }
         )
         server.createContext(
           "/api/mcp/unrelated/mcp",
-          ex => {
+          ex =>
             val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
             val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
             val method = json.hcursor.downField("method").as[String].getOrElse("")
@@ -806,26 +919,39 @@ class StandaloneSearchSpec extends CatsEffectSuite:
                 """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
               else if method == "tools/list" then
                 """{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"ping","description":"health"},{"name":"echo","description":"echo"}]}}"""
-              else
-                """{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: web_search_prime"}}"""
+              else """{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: web_search_prime"}}"""
             val bytes = respBody.getBytes("UTF-8")
             ex.getResponseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, bytes.length.toLong)
             ex.getResponseBody.write(bytes)
             ex.close()
-          }
         )
 
-        val scOk = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/renamed/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val scOk = StandaloneSearchConfig(
+          "zhipu",
+          "zk",
+          s"http://127.0.0.1:$port/api/mcp/renamed/mcp",
+          "search_std",
+          StandaloneSearchKind.ZhipuCodingPlanMcp
+        )
         val okRes = SearchProviderResolver.executeStandaloneSearch("scala", scOk)
         assert(okRes.isRight, s"expected Right via tools/list fallback, got $okRes")
         assert(okRes.exists(_.contains("https://example.com/v2")))
         assertEquals(seenMethods.toList, List("initialize", "tools/call", "tools/list", "tools/call"))
 
-        val scFail = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/unrelated/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val scFail = StandaloneSearchConfig(
+          "zhipu",
+          "zk",
+          s"http://127.0.0.1:$port/api/mcp/unrelated/mcp",
+          "search_std",
+          StandaloneSearchKind.ZhipuCodingPlanMcp
+        )
         val failRes = SearchProviderResolver.executeStandaloneSearch("scala", scFail)
         assert(failRes.isLeft)
-        assert(failRes.left.exists(e => e.contains("Tool not found") && e.contains("available MCP tools: ping, echo")), s"unexpected error: $failRes")
+        assert(
+          failRes.left.exists(e => e.contains("Tool not found") && e.contains("available MCP tools: ping, echo")),
+          s"unexpected error: $failRes"
+        )
       }
     }
   }

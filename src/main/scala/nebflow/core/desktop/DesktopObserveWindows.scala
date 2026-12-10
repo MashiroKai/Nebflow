@@ -369,8 +369,7 @@ object DesktopObserveWindows:
               val line = reader.readLine()
               if line == null then Left("ISOLATED_CAPTURE_UNAVAILABLE")
               else parseCaptureOutput(line, System.currentTimeMillis())
-            catch
-              case _: Throwable => Left("ISOLATED_CAPTURE_UNAVAILABLE")
+            catch case _: Throwable => Left("ISOLATED_CAPTURE_UNAVAILABLE")
         }
       override def close(): Unit =
         lock.synchronized {

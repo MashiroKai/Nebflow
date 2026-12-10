@@ -132,8 +132,7 @@ private[gateway] object ProjectsRoutes:
                       val resolvedApp: Either[String, ProjectOpenApps.App] =
                         if appId == "custom" || customPath.nonEmpty then
                           ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
-                        else
-                          ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available")
+                        else ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available")
                       resolvedApp match
                         case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                         case Right(app) =>
@@ -192,37 +191,35 @@ private[gateway] object ProjectsRoutes:
                   Json.fromFields(base ++ botFields(pd))
                 }
               Json.obj(
-                "projects" -> projects
-                  .map { p =>
-                    val base = List(
-                      "id" -> ProjectStore.effectiveId(p).asJson,
-                      "name" -> p.name.asJson,
-                      "workspace" -> p.workspace.asJson,
-                      "agentFile" -> p.agentFile.asJson,
-                      "description" -> p.description.asJson,
-                      "createdAt" -> p.createdAt.asJson,
-                      // ui-device-faces 批（2026-10-10 · 设计稿 §6 后端②）：additive
-                      // `origin{device,path}|null`（面C 徽标数据源；键名对齐 project.json
-                      // 的 ProjectOrigin Codec）。老前端忽略未知键零破坏；存量项目（无
-                      // origin 盘面）= 显式 null。
-                      "origin" -> p.origin
-                        .fold(Json.Null)(o => Json.obj("device" -> o.device.asJson, "path" -> o.path.asJson)),
-                      // 台账 #913 ②（2026-10-26）：additive `device` —— workspace 所在
-                      // 设备的**存储值**（"self" = 本机 / 对端 deviceId；判定单点 =
-                      // ProjectStore.effectiveDevice）。显示名由前端按需解析（面板既有
-                      // origin 徽标同域）；老前端忽略未知键零破坏。
-                      "device" -> ProjectStore.effectiveDevice(p).asJson,
-                      // 去主机化批（作者 2026-12-05 11:56 裁定②）：additive `local`
-                      // ——「项目归属本机」的后端单点判据（ProjectStore.isLocalDevice，
-                      // 与 effectiveDevice 同源）。前端只据此决定「在文件浏览器中打开」
-                      // 钮渲不渲染（跨设备项目整枚不渲染）；前端禁自判（`device` 是
-                      // effectiveDevice 归一值，本机项目上面是具体 selfDeviceId，
-                      // 字面看不出本机/对端）。老前端忽略未知键零破坏。
-                      "local" -> ProjectStore.isLocalDevice(p).asJson
-                    )
-                    Json.fromFields(base ++ botFields(p))
-                  }
-                  .asJson,
+                "projects" -> projects.map { p =>
+                  val base = List(
+                    "id" -> ProjectStore.effectiveId(p).asJson,
+                    "name" -> p.name.asJson,
+                    "workspace" -> p.workspace.asJson,
+                    "agentFile" -> p.agentFile.asJson,
+                    "description" -> p.description.asJson,
+                    "createdAt" -> p.createdAt.asJson,
+                    // ui-device-faces 批（2026-10-10 · 设计稿 §6 后端②）：additive
+                    // `origin{device,path}|null`（面C 徽标数据源；键名对齐 project.json
+                    // 的 ProjectOrigin Codec）。老前端忽略未知键零破坏；存量项目（无
+                    // origin 盘面）= 显式 null。
+                    "origin" -> p.origin
+                      .fold(Json.Null)(o => Json.obj("device" -> o.device.asJson, "path" -> o.path.asJson)),
+                    // 台账 #913 ②（2026-10-26）：additive `device` —— workspace 所在
+                    // 设备的**存储值**（"self" = 本机 / 对端 deviceId；判定单点 =
+                    // ProjectStore.effectiveDevice）。显示名由前端按需解析（面板既有
+                    // origin 徽标同域）；老前端忽略未知键零破坏。
+                    "device" -> ProjectStore.effectiveDevice(p).asJson,
+                    // 去主机化批（作者 2026-12-05 11:56 裁定②）：additive `local`
+                    // ——「项目归属本机」的后端单点判据（ProjectStore.isLocalDevice，
+                    // 与 effectiveDevice 同源）。前端只据此决定「在文件浏览器中打开」
+                    // 钮渲不渲染（跨设备项目整枚不渲染）；前端禁自判（`device` 是
+                    // effectiveDevice 归一值，本机项目上面是具体 selfDeviceId，
+                    // 字面看不出本机/对端）。老前端忽略未知键零破坏。
+                    "local" -> ProjectStore.isLocalDevice(p).asJson
+                  )
+                  Json.fromFields(base ++ botFields(p))
+                }.asJson,
                 "unmounted" -> unmountedRows.asJson
               )
             }
@@ -364,17 +361,22 @@ private[gateway] object ProjectsRoutes:
                     val regPath = ws.resolve(s".stand/registry/$worktreeId.json")
                     if !java.nio.file.Files.isRegularFile(regPath) then Left("registered worktree not found")
                     else
-                      val reg = io.circe.parser.parse(java.nio.file.Files.readString(regPath)).toOption.flatMap(_.asObject)
+                      val reg =
+                        io.circe.parser.parse(java.nio.file.Files.readString(regPath)).toOption.flatMap(_.asObject)
                       val task = reg.flatMap(_("task_id")).flatMap(_.asString)
                       if !task.contains(taskId) then Left("task/worktree registration mismatch")
                       else
                         val branch = reg.flatMap(_("branch")).flatMap(_.asString).getOrElse("")
                         val baseFallback = reg.flatMap(_("base_ref")).flatMap(_.asString)
                         DeliveryMergeCoordinator.resolvePolicy(ws, baseFallback).flatMap { policy =>
-                          val source = new ProcessBuilder("git", "-C", ws.toString, "rev-parse", s"refs/heads/$branch^{commit}")
-                            .redirectErrorStream(true)
-                            .start()
-                          val sha = new String(source.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
+                          val source =
+                            new ProcessBuilder("git", "-C", ws.toString, "rev-parse", s"refs/heads/$branch^{commit}")
+                              .redirectErrorStream(true)
+                              .start()
+                          val sha = new String(
+                            source.getInputStream.readAllBytes(),
+                            java.nio.charset.StandardCharsets.UTF_8
+                          ).trim
                           if source.waitFor() != 0 || sha.isEmpty then Left("source branch unavailable")
                           else Right((ws, branch, sha, policy))
                         }
@@ -405,7 +407,14 @@ private[gateway] object ProjectsRoutes:
                                 case Some(sid) => IO.pure(sid)
                                 case None =>
                                   Option(ctx.sharedResources.agentRegistry)
-                                    .map(_.get.map(_.values.find(_.kind == nebflow.actor.AgentKind.Root).map(_.sessionId).getOrElse("main")))
+                                    .map(
+                                      _.get.map(
+                                        _.values
+                                          .find(_.kind == nebflow.actor.AgentKind.Root)
+                                          .map(_.sessionId)
+                                          .getOrElse("main")
+                                      )
+                                    )
                                     .getOrElse(IO.pure("main"))
                               cardPayload = Json.obj(
                                 "type" -> "permission".asJson,
@@ -432,7 +441,14 @@ private[gateway] object ProjectsRoutes:
                                 if approved then
                                   IO.blocking {
                                     val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                                      taskId, worktreeId, name, sha, branch, target, "author", policy.version
+                                      taskId,
+                                      worktreeId,
+                                      name,
+                                      sha,
+                                      branch,
+                                      target,
+                                      "author",
+                                      policy.version
                                     )
                                     DeliveryMergeCoordinator.accept(ws, ev)
                                   }.void
@@ -452,7 +468,14 @@ private[gateway] object ProjectsRoutes:
                       else
                         IO.blocking {
                           val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                            taskId, worktreeId, name, sha, branch, target, "author", policy.version
+                            taskId,
+                            worktreeId,
+                            name,
+                            sha,
+                            branch,
+                            target,
+                            "author",
+                            policy.version
                           )
                           DeliveryMergeCoordinator.accept(ws, ev)
                         }.flatMap { result =>
@@ -503,41 +526,55 @@ private[gateway] object ProjectsRoutes:
                         .filter(_.toString.endsWith(".json"))
                         .toList
                         .flatMap { path =>
-                          io.circe.parser.parse(java.nio.file.Files.readString(path)).toOption.flatMap(_.asObject).map { obj =>
-                            val branch = obj("branch").flatMap(_.asString).getOrElse("")
-                            val state = obj("state").flatMap(_.asString).getOrElse("active")
-                            val worktreeId = obj("wt").flatMap(_.asString).getOrElse(path.getFileName.toString.stripSuffix(".json"))
-                            val policy = DeliveryMergeCoordinator.resolvePolicy(root, obj("base_ref").flatMap(_.asString))
-                            val integration = policy.map(_.integrationLine).getOrElse(obj("base_ref").flatMap(_.asString).getOrElse("main"))
-                            val isProtected = policy.exists(p => DeliveryMergeCoordinator.matchesProtected(integration, p.protectedTargets))
-                            def gitCount(args: List[String]): Option[Int] =
-                              val proc = new ProcessBuilder(("git" :: "-C" :: root.toString :: args)*).redirectErrorStream(true).start()
-                              val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
-                              if proc.waitFor() == 0 then out.toIntOption else None
-                            val ahead =
-                              if branch.nonEmpty then gitCount(List("rev-list", "--count", s"$integration..$branch")).getOrElse(0)
-                              else 0
-                            val behind =
-                              if branch.nonEmpty then gitCount(List("rev-list", "--count", s"$branch..$integration")).getOrElse(0)
-                              else 0
-                            val canMerge =
-                              Set("active", "ready_to_merge", "awaiting_acceptance", "branch_only", "needs_approval").contains(state) &&
-                              branch.nonEmpty && ahead > 0
-                            Json.obj(
-                              "worktreeId" -> worktreeId.asJson,
-                              "taskId" -> obj("task_id").getOrElse(Json.Null),
-                              "branch" -> branch.asJson,
-                              "status" -> state.asJson,
-                              "integrationLine" -> integration.asJson,
-                              "ahead" -> ahead.asJson,
-                              "behind" -> behind.asJson,
-                              "mergeSha" -> obj("merge_commit").getOrElse(Json.Null),
-                              "reason" -> obj("merge_error").getOrElse(Json.Null),
-                              "conflictFiles" -> obj("conflict_files").getOrElse(Json.arr()),
-                              "protected" -> Json.fromBoolean(isProtected),
-                              "canMerge" -> Json.fromBoolean(canMerge),
-                              "history" -> Json.fromValues(historyByWt.getOrElse(worktreeId, Nil))
-                            )
+                          io.circe.parser.parse(java.nio.file.Files.readString(path)).toOption.flatMap(_.asObject).map {
+                            obj =>
+                              val branch = obj("branch").flatMap(_.asString).getOrElse("")
+                              val state = obj("state").flatMap(_.asString).getOrElse("active")
+                              val worktreeId =
+                                obj("wt").flatMap(_.asString).getOrElse(path.getFileName.toString.stripSuffix(".json"))
+                              val policy =
+                                DeliveryMergeCoordinator.resolvePolicy(root, obj("base_ref").flatMap(_.asString))
+                              val integration = policy
+                                .map(_.integrationLine)
+                                .getOrElse(obj("base_ref").flatMap(_.asString).getOrElse("main"))
+                              val isProtected = policy
+                                .exists(p => DeliveryMergeCoordinator.matchesProtected(integration, p.protectedTargets))
+                              def gitCount(args: List[String]): Option[Int] =
+                                val proc = new ProcessBuilder(("git" :: "-C" :: root.toString :: args)*)
+                                  .redirectErrorStream(true)
+                                  .start()
+                                val out = new String(
+                                  proc.getInputStream.readAllBytes(),
+                                  java.nio.charset.StandardCharsets.UTF_8
+                                ).trim
+                                if proc.waitFor() == 0 then out.toIntOption else None
+                              val ahead =
+                                if branch.nonEmpty then
+                                  gitCount(List("rev-list", "--count", s"$integration..$branch")).getOrElse(0)
+                                else 0
+                              val behind =
+                                if branch.nonEmpty then
+                                  gitCount(List("rev-list", "--count", s"$branch..$integration")).getOrElse(0)
+                                else 0
+                              val canMerge =
+                                Set("active", "ready_to_merge", "awaiting_acceptance", "branch_only", "needs_approval")
+                                  .contains(state) &&
+                                  branch.nonEmpty && ahead > 0
+                              Json.obj(
+                                "worktreeId" -> worktreeId.asJson,
+                                "taskId" -> obj("task_id").getOrElse(Json.Null),
+                                "branch" -> branch.asJson,
+                                "status" -> state.asJson,
+                                "integrationLine" -> integration.asJson,
+                                "ahead" -> ahead.asJson,
+                                "behind" -> behind.asJson,
+                                "mergeSha" -> obj("merge_commit").getOrElse(Json.Null),
+                                "reason" -> obj("merge_error").getOrElse(Json.Null),
+                                "conflictFiles" -> obj("conflict_files").getOrElse(Json.arr()),
+                                "protected" -> Json.fromBoolean(isProtected),
+                                "canMerge" -> Json.fromBoolean(canMerge),
+                                "history" -> Json.fromValues(historyByWt.getOrElse(worktreeId, Nil))
+                              )
                           }
                         }
                     finally stream.close()
@@ -556,7 +593,8 @@ private[gateway] object ProjectsRoutes:
             val sourceBranch = body.hcursor.get[String]("sourceBranch").getOrElse("").trim
             val sourceSha = body.hcursor.get[String]("sourceSha").getOrElse("").trim
             val specId = body.hcursor.get[String]("specId").getOrElse("GIT-HANDOFF-01").trim
-            val idempotencyKey = body.hcursor.get[String]("idempotencyKey").getOrElse(s"$taskId:$worktreeId:$sourceSha").trim
+            val idempotencyKey =
+              body.hcursor.get[String]("idempotencyKey").getOrElse(s"$taskId:$worktreeId:$sourceSha").trim
             val originDevice = body.hcursor.get[String]("originDevice").getOrElse("local").trim
             val noteOpt = body.hcursor.get[String]("note").toOption.map(_.trim).filter(_.nonEmpty)
             if taskId.isEmpty || worktreeId.isEmpty || sourceBranch.isEmpty || sourceSha.isEmpty then
@@ -580,7 +618,8 @@ private[gateway] object ProjectsRoutes:
                       sourceBranch = sourceBranch,
                       sourceSha = sourceSha,
                       specId = specId,
-                      constraints = List(ChangeQueueModels.ConstraintAssertion(specId, s"$specId-default", s"spec:$specId")),
+                      constraints =
+                        List(ChangeQueueModels.ConstraintAssertion(specId, s"$specId-default", s"spec:$specId")),
                       idempotencyKey = idempotencyKey,
                       note = noteOpt
                     )
@@ -657,7 +696,14 @@ private[gateway] object ProjectsRoutes:
                 ChangeAcceptanceEngine.cancelChange(ws, changeId)
               }.flatMap {
                 case Left(err) => Conflict(Json.obj("error" -> err.asJson))
-                case Right(ch) => Ok(Json.obj("changeId" -> ch.changeId.asJson, "status" -> ch.status.value.asJson, "reasonCode" -> ch.reasonCode.asJson))
+                case Right(ch) =>
+                  Ok(
+                    Json.obj(
+                      "changeId" -> ch.changeId.asJson,
+                      "status" -> ch.status.value.asJson,
+                      "reasonCode" -> ch.reasonCode.asJson
+                    )
+                  )
               }
           }
         }
@@ -678,13 +724,30 @@ private[gateway] object ProjectsRoutes:
                     case Some(st) if !st.allowedActions.contains("approve") =>
                       Left(("APPROVAL_NOT_ALLOWED", s"Action approve is not allowed in status ${st.status}"))
                     case Some(st) =>
-                      val candidateSha = body.hcursor.get[String]("candidateSha").toOption.map(_.trim).filter(_.nonEmpty)
+                      val candidateSha = body.hcursor
+                        .get[String]("candidateSha")
+                        .toOption
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
                         .getOrElse(st.candidateSha.getOrElse(st.sourceSha))
-                      val policyVersion = body.hcursor.get[Int]("policyVersion").toOption
-                        .orElse(st.policyVersion).getOrElse(1)
-                      val approvedBy = body.hcursor.get[String]("approvedBy").toOption.map(_.trim).filter(_.nonEmpty)
+                      val policyVersion = body.hcursor
+                        .get[Int]("policyVersion")
+                        .toOption
+                        .orElse(st.policyVersion)
+                        .getOrElse(1)
+                      val approvedBy = body.hcursor
+                        .get[String]("approvedBy")
+                        .toOption
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
                         .getOrElse("operator")
-                      ChangeAcceptanceEngine.approveCandidate(ws, changeId, candidateSha, policyVersion, approvedBy) match
+                      ChangeAcceptanceEngine.approveCandidate(
+                        ws,
+                        changeId,
+                        candidateSha,
+                        policyVersion,
+                        approvedBy
+                      ) match
                         case Left(err) => Left(("CONFLICT", err))
                         case Right(_) => Right(ChangeAcceptanceEngine.statusOf(ws, changeId))
                 }.flatMap {
@@ -1132,8 +1195,7 @@ private[gateway] object ProjectsRoutes:
     else if lower.contains("not found") || lower.contains("no peer devices discovered") ||
       lower.contains("offline") || lower.contains("unreachable") || lower.contains("timed out") ||
       lower.contains("connect") || (lower.contains("relay") && lower.contains("not connected"))
-    then
-      (Status.ServiceUnavailable, "device-offline", s"远端设备 '$targetDevice' 当前离线或不可达：$m")
+    then (Status.ServiceUnavailable, "device-offline", s"远端设备 '$targetDevice' 当前离线或不可达：$m")
     else (Status.BadGateway, "peer-failed", s"远端设备 '$targetDevice' Git 图查询失败：$m")
 
   private[gateway] def remoteGitGraphWith(

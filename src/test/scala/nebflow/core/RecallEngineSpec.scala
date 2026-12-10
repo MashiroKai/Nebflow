@@ -429,7 +429,9 @@ class RecallEngineSpec extends FunSuite:
     val count = new java.util.concurrent.atomic.AtomicInteger(0)
     val debounce = scala.concurrent.duration.FiniteDuration(100, TimeUnit.MILLISECONDS)
     (1 to 10).foreach { _ =>
-      MemoryRecallDaemon.notifySessionChangedWith("deb-sid-0001", debounce)(_ => count.incrementAndGet()).unsafeRunSync()
+      MemoryRecallDaemon
+        .notifySessionChangedWith("deb-sid-0001", debounce)(_ => count.incrementAndGet())
+        .unsafeRunSync()
     }
     Thread.sleep(300L)
     assertEquals(count.get(), 1)

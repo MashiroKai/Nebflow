@@ -82,8 +82,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       )
     } { port =>
       // Test-only gate allowing loopback for local HttpServer
-      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        Right((uri, "example.test", List(InetAddress.getLoopbackAddress)))
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "example.test", List(InetAddress.getLoopbackAddress)))
       val svc = new LinkUnfurlService.Instance(gate = testGate)
       val url = s"http://example.test:$port/post/1"
 
@@ -109,10 +109,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       ex.close()
     } { port =>
       val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        if uri.getHost == "public.example" then
-          Right((uri, "public.example", List(InetAddress.getLoopbackAddress)))
-        else
-          ExternalOpenPolicy.gateUrl(uri.toString)
+        if uri.getHost == "public.example" then Right((uri, "public.example", List(InetAddress.getLoopbackAddress)))
+        else ExternalOpenPolicy.gateUrl(uri.toString)
       val svc = new LinkUnfurlService.Instance(gate = testGate)
       val url = s"http://public.example:$port/redirect"
       val res = svc.unfurl(url).unsafeRunSync()
@@ -125,8 +123,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
     withLocalServer { ex =>
       sendHtml(ex, 404, "<html><head><title>Not Found</title></head></html>")
     } { port =>
-      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        Right((uri, "example.test", List(InetAddress.getLoopbackAddress)))
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "example.test", List(InetAddress.getLoopbackAddress)))
       val svc = new LinkUnfurlService.Instance(gate = testGate)
       val url = s"http://example.test:$port/missing"
       val res = svc.unfurl(url).unsafeRunSync()
@@ -142,13 +140,11 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
   test("unfurl falls back to Google S2 favicon when site has no <link> icon and /favicon.ico 404s"):
     withLocalServer { ex =>
       val path = ex.getRequestURI.getPath
-      if path == "/favicon.ico" then
-        sendHtml(ex, 404, "not found")
-      else
-        sendHtml(ex, 200, "<html><head><title>No Icon Site</title></head><body>ok</body></html>")
+      if path == "/favicon.ico" then sendHtml(ex, 404, "not found")
+      else sendHtml(ex, 200, "<html><head><title>No Icon Site</title></head><body>ok</body></html>")
     } { port =>
-      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        Right((uri, "noicon.example", List(InetAddress.getLoopbackAddress)))
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "noicon.example", List(InetAddress.getLoopbackAddress)))
       val svc = new LinkUnfurlService.Instance(gate = testGate)
       val res = svc.unfurl(s"http://noicon.example:$port/page").unsafeRunSync()
       assertEquals(res.status, LinkUnfurlService.StatusOk)
@@ -222,8 +218,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
         ex.getResponseBody.write(icoBytes)
         ex.getResponseBody.close()
     } { port =>
-      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
       val proxy = new LinkImgProxyService.Instance(gate = testGate)
 
       val url = s"http://img.example:$port/favicon.ico"
@@ -251,16 +247,14 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
     withLocalServer { ex =>
       hits.incrementAndGet()
       val path = ex.getRequestURI.getPath
-      if path == "/html" then
-        sendHtml(ex, 200, "<html><body>not an image</body></html>")
+      if path == "/html" then sendHtml(ex, 200, "<html><body>not an image</body></html>")
       else if path == "/huge.png" then
         val huge = new Array[Byte](LinkImgProxyService.MaxImageBytes + 1024)
         ex.getResponseHeaders.set("Content-Type", "image/png")
         ex.sendResponseHeaders(200, huge.length.toLong)
         ex.getResponseBody.write(huge)
         ex.getResponseBody.close()
-      else
-        sendHtml(ex, 404, "missing")
+      else sendHtml(ex, 404, "missing")
     } { port =>
       // 1. SSRF guard with default production gate
       val prodProxy = new LinkImgProxyService.Instance()
@@ -272,8 +266,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
         case other => fail(s"expected Miss for SSRF, got $other")
 
       // 2. Non-image content-type, >2MB, and negative cache
-      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
-        Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
       val proxy = new LinkImgProxyService.Instance(gate = testGate)
 
       val htmlRes = proxy.fetchImage(s"http://img.example:$port/html").unsafeRunSync()

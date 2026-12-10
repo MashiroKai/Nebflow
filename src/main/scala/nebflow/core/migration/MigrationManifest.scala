@@ -1,7 +1,8 @@
 package nebflow.core.migration
 
-import io.circe.{Decoder, Encoder}
 import io.circe.generic.semiauto.*
+import io.circe.{Decoder, Encoder}
+
 import java.security.MessageDigest
 
 object MigrationManifest:

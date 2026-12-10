@@ -1,10 +1,11 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.project
 
-import ChangeQueueModels.*
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.delegate.DelegateRegistry
+import nebflow.core.project.ChangeQueueModels.*
 import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
@@ -12,6 +13,7 @@ import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
+
 import scala.util.Try
 
 object ChangeAcceptanceEngine:

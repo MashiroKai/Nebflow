@@ -243,7 +243,10 @@ class AvatarProxyRouteSpec extends CatsEffectSuite:
           resp = opt.getOrElse(fail("route fell through"))
           _ = assertEquals(resp.status, Status.Ok)
           body <- resp.as[Json]
-          _ = assertEquals(body.hcursor.downField("device").downField("avatarUrl").as[Option[String]], Right(Some(picUrl)))
+          _ = assertEquals(
+            body.hcursor.downField("device").downField("avatarUrl").as[Option[String]],
+            Right(Some(picUrl))
+          )
           healed <- ms.identity
           _ = assertEquals(healed.avatarUrl, Some(picUrl))
         yield ()

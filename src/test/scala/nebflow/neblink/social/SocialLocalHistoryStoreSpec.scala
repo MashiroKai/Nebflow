@@ -17,7 +17,9 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
     try test(tmp)
     finally os.remove.all(tmp)
 
-  test("SLH-SCN-001 & 002: message is durable in social.db before ackProcessed fires and redelivery merges idempotently"):
+  test(
+    "SLH-SCN-001 & 002: message is durable in social.db before ackProcessed fires and redelivery merges idempotently"
+  ):
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       val ackOrder = scala.collection.mutable.ListBuffer.empty[String]
@@ -31,7 +33,11 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
         createdAt = 1700000041000L
       )
       val fakeClient = new NeblinkClient(cfg, serverPort = 1):
-        override def listMessages(conversationId: String, after: Long, limit: Int): IO[Either[String, List[MessageSummary]]] =
+        override def listMessages(
+          conversationId: String,
+          after: Long,
+          limit: Int
+        ): IO[Either[String, List[MessageSummary]]] =
           IO.pure(Right(List(msg)))
 
       clientRef.set(Some(fakeClient)).unsafeRunSync()
@@ -127,13 +133,15 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       assertEquals(msgs.map(_.body), List("quarterly planning item 30"))
 
       // Offline friend search (all 30 hits returned, no 24-conv truncation)
-      val friendRes = fs.searchSocialByScope("quarterly planning", "friend").unsafeRunSync().getOrElse(fail("friend search failed"))
+      val friendRes =
+        fs.searchSocialByScope("quarterly planning", "friend").unsafeRunSync().getOrElse(fail("friend search failed"))
       assertEquals(friendRes.hits.size, 30)
       assert(!friendRes.truncated)
       assert(!friendRes.failed)
 
       // Offline group search
-      val groupRes = fs.searchSocialByScope("quarterly planning", "group").unsafeRunSync().getOrElse(fail("group search failed"))
+      val groupRes =
+        fs.searchSocialByScope("quarterly planning", "group").unsafeRunSync().getOrElse(fail("group search failed"))
       assertEquals(groupRes.hits.size, 1)
       assertEquals(groupRes.hits.head.sourceName, "Engineering Group")
     }
@@ -159,7 +167,9 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       assert(searchRes.left.exists(_.contains("SOCIAL_STORE_CORRUPT")))
     }
 
-  test("SLH-SCN-009, 010, 011: harvest ingests retained history, resumes from harvested_upto, and no-ops against purged server"):
+  test(
+    "SLH-SCN-009, 010, 011: harvest ingests retained history, resumes from harvested_upto, and no-ops against purged server"
+  ):
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       val harvester = new SocialHistoryHarvester(store, pageSize = 2, maxPagesPerRun = 100, pageDelay = Duration.Zero)
@@ -171,11 +181,17 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       val fetchInterrupted: (String, Long, Int) => IO[Either[String, List[MessageSummary]]] = (_, after, _) =>
         fetchedAfters += after
         if after == 0L then
-          IO.pure(Right(List(MessageSummary(1L, "u-h", "text", "p1-a", 100L), MessageSummary(2L, "u-h", "text", "p1-b", 200L))))
-        else
-          cancelRef.set(true) *> IO.pure(Left("interrupted"))
+          IO.pure(
+            Right(
+              List(MessageSummary(1L, "u-h", "text", "p1-a", 100L), MessageSummary(2L, "u-h", "text", "p1-b", 200L))
+            )
+          )
+        else cancelRef.set(true) *> IO.pure(Left("interrupted"))
 
-      val res1 = harvester.harvestAll(List(target), fetchInterrupted, cancelRef).unsafeRunSync().getOrElse(fail("harvest1 failed"))
+      val res1 = harvester
+        .harvestAll(List(target), fetchInterrupted, cancelRef)
+        .unsafeRunSync()
+        .getOrElse(fail("harvest1 failed"))
       assert(res1.cancelled)
       val dsMid = store.getDeliveryState("conv-h").unsafeRunSync().toOption.flatten.get
       assertEquals(dsMid.harvestedUpto, 2L)
@@ -189,7 +205,8 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
         if after == 2L then IO.pure(Right(List(MessageSummary(3L, "u-h", "text", "p2-a", 300L))))
         else IO.pure(Right(Nil))
 
-      val res2 = harvester.harvestAll(List(target), fetchResume, cancelRef).unsafeRunSync().getOrElse(fail("harvest2 failed"))
+      val res2 =
+        harvester.harvestAll(List(target), fetchResume, cancelRef).unsafeRunSync().getOrElse(fail("harvest2 failed"))
       assert(res2.completed)
       assert(!res2.cancelled)
       assertEquals(fetchedAfters.toList, List(2L))
@@ -197,7 +214,8 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
 
       // Subsequent run is a no-op (zero fetches)
       fetchedAfters.clear()
-      val res3 = harvester.harvestAll(List(target), fetchResume, cancelRef).unsafeRunSync().getOrElse(fail("harvest3 failed"))
+      val res3 =
+        harvester.harvestAll(List(target), fetchResume, cancelRef).unsafeRunSync().getOrElse(fail("harvest3 failed"))
       assert(res3.completed)
       assertEquals(fetchedAfters.toList, Nil)
 
@@ -220,7 +238,13 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       val mediaDir = SocialHistoryStore.mediaDirOf(root)
       val payload = "hello-binary-attachment".getBytes("UTF-8")
       val sha = SocialMediaMirror.sha256Hex(payload)
-      val attOk = AttachmentSummary(id = "att-ok", name = "notes.txt", size = payload.length.toLong, sha256 = sha, state = "ready")
+      val attOk = AttachmentSummary(
+        id = "att-ok",
+        name = "notes.txt",
+        size = payload.length.toLong,
+        sha256 = sha,
+        state = "ready"
+      )
 
       val okOutcome = SocialMediaMirror
         .mirrorAttachment(
@@ -243,7 +267,12 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       // Expired (410) -> visible placeholder
       val attExp = AttachmentSummary(id = "att-exp", name = "gone.bin", size = 10L, sha256 = sha, state = "ready")
       val expOutcome = SocialMediaMirror
-        .mirrorAttachment(mediaDir, "conv-1", attExp, _ => IO.pure(Right(AttachmentFetch(410, Array.emptyByteArray, None, None))))
+        .mirrorAttachment(
+          mediaDir,
+          "conv-1",
+          attExp,
+          _ => IO.pure(Right(AttachmentFetch(410, Array.emptyByteArray, None, None)))
+        )
         .unsafeRunSync()
       assertEquals(expOutcome, MirrorOutcome.Placeholder("attachment_expired"))
 
@@ -258,11 +287,13 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
         .unsafeRunSync()
       badOutcome match
         case MirrorOutcome.Placeholder(reason) => assert(reason.startsWith("sha256_mismatch"))
-        case other                             => fail(s"Expected Placeholder, got $other")
+        case other => fail(s"Expected Placeholder, got $other")
       assert(!os.exists(SocialMediaMirror.targetPath(mediaDir, "conv-1", "att-exp", "gone.bin")))
     }
 
-  test("SLH-SCN-017 & 018: budget eviction preserves un-acked floor, backup VACUUM INTO works, and corrupt DB quarantines at boot"):
+  test(
+    "SLH-SCN-017 & 018: budget eviction preserves un-acked floor, backup VACUUM INTO works, and corrupt DB quarantines at boot"
+  ):
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       val bigBody = "x" * 2048
@@ -270,7 +301,10 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       store.upsertMessages("conv-evict", "friend", "u-a", "Alice", msgs).unsafeRunSync()
 
       // Protect message_id >= 35 as un-acked floor
-      val deleted = store.evictToBudget(budgetBytes = 4096L, unackedFloorByConv = Map("conv-evict" -> 35L), batchSizePerConv = 10).unsafeRunSync().getOrElse(fail("evict failed"))
+      val deleted = store
+        .evictToBudget(budgetBytes = 4096L, unackedFloorByConv = Map("conv-evict" -> 35L), batchSizePerConv = 10)
+        .unsafeRunSync()
+        .getOrElse(fail("evict failed"))
       assert(deleted > 0)
       val remaining = store.listMessages("conv-evict", 0L, 100).unsafeRunSync().getOrElse(Nil)
       assert(remaining.exists(_.id >= 35L))
@@ -289,15 +323,32 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       val quarantined = os.list(SocialHistoryStore.dbDirOf(root)).filter(_.last.contains(".corrupt-"))
       assert(quarantined.nonEmpty)
       // Live write after recovery succeeds
-      assert(store.upsertMessages("conv-live", "friend", "u-a", "Alice", List(MessageSummary(1L, "u-a", "text", "after-recovery", 9999L))).unsafeRunSync().isRight)
+      assert(
+        store
+          .upsertMessages(
+            "conv-live",
+            "friend",
+            "u-a",
+            "Alice",
+            List(MessageSummary(1L, "u-a", "text", "after-recovery", 9999L))
+          )
+          .unsafeRunSync()
+          .isRight
+      )
     }
 
-  test("SLH-SCN-019 & 020: offline roster fallback renders with remarks and server refresh overwrites disbanded groups"):
+  test(
+    "SLH-SCN-019 & 020: offline roster fallback renders with remarks and server refresh overwrites disbanded groups"
+  ):
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       store.saveRosterFriends(List(FriendSummary("u-1", "alice", "Alice"))).unsafeRunSync()
-      store.saveRosterGroups(List(GroupSummary("g-1", "Alpha"), GroupSummary("g-disbanded", "Old Group"))).unsafeRunSync()
-      store.upsertMessages("conv-1", "friend", "u-1", "Alice", List(MessageSummary(1L, "u-1", "text", "hi", 1000L))).unsafeRunSync()
+      store
+        .saveRosterGroups(List(GroupSummary("g-1", "Alpha"), GroupSummary("g-disbanded", "Old Group")))
+        .unsafeRunSync()
+      store
+        .upsertMessages("conv-1", "friend", "u-1", "Alice", List(MessageSummary(1L, "u-1", "text", "hi", 1000L)))
+        .unsafeRunSync()
 
       val clientRef = Ref.unsafe[IO, Option[NeblinkClient]](None)
       val remarks = Ref.unsafe[IO, Map[String, String]](Map("u-1" -> "Bestie Alice"))

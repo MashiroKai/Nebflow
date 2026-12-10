@@ -480,7 +480,7 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
       for
         _ <- store.createSession("Continuous Paging")
         _ <- store.appendUiMessages(sid, msgs)
-        collected <- {
+        collected <-
           def loop(before: Option[Int], acc: List[UiMessage], steps: Int): IO[(List[UiMessage], Int)] =
             assert(steps < 50, "Pagination loop exceeded safety bound")
             store.getHistoryPage(sid, limit = 25, beforeIndex = before, maxBytes = Some(30 * 1024)).flatMap {
@@ -492,7 +492,6 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
                 else IO.pure((nextAcc, offset))
             }
           loop(None, Nil, 0)
-        }
       yield
         val (allCollected, finalOffset) = collected
         assertEquals(finalOffset, 0)

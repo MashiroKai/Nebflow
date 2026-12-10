@@ -33,8 +33,7 @@ object GitGraphAction:
     if wsRaw.isEmpty then IO.pure(Left("GitGraph requires a non-empty 'workspace' parameter"))
     else
       val expanded = PathUtil.expandTilde(wsRaw)
-      if !PathUtil.isAbsolute(expanded) then
-        IO.pure(Left("GitGraph requires an absolute 'workspace' parameter"))
+      if !PathUtil.isAbsolute(expanded) then IO.pure(Left("GitGraph requires an absolute 'workspace' parameter"))
       else
         val wsPath = os.Path(expanded)
         EgressWhitelist.checkBrowseAccess(wsPath).flatMap {

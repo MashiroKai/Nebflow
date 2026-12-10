@@ -186,10 +186,12 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           // Probe calls the helper directly; real creation write ports remain unwired.
           writeResult <- recoveryWriteResults.take.timeout(60.seconds)
           _ = assert(writeResult.isLeft, s"replayed input must trigger real write-port clarification: $writeResult")
-          _ = {
+          _ =
             val msg = writeResult.swap.toOption.get.message
-            assert(msg.toLowerCase.contains("clarif") || msg.contains("待办已转为纯面向人管理"), s"unexpected write-port error: $msg")
-          }
+            assert(
+              msg.toLowerCase.contains("clarif") || msg.contains("待办已转为纯面向人管理"),
+              s"unexpected write-port error: $msg"
+            )
           _ <- overrideCall.set(Some(false))
         yield ())
       yield ()

@@ -1,17 +1,20 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.migration
 
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
-import nebflow.core.{AtomicJson, CredentialFileAcl, RecallEngine}
 import nebflow.core.migration.MigrationManifest.*
 import nebflow.core.project.ProjectOrigin
 import nebflow.core.root.{AccountRoot, RootLadder, RootLayer}
+import nebflow.core.{AtomicJson, CredentialFileAcl, RecallEngine}
 import nebflow.shared.NebflowLogger
+
 import java.nio.file.{Files, StandardCopyOption}
-import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneId}
 import java.util.Arrays
+
 import scala.collection.mutable.ListBuffer
 
 /**
@@ -115,7 +118,9 @@ object HostMigrationApply:
         val manifest = decode[Manifest](os.read(manifestPath)) match
           case Right(m) => m
           case Left(e) =>
-            return Left(VerifyFailure("INVALID_BUNDLE", s"该文件不是有效的 Stand 数据包格式（$ManifestFileName 解析失败：${e.getMessage}）"))
+            return Left(
+              VerifyFailure("INVALID_BUNDLE", s"该文件不是有效的 Stand 数据包格式（$ManifestFileName 解析失败：${e.getMessage}）")
+            )
 
         if manifest.formatVersion != FormatVersion then
           return Left(
@@ -789,9 +794,7 @@ object HostMigrationApply:
     norm.startsWith("accounts/") ||
     norm.startsWith("pending-claim/")
 
-  /**
-   * 检测本机 dataRoot 是否为「真·空数据」（仅空骨架或刚初始化的机器/运行时文件不算有数据）。
-   */
+  /** 检测本机 dataRoot 是否为「真·空数据」（仅空骨架或刚初始化的机器/运行时文件不算有数据）。 */
   def inspectLocalDataState(dataRoot: os.Path): LocalDataState =
     if !os.isDir(dataRoot) then LocalDataState(isEmpty = true, summary = Nil)
     else
@@ -801,8 +804,7 @@ object HostMigrationApply:
         val d = dataRoot / sub
         if !os.isDir(d) then 0
         else
-          try
-            os.walk(d).count(p => os.isFile(p) && !p.last.endsWith(".lock") && filterFn(p))
+          try os.walk(d).count(p => os.isFile(p) && !p.last.endsWith(".lock") && filterFn(p))
           catch case _: Throwable => 0
 
       val sessionFiles = countFilesInDir(
@@ -870,9 +872,7 @@ object HostMigrationApply:
 
       LocalDataState(isEmpty = summary.isEmpty, summary = summary.toList)
 
-  /**
-   * 完整备份当前本地数据至独立带时间戳的安全目录，并在返回前校验备份完整性。
-   */
+  /** 完整备份当前本地数据至独立带时间戳的安全目录，并在返回前校验备份完整性。 */
   def backupLocalData(dataRoot: os.Path): Either[String, os.Path] =
     if !os.isDir(dataRoot) then Left(s"数据目录不存在: $dataRoot")
     else

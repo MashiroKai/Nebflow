@@ -125,7 +125,9 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(plain.contains("生成"))
     assert(plain.contains("归档"))
 
-  test("link layer downgrade: inline bare URL -> [title](url), standalone URL -> title + link line, Sources -> markdown list"):
+  test(
+    "link layer downgrade: inline bare URL -> [title](url), standalone URL -> title + link line, Sources -> markdown list"
+  ):
     val md =
       """刚看了 https://xiaohu.ai/article/chatgpt-intelligent-ui 这篇文章。
         |

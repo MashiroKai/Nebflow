@@ -164,7 +164,8 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
 
   test("运行 pin 保持仅新派发语义：已开始运行的会话继续使用冻结模型") {
     val runPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("b/m1"), Nil)), "run-1", 123L)
-    val (composed, hits) = ModelDecision.composeAgentModel(None, None, Some(AgentModelConfig(Some("a/m1"), Nil)), None, Some(runPin))
+    val (composed, hits) =
+      ModelDecision.composeAgentModel(None, None, Some(AgentModelConfig(Some("a/m1"), Nil)), None, Some(runPin))
     assertEquals(composed, runPin.model)
     assert(hits.exists(_.detail.contains("slot run pin")))
   }

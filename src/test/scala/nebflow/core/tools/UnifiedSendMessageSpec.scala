@@ -75,7 +75,7 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
       .call(JsonObject("to" -> "bot:Alpha".asJson, "message" -> "hi".asJson), ctx)
       .map {
         case Left(err) => assert(err.message.contains("HANDOFF_TO_BOT_FORBIDDEN"), err.message)
-        case Right(v)  => fail(s"expected forbidden, got $v")
+        case Right(v) => fail(s"expected forbidden, got $v")
       }
 
   test("forced seal: SendMessage(to=bot:...) is NOT blocked by FRIENDS_SEALED"):
@@ -85,7 +85,10 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
         .call(JsonObject("to" -> "bot:NonExistentBot999".asJson, "message" -> "hi".asJson), ctx)
         .map {
           case Left(err) =>
-            assert(!err.message.contains(FriendMessageTool.ErrFriendsSealed), s"bot: must not be sealed, got: ${err.message}")
+            assert(
+              !err.message.contains(FriendMessageTool.ErrFriendsSealed),
+              s"bot: must not be sealed, got: ${err.message}"
+            )
             assert(err.message.contains("TARGET_BOT_NOT_FOUND"), s"expected TARGET_BOT_NOT_FOUND, got: ${err.message}")
           case Right(v) => fail(s"expected TARGET_BOT_NOT_FOUND, got $v")
         }

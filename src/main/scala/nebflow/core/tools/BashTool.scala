@@ -697,12 +697,15 @@ Git safety:
     val sandboxBoundWt = sandboxOpt
       .map(_.root.toString)
       .filter(r =>
-        bindingLocalRoot.exists(br =>
-          r != br && r.replace('\\', '/').startsWith(br.replace('\\', '/') + "/.stand/worktrees/")
-        )
+        bindingLocalRoot
+          .exists(br => r != br && r.replace('\\', '/').startsWith(br.replace('\\', '/') + "/.stand/worktrees/"))
       )
     val sessionInitialDir =
-      ctx.sessionCwd.orElse(delegateBoundWt).orElse(sandboxBoundWt).orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))
+      ctx.sessionCwd
+        .orElse(delegateBoundWt)
+        .orElse(sandboxBoundWt)
+        .orElse(bindingLocalRoot)
+        .orElse(sandboxOpt.map(_.root.toString))
     // Secrets-consumption batch (2026-10-01): the C-case allowlist, resolved
     // for THIS agent. Empty allowlist (the default) => `Map.empty` => the
     // session's command environments are byte-identical to the pre-batch

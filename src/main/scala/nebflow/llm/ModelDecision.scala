@@ -197,7 +197,8 @@ object ModelDecision:
     if pin.exists(_.ruleAssigned) then (pin.map(_.toAgentModelConfig), List(Hit("compose", "rule dispatch pin")))
     else
       slotPin match
-        case Some(snapshot) if snapshot.running => (snapshot.model, List(Hit("compose", s"slot run pin ${snapshot.slot}")))
+        case Some(snapshot) if snapshot.running =>
+          (snapshot.model, List(Hit("compose", s"slot run pin ${snapshot.slot}")))
         case Some(_) =>
           ModelRoles.slotChainOf(sessionId, delegateMode) match
             case Some(slotChain) => (Some(slotChain), List(Hit("compose", "slot chain (new run)")))
@@ -274,7 +275,8 @@ object ModelDecision:
     ctx: RequestCtx,
     base: Option[AgentModelConfig]
   ): IO[Decision] =
-    val (composed, composeHits) = composeAgentModel(ctx.sessionId, ctx.delegateMode, base, ctx.pinnedChain, ctx.slotModelPin)
+    val (composed, composeHits) =
+      composeAgentModel(ctx.sessionId, ctx.delegateMode, base, ctx.pinnedChain, ctx.slotModelPin)
     candidatesOf(registry, composed).map { cs0 =>
       val (cs, ruleHits) = applyRulesNow(ctx, "main-chat", cs0)
       val candHits = cs.zipWithIndex.map { case (c, i) =>

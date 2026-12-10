@@ -6,10 +6,10 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.neblink.core.DeviceIdentity
 import nebflow.shared.{CrossDeviceCacheConfig, NebflowLogger}
-import org.http4s.dsl.io.*
-import org.http4s.{Header, HttpRoutes, MediaType, Request, Response, Status}
 import org.http4s.circe.*
+import org.http4s.dsl.io.*
 import org.http4s.headers.`Content-Type`
+import org.http4s.{Header, HttpRoutes, MediaType, Request, Response, Status}
 import org.typelevel.ci.CIString
 
 import java.nio.charset.StandardCharsets
@@ -113,13 +113,15 @@ final class LocalPrivateCacheRoutes(
   private def issueGrant(origin: String, accountSub: String, ttlMs: Long = 5L * 60 * 1000): (String, Long) =
     val exp = System.currentTimeMillis() + ttlMs
     val epoch = currentEpoch(accountSub)
-    val json = Json.obj(
-      "b" -> bDeviceId.asJson,
-      "o" -> (HealthRoutes.canonicalOrigin(origin).getOrElse(origin)).asJson,
-      "a" -> accountSub.asJson,
-      "e" -> epoch.asJson,
-      "x" -> exp.asJson
-    ).noSpaces
+    val json = Json
+      .obj(
+        "b" -> bDeviceId.asJson,
+        "o" -> (HealthRoutes.canonicalOrigin(origin).getOrElse(origin)).asJson,
+        "a" -> accountSub.asJson,
+        "e" -> epoch.asJson,
+        "x" -> exp.asJson
+      )
+      .noSpaces
     val pB64 = Base64.getUrlEncoder.withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8))
     val sig = signPayload(pB64)
     (s"$pB64.$sig", exp)
@@ -177,8 +179,7 @@ final class LocalPrivateCacheRoutes(
   private def pruneConsumedCapabilities(now: Long): Unit =
     if consumedCapabilities.size() > 512 then
       val it = consumedCapabilities.entrySet().iterator()
-      while it.hasNext do
-        if it.next().getValue.longValue() < now then it.remove()
+      while it.hasNext do if it.next().getValue.longValue() < now then it.remove()
 
   private def verifyCapabilityWithAuthority(
     authorityOrigin: String,
@@ -226,7 +227,8 @@ final class LocalPrivateCacheRoutes(
           .header("Content-Type", "application/json")
           .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
         extraHeaders.foreach { case (k, v) => builder.header(k, v) }
-        val resp = httpClient.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+        val resp =
+          httpClient.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
         val status = resp.statusCode()
         if status >= 500 then Left("authority-unreachable")
         else if status != 200 then
@@ -270,8 +272,7 @@ final class LocalPrivateCacheRoutes(
       admitLoopback(req, cfg) match
         case Left(reason) => forbidden(reason)
         case Right(origin) =>
-          if !cfg.privateFileCacheEnabled && !cfg.messageCacheEnabled then
-            forbidden("cache-disabled", Some(origin))
+          if !cfg.privateFileCacheEnabled && !cfg.messageCacheEnabled then forbidden("cache-disabled", Some(origin))
           else
             Ok(
               Json.obj(
@@ -287,8 +288,7 @@ final class LocalPrivateCacheRoutes(
       admitLoopback(req, cfg) match
         case Left(reason) => forbidden(reason)
         case Right(origin) =>
-          if !cfg.privateFileCacheEnabled && !cfg.messageCacheEnabled then
-            forbidden("cache-disabled", Some(origin))
+          if !cfg.privateFileCacheEnabled && !cfg.messageCacheEnabled then forbidden("cache-disabled", Some(origin))
           else
             req.as[Json].attempt.flatMap {
               case Left(_) => BadRequest("malformed json").map(withCors(origin, _))
@@ -306,8 +306,7 @@ final class LocalPrivateCacheRoutes(
                   else
                     val now = System.currentTimeMillis()
                     pruneConsumedCapabilities(now)
-                    if consumedCapabilities.containsKey(cap) then
-                      forbidden("capability-replayed", Some(origin))
+                    if consumedCapabilities.containsKey(cap) then forbidden("capability-replayed", Some(origin))
                     else
                       val canonOrigin = HealthRoutes.canonicalOrigin(origin).getOrElse(origin)
                       val authIdOpt = c.downField("authorityId").as[String].toOption.map(_.trim).filter(_.nonEmpty)

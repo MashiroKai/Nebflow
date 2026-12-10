@@ -376,7 +376,9 @@ class WebSearchWiringSpec extends CatsEffectSuite:
 
   // ── 4. Resident Bots (existing & newly created) get WebSearch & WebFetch ─
 
-  test("resident Bot (existing & newly created, plugins=Nil) receives WebSearch/WebFetch wire tools and executes WebSearch") {
+  test(
+    "resident Bot (existing & newly created, plugins=Nil) receives WebSearch/WebFetch wire tools and executes WebSearch"
+  ) {
     val system = ActorSystem("ws-resident-bot-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -453,7 +455,12 @@ class WebSearchWiringSpec extends CatsEffectSuite:
             s"ws-bot-actor-$label"
           )
           _ <- agent ! AgentCommand.UserInput("search the web")
-          _ <- waitFor(wsEvents, j => (j \\ "busy").exists(!_.asBoolean.getOrElse(true)), s"$label turn did not finish", 30000)
+          _ <- waitFor(
+            wsEvents,
+            j => (j \\ "busy").exists(!_.asBoolean.getOrElse(true)),
+            s"$label turn did not finish",
+            30000
+          )
           reqs <- llm.requests.get.map(_.reverse)
         yield reqs
 
@@ -462,7 +469,10 @@ class WebSearchWiringSpec extends CatsEffectSuite:
         val wireToolNames = reqs.head.tools.getOrElse(Nil).map(_.name).toSet
         assert(wireToolNames.contains("WebSearch"), s"$label bot wire tools must contain WebSearch: $wireToolNames")
         assert(wireToolNames.contains("WebFetch"), s"$label bot wire tools must contain WebFetch: $wireToolNames")
-        assert(wireToolNames.contains("AskUserQuestion"), s"$label bot wire tools must contain AskUserQuestion: $wireToolNames")
+        assert(
+          wireToolNames.contains("AskUserQuestion"),
+          s"$label bot wire tools must contain AskUserQuestion: $wireToolNames"
+        )
         Set("Delegate", "Task", "Mail", "AgentControl", "Project").foreach { forbidden =>
           assert(!wireToolNames.contains(forbidden), s"$label bot must not expose orchestration tool $forbidden")
         }

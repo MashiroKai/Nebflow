@@ -1248,11 +1248,12 @@ class WebSocketRoutes(
         tokenRef,
         sessions
       ) <+> NfFileRoutes.nfCacheDescribeRoutes(
-        tokenRef,
-        nfPathPolicy,
-        sessions,
-        objects = nfObjStore
-      ) <+> NfFileRoutes.nfCacheMetricsRoutes <+> new LocalPrivateCacheRoutes().routes <+> ExternalOpenRoutes.externalOpenRoutes(tokenRef, sessions, nfPathPolicy) <+> NfOfficeRoutes
+      tokenRef,
+      nfPathPolicy,
+      sessions,
+      objects = nfObjStore
+    ) <+> NfFileRoutes.nfCacheMetricsRoutes <+> new LocalPrivateCacheRoutes().routes <+> ExternalOpenRoutes
+      .externalOpenRoutes(tokenRef, sessions, nfPathPolicy) <+> NfOfficeRoutes
       .officeRoutes(nfTicketStore, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
       .of[IO] {
         case req @ GET -> Root / "ws" / "browser-takeover" =>
@@ -1282,7 +1283,9 @@ class WebSocketRoutes(
                   { case (_, _, stream, unsubscribe) =>
                     IO(unsubscribe()).attempt.void *>
                       IO.blocking(stream.close()).attempt.void *>
-                      tabIdRef.get.flatMap(_.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid))))
+                      tabIdRef.get.flatMap(
+                        _.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid)))
+                      )
                   },
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
                   id =>
@@ -1292,7 +1295,9 @@ class WebSocketRoutes(
                   (id, session) =>
                     directModeRef.get.flatMap { isDirect =>
                       if isDirect then
-                        tabIdRef.get.flatMap(_.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid))))
+                        tabIdRef.get.flatMap(
+                          _.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid)))
+                        )
                       else
                         // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
                         // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
@@ -1354,8 +1359,7 @@ class WebSocketRoutes(
                                     admitAndTimedOutIO.flatMap {
                                       case Left(error) =>
                                         send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
-                                      case Right(_)
-                                          if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
+                                      case Right(_) if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
                                         IO(
                                           nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)
                                         ) *>
@@ -1416,7 +1420,7 @@ class WebSocketRoutes(
                                                 directModeRef.set(!b.askHost) *>
                                                   pageRef.set(Some(page)) *>
                                                   tabIdRef.set(b.tabId) *> settler
-                                                  .register(active) *> started.set(true) *>
+                                                    .register(active) *> started.set(true) *>
                                                   settler.current.flatMap {
                                                     case Some(_) =>
                                                       send(
@@ -1562,18 +1566,19 @@ class WebSocketRoutes(
                                         .flatMap(_.hcursor.get[String]("url").toOption)
                                         .getOrElse("")
                                       (curUrl, curAfter > 0, curAfter + 1 < entriesAfter.size)
-                                    }.attempt.flatMap {
-                                      case Right((curUrl, canBack, canFwd)) if curUrl.nonEmpty =>
-                                        send(
-                                          Json.obj(
-                                            "type" -> "url".asJson,
-                                            "url" -> curUrl.asJson,
-                                            "canGoBack" -> canBack.asJson,
-                                            "canGoForward" -> canFwd.asJson
+                                    }.attempt
+                                      .flatMap {
+                                        case Right((curUrl, canBack, canFwd)) if curUrl.nonEmpty =>
+                                          send(
+                                            Json.obj(
+                                              "type" -> "url".asJson,
+                                              "url" -> curUrl.asJson,
+                                              "canGoBack" -> canBack.asJson,
+                                              "canGoForward" -> canFwd.asJson
+                                            )
                                           )
-                                        )
-                                      case _ => IO.unit
-                                    }
+                                        case _ => IO.unit
+                                      }
                                   })
                                 else send(Json.obj("type" -> "status".asJson, "error" -> "接管导航未授权".asJson))
                               }
@@ -1593,7 +1598,7 @@ class WebSocketRoutes(
                   .framePump(settler, 200.millis) { case (_, _, stream, _) =>
                     IO(Option(navUrlRef.getAndSet(None))).flatMap {
                       case Some(u) => send(Json.obj("type" -> "url".asJson, "url" -> u.asJson))
-                      case None    => IO.unit
+                      case None => IO.unit
                     } *> IO(stream.take())
                   }
                   .map(data =>
@@ -2341,7 +2346,8 @@ class WebSocketRoutes(
                                       )
                                     else
                                       IO.blocking {
-                                        val ownerKey = anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                        val ownerKey =
+                                          anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
                                         val activeSids = filterAgentSid match
                                           case Some(sid) => List(sid)
                                           case None =>
@@ -2352,11 +2358,13 @@ class WebSocketRoutes(
                                             .flatMap(_.name)
                                             .map(_.trim)
                                             .filter(_.nonEmpty)
-                                          val liveSessions = nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
+                                          val liveSessions =
+                                            nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
                                           liveSessions.foreach { bSession =>
                                             val targets = nebflow.core.browser.BrowserSessions.livePageTargets(bSession)
                                             targets.foreach { t =>
-                                              val pending = nebflow.core.tools.AskHostLedger.pendingTakeoverId(bSession, Some(t.id))
+                                              val pending =
+                                                nebflow.core.tools.AskHostLedger.pendingTakeoverId(bSession, Some(t.id))
                                               nebflow.core.livesession.LiveSessions.registry.registerTarget(
                                                 owner = ownerKey,
                                                 taskSessionId = sid,
@@ -2406,7 +2414,12 @@ class WebSocketRoutes(
                                     .getOrElse("")
                                   val reqCursor = parsedJson(text).hcursor
                                   val deviceId =
-                                    reqCursor.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                    reqCursor
+                                      .get[String]("deviceId")
+                                      .toOption
+                                      .map(_.trim)
+                                      .filter(_.nonEmpty)
+                                      .getOrElse("local")
                                   OwnerIdentity.localAnchor.flatMap { anchor =>
                                     val ownerOk = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
@@ -2489,8 +2502,14 @@ class WebSocketRoutes(
                                     .map(_.value)
                                     .getOrElse("")
                                   val c = parsedJson(text).hcursor
-                                  val sid = c.get[String]("taskSessionId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
-                                  val dev = c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val sid = c
+                                    .get[String]("taskSessionId")
+                                    .toOption
+                                    .map(_.trim)
+                                    .filter(_.nonEmpty)
+                                    .getOrElse("local")
+                                  val dev =
+                                    c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
                                   val app = c.get[String]("app").toOption.map(_.trim).getOrElse("")
                                   val title = c.get[String]("title").toOption.map(_.trim).getOrElse(app)
                                   val hwndOpt = c.get[Long]("hwnd").toOption.filter(_ != 0L)
@@ -2530,8 +2549,12 @@ class WebSocketRoutes(
                                         case (Some(hwnd), Some(pid), Some(startMs)) =>
                                           cuWindowSource.probeWindowAlive(hwnd, pid, startMs).flatMap {
                                             case Right(true) =>
-                                              val ownerKey = anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
-                                              val targetKey = s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$startMs"
+                                              val ownerKey = anchor
+                                                .map(_.sub)
+                                                .orElse(sessionIdentity.map(_.accountSub))
+                                                .getOrElse("local")
+                                              val targetKey =
+                                                s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$startMs"
                                               val agentName = nebflow.core.delegate.DelegateRegistry
                                                 .find(sid)
                                                 .flatMap(_.name)
@@ -2603,8 +2626,14 @@ class WebSocketRoutes(
                                     .map(_.value)
                                     .getOrElse("")
                                   val c = parsedJson(text).hcursor
-                                  val sid = c.get[String]("taskSessionId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
-                                  val dev = c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val sid = c
+                                    .get[String]("taskSessionId")
+                                    .toOption
+                                    .map(_.trim)
+                                    .filter(_.nonEmpty)
+                                    .getOrElse("local")
+                                  val dev =
+                                    c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
                                   val targetKey = c.get[String]("targetKey").toOption.map(_.trim).getOrElse("")
                                   val genOpt = c.get[Long]("generation").toOption
                                   def parseTargetKey(tk: String): Option[(Long, Long, Long)] =
@@ -2638,15 +2667,19 @@ class WebSocketRoutes(
                                         )
                                       )
                                     else
-                                      val ownerKey = anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
-                                      (nebflow.core.livesession.LiveSessions.registry.authorizeObserver(
-                                        ownerKey,
-                                        nebflow.core.livesession.LiveKind.Cu,
-                                        sid,
-                                        dev,
-                                        targetKey,
-                                        genOpt
-                                      ), parseTargetKey(targetKey)) match
+                                      val ownerKey =
+                                        anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                      (
+                                        nebflow.core.livesession.LiveSessions.registry.authorizeObserver(
+                                          ownerKey,
+                                          nebflow.core.livesession.LiveKind.Cu,
+                                          sid,
+                                          dev,
+                                          targetKey,
+                                          genOpt
+                                        ),
+                                        parseTargetKey(targetKey)
+                                      ) match
                                         case (Left(reason), _) =>
                                           perConnJsonSend(
                                             Json.obj(
@@ -3207,29 +3240,31 @@ class WebSocketRoutes(
       sttNode <- SttService.serverConfigNode(sttSvc)
       localDeviceJson <- LocalDeviceReport.json
       _ <- wsHub.broadcast(
-        io.circe.Json.obj(
-          "type" -> "serverConfig".asJson,
-          "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
-          "version" -> nebflow.Version.string.asJson,
-          "channel" -> nebflow.Version.channel.asJson,
-          "thinking" -> thinkingCfg.asJson,
-          "workSchedule" -> workScheduleCfg.asJson,
-          // 现象 2 契约（2026-08-30）：全局冻结态节点（enabled/frozen/skipped/
-          // nextChangeAt）——WS 连接初始态、配置热更、skipFreeze 后均随广播刷新，
-          // 前端输入栏禁用状态机以此为准（含 skip 语义，避免按 workSchedule 自行
-          // 推算时误判被跳过的窗口仍冻结）。
-          "freezeState" -> nebflow.core.schedule.FreezeSchedule
-            .freezeStateNode(
-              workScheduleCfg,
-              skipUntil,
-              System.currentTimeMillis()
-            )
-            .asJson,
-          "stt" -> sttNode,
-          // A4: `tools` intentionally NOT here — see the note above the helper
-          // (it was ~93.5 KB on every broadcast; now served by `getToolsList`).
-          "mcpServers" -> mcpServers.asJson
-        ).deepMerge(localDeviceJson)
+        io.circe.Json
+          .obj(
+            "type" -> "serverConfig".asJson,
+            "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
+            "version" -> nebflow.Version.string.asJson,
+            "channel" -> nebflow.Version.channel.asJson,
+            "thinking" -> thinkingCfg.asJson,
+            "workSchedule" -> workScheduleCfg.asJson,
+            // 现象 2 契约（2026-08-30）：全局冻结态节点（enabled/frozen/skipped/
+            // nextChangeAt）——WS 连接初始态、配置热更、skipFreeze 后均随广播刷新，
+            // 前端输入栏禁用状态机以此为准（含 skip 语义，避免按 workSchedule 自行
+            // 推算时误判被跳过的窗口仍冻结）。
+            "freezeState" -> nebflow.core.schedule.FreezeSchedule
+              .freezeStateNode(
+                workScheduleCfg,
+                skipUntil,
+                System.currentTimeMillis()
+              )
+              .asJson,
+            "stt" -> sttNode,
+            // A4: `tools` intentionally NOT here — see the note above the helper
+            // (it was ~93.5 KB on every broadcast; now served by `getToolsList`).
+            "mcpServers" -> mcpServers.asJson
+          )
+          .deepMerge(localDeviceJson)
       )
     yield ()
 
@@ -3612,17 +3647,20 @@ class WebSocketRoutes(
                                   if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
                                     Some(realTarget)
                                   else None
-                              }.handleError(_ => None).flatMap {
-                                case Some(realTarget) =>
-                                  (ownerAccess, attachmentScope) match
-                                    case (Some(access), Some(sid)) =>
-                                      access.ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}").map {
-                                        case true  => Some(realTarget)
-                                        case false => None
-                                      }
-                                    case _ => IO.pure(Some(realTarget))
-                                case None => IO.pure(None)
-                              }
+                              }.handleError(_ => None)
+                                .flatMap {
+                                  case Some(realTarget) =>
+                                    (ownerAccess, attachmentScope) match
+                                      case (Some(access), Some(sid)) =>
+                                        access
+                                          .ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}")
+                                          .map {
+                                            case true => Some(realTarget)
+                                            case false => None
+                                          }
+                                      case _ => IO.pure(Some(realTarget))
+                                  case None => IO.pure(None)
+                                }
                             else IO.pure(None)
 
                           resolvedUploadIO.flatMap {
@@ -3632,11 +3670,11 @@ class WebSocketRoutes(
                                 if mimeType.startsWith("image/") then
                                   val size = java.nio.file.Files.size(preUploaded)
                                   if size > 0 && size <= 20L * 1024 * 1024 then
-                                    val b64 = java.util.Base64.getEncoder.encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
+                                    val b64 = java.util.Base64.getEncoder
+                                      .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
                                     blocks += ContentBlock.Image(b64, mimeType)
                                   blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
-                                else
-                                  blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
+                                else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
                               } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
                             case None =>
                               val warnPreUploadMissing: IO[Unit] =
@@ -3646,114 +3684,120 @@ class WebSocketRoutes(
                                   )
                                 else IO.unit
                               warnPreUploadMissing *> {
-                          if mimeType.startsWith("image/") && data.nonEmpty then
-                            val ext =
-                              if mimeType.contains("png") then "png"
-                              else if mimeType.contains("webp") then "webp"
-                              else "jpg"
-                            val stem = name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
-                            val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
-                            val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
-                            (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
-                              case (Some(access), Some(sid), Some(bytes), Some(key)) =>
-                                AttachmentCommitService
-                                  .at(uploadRoot)
-                                  .commit(access, key, s"$sid/${key.value}", new java.io.ByteArrayInputStream(bytes))
-                                  .attempt
-                                  // flatMap（不是 map）：分支体必须**产出** IO 而不是被
-                                  // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
-                                  // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
-                                  // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
-                                  // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
-                                  .flatMap {
-                                    case Right(path) =>
-                                      IO {
-                                        savedPaths(attIdx) = path.toString
-                                        blocks += ContentBlock.Image(data, mimeType)
-                                        blocks += ContentBlock.Text(s"[用户附加图片: $path]")
-                                      } *> logger.info(s"Saved image '$name' to $path")
-                                    case Left(error) =>
-                                      IO(blocks += ContentBlock.Image(data, mimeType)) *>
-                                        logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
-                                  }
-                              case _ =>
-                                blocks += ContentBlock.Image(data, mimeType)
-                                logger.warn(
-                                  s"Image '$name' was not persisted: owner access unavailable or invalid data"
-                                )
-                            end match
-                          else if mimeType.startsWith("image/") then
-                            // Image without data — cannot process
-                            blocks += ContentBlock.Text(s"[image: $name (无数据)]")
-                            IO.unit
-                          else
-                            // Non-image: try to find the file locally by name + size + hash
-                            // Search priority: project root → common user dirs → full home → Spotlight
-                            // P1 2026-08-27: attachments generated in-memory by the frontend
-                            // (large paste → pasted-text-*.txt, input.js paste handler) never
-                            // exist on disk — the fs walk + Spotlight search below is a
-                            // guaranteed miss costing 5-30s of silent processing. Skip
-                            // straight to the data-save branch when base64 data is in hand.
-                            val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
-                            val home = os.home.toString
-                            val commonDirs = List("Downloads", "Desktop", "Documents")
-                              .map(d => s"$home/$d")
-                              .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
-                            val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
-                            val localPath =
-                              if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
-                                findLocalFile(name, hash, fileSize, searchPaths)
-                              else None
-                            // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
-                            val spotlightPath = localPath match
-                              case Some(_) => localPath
-                              case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
-                                spotlightSearch(name, hash, fileSize)
-                              case None => None
-                            spotlightPath match
-                              case Some(path) =>
-                                IO {
-                                  savedPaths(attIdx) = path
-                                  blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                  logger.info(s"Attachment '$name' resolved to local file: $path")
-                                }
-                              case None if data.nonEmpty =>
-                                val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
-                                val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
-                                val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
-                                (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
-                                  case (Some(access), Some(sid), Some(bytes), Some(key)) =>
-                                    AttachmentCommitService
-                                      .at(uploadRoot)
-                                      .commit(
-                                        access,
-                                        key,
-                                        s"$sid/${key.value}",
-                                        new java.io.ByteArrayInputStream(bytes)
+                                if mimeType.startsWith("image/") && data.nonEmpty then
+                                  val ext =
+                                    if mimeType.contains("png") then "png"
+                                    else if mimeType.contains("webp") then "webp"
+                                    else "jpg"
+                                  val stem = name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
+                                  val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
+                                  val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
+                                  (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
+                                    case (Some(access), Some(sid), Some(bytes), Some(key)) =>
+                                      AttachmentCommitService
+                                        .at(uploadRoot)
+                                        .commit(
+                                          access,
+                                          key,
+                                          s"$sid/${key.value}",
+                                          new java.io.ByteArrayInputStream(bytes)
+                                        )
+                                        .attempt
+                                        // flatMap（不是 map）：分支体必须**产出** IO 而不是被
+                                        // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
+                                        // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
+                                        // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
+                                        // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
+                                        .flatMap {
+                                          case Right(path) =>
+                                            IO {
+                                              savedPaths(attIdx) = path.toString
+                                              blocks += ContentBlock.Image(data, mimeType)
+                                              blocks += ContentBlock.Text(s"[用户附加图片: $path]")
+                                            } *> logger.info(s"Saved image '$name' to $path")
+                                          case Left(error) =>
+                                            IO(blocks += ContentBlock.Image(data, mimeType)) *>
+                                              logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
+                                        }
+                                    case _ =>
+                                      blocks += ContentBlock.Image(data, mimeType)
+                                      logger.warn(
+                                        s"Image '$name' was not persisted: owner access unavailable or invalid data"
                                       )
-                                      .attempt
-                                      .flatMap {
-                                        case Right(path) =>
-                                          IO {
-                                            savedPaths(attIdx) = path.toString
-                                            blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                          } *> logger.info(s"Saved attachment '$name' to $path")
-                                        case Left(error) =>
-                                          logger.warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                  end match
+                                else if mimeType.startsWith("image/") then
+                                  // Image without data — cannot process
+                                  blocks += ContentBlock.Text(s"[image: $name (无数据)]")
+                                  IO.unit
+                                else
+                                  // Non-image: try to find the file locally by name + size + hash
+                                  // Search priority: project root → common user dirs → full home → Spotlight
+                                  // P1 2026-08-27: attachments generated in-memory by the frontend
+                                  // (large paste → pasted-text-*.txt, input.js paste handler) never
+                                  // exist on disk — the fs walk + Spotlight search below is a
+                                  // guaranteed miss costing 5-30s of silent processing. Skip
+                                  // straight to the data-save branch when base64 data is in hand.
+                                  val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
+                                  val home = os.home.toString
+                                  val commonDirs = List("Downloads", "Desktop", "Documents")
+                                    .map(d => s"$home/$d")
+                                    .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
+                                  val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
+                                  val localPath =
+                                    if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
+                                      findLocalFile(name, hash, fileSize, searchPaths)
+                                    else None
+                                  // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
+                                  val spotlightPath = localPath match
+                                    case Some(_) => localPath
+                                    case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
+                                      spotlightSearch(name, hash, fileSize)
+                                    case None => None
+                                  spotlightPath match
+                                    case Some(path) =>
+                                      IO {
+                                        savedPaths(attIdx) = path
+                                        blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                        logger.info(s"Attachment '$name' resolved to local file: $path")
                                       }
-                                  case _ =>
-                                    logger.warn(
-                                      s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
-                                    )
-                                end match
-                              case None =>
-                                IO {
-                                  logger.warn(s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)")
-                                  blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
-                                }
-                            end match
-                          end if
-                            }
+                                    case None if data.nonEmpty =>
+                                      val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+                                      val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
+                                      val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
+                                      (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
+                                        case (Some(access), Some(sid), Some(bytes), Some(key)) =>
+                                          AttachmentCommitService
+                                            .at(uploadRoot)
+                                            .commit(
+                                              access,
+                                              key,
+                                              s"$sid/${key.value}",
+                                              new java.io.ByteArrayInputStream(bytes)
+                                            )
+                                            .attempt
+                                            .flatMap {
+                                              case Right(path) =>
+                                                IO {
+                                                  savedPaths(attIdx) = path.toString
+                                                  blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                                } *> logger.info(s"Saved attachment '$name' to $path")
+                                              case Left(error) =>
+                                                logger.warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                            }
+                                        case _ =>
+                                          logger.warn(
+                                            s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
+                                          )
+                                      end match
+                                    case None =>
+                                      IO {
+                                        logger
+                                          .warn(s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)")
+                                        blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
+                                      }
+                                  end match
+                                end if
+                              }
                           }
                         }
 
@@ -4142,18 +4186,27 @@ class WebSocketRoutes(
         if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
           val now = System.currentTimeMillis()
           nebflow.core.ask.AskGatewayServices.instance.traverse_(_.registry.clearTerminal(sessionId)) *>
-            wsHub.broadcast(
-              WsAskHandlers.askStatusJson(
-                sessionId,
-                status = "running",
-                running = true,
-                startedAt = now,
-                lastActivityAt = now
+            wsHub
+              .broadcast(
+                WsAskHandlers.askStatusJson(
+                  sessionId,
+                  status = "running",
+                  running = true,
+                  startedAt = now,
+                  lastActivityAt = now
+                )
               )
-            ).handleError(_ => ())
+              .handleError(_ => ())
         else IO.unit
       clearAndPush *>
-        dispatchUserText(sessionId, content, "ask-dock", fromUser = true, attachments = attachments, mediaBlocks = blocks)
+        dispatchUserText(
+          sessionId,
+          content,
+          "ask-dock",
+          fromUser = true,
+          attachments = attachments,
+          mediaBlocks = blocks
+        )
     else IO.unit
 
   /**
@@ -4201,8 +4254,7 @@ class WebSocketRoutes(
       maybeSessionKick(sessionId, s"userMessage:$source") *>
       // device-provenance 批：标记只进模型面（text 前缀，BridgeOrigin.compose 同序
       // ——标记块、空行、正文）；上方 UiMessage 行保持裸正文（两 face 分离原律）。
-      (if fromUser then
-         resolveConsoleUserInput(sessionId, content)
+      (if fromUser then resolveConsoleUserInput(sessionId, content)
        else IO.pure(content)).flatMap { resolvedContent =>
         // 附图批：带媒体块时块即整条模型输入（AgentIdle 以 blocks 为准、text 只作
         // 无块回退），故正文块前置于附加块；无媒体 ⇒ blocks=None 逐字现状。
@@ -5187,7 +5239,7 @@ object WebSocketRoutes:
       sid -> registry.get(sid).exists { r =>
         r.status match
           case AgentStatus.Error(_) => true
-          case _                    => false
+          case _ => false
       }
     }.toMap
 

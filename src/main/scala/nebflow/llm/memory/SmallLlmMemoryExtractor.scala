@@ -1,17 +1,19 @@
 package nebflow.llm.memory
 
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
-import java.sql.DriverManager
+import io.circe.{Json, JsonObject}
 import nebflow.core.RecallEngine
-import nebflow.core.memory.{MemoryOutputValidator, StructuredMemoryStore, VisibleMessageFilter}
 import nebflow.core.memory.VisibleMessageFilter.MessageEnvelope
+import nebflow.core.memory.{MemoryOutputValidator, StructuredMemoryStore, VisibleMessageFilter}
 import nebflow.core.tools.{MemoryCommitTool, MemoryLookupTool}
-import nebflow.llm.{CacheBreakpoints, ProviderRegistry}
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
+import nebflow.llm.{CacheBreakpoints, ProviderRegistry}
 import nebflow.shared.*
 import org.sqlite.SQLiteConfig
+
+import java.sql.DriverManager
+
 import scala.concurrent.duration.*
 
 /**
@@ -35,7 +37,8 @@ object SmallLlmMemoryExtractor:
 
   val LookupToolDef: ToolDefinition = ToolDefinition(
     name = MemoryLookupTool.ToolName,
-    description = "Read-only lookup of existing structured memory facts, evolution events, and task ledger snapshots. Call up to 3 rounds before MemoryCommit.",
+    description =
+      "Read-only lookup of existing structured memory facts, evolution events, and task ledger snapshots. Call up to 3 rounds before MemoryCommit.",
     inputSchema = MemoryLookupTool.InputSchema
   )
 
@@ -144,9 +147,7 @@ object SmallLlmMemoryExtractor:
             }
           }
 
-  /**
-   * 重启自愈 / 片 1d 增量回填：扫描 `memory.db` 中水位线之后尚未提炼的消息窗口并补跑。
-   */
+  /** 重启自愈 / 片 1d 增量回填：扫描 `memory.db` 中水位线之后尚未提炼的消息窗口并补跑。 */
   def recoverUnextractedFromRecall(
     dataRoot: os.Path,
     llmTurn: SmallLlmTurn,
@@ -160,7 +161,8 @@ object SmallLlmMemoryExtractor:
     if !os.isFile(recallDb) then IO.pure(0)
     else
       IO.defer {
-        val lastTs = scala.util.Try(StructuredMemoryStore.lastWatermark(dataRoot).map(_._1)).toOption.flatten.getOrElse(0L)
+        val lastTs =
+          scala.util.Try(StructuredMemoryStore.lastWatermark(dataRoot).map(_._1)).toOption.flatten.getOrElse(0L)
         val rows = readRecallRowsAfter(recallDb, lastTs, sessionFilter)
         val bySession = rows.groupBy(_._2).toList
         var windowsProcessed = 0
@@ -202,8 +204,7 @@ object SmallLlmMemoryExtractor:
         val rs = ps.executeQuery()
         val buf = List.newBuilder[(Long, String, Long, String, String)]
         try
-          while rs.next() do
-            buf += ((rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getString(5)))
+          while rs.next() do buf += ((rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getString(5)))
         finally rs.close()
         buf.result()
       finally ps.close()
@@ -262,7 +263,8 @@ object SmallLlmMemoryExtractor:
               ) match
                 case Right(_) => IO.unit
                 case Left(sf) if commitRetries < MaxCommitRetries =>
-                  val errText = s"Schema validation failed (Gate 1): ${sf.errors.mkString("; ")}. Fix and call MemoryCommit again."
+                  val errText =
+                    s"Schema validation failed (Gate 1): ${sf.errors.mkString("; ")}. Fix and call MemoryCommit again."
                   val resultBlocks = turn.toolCalls.map { tc =>
                     ContentBlock.ToolResult(tc.id, errText, isError = Some(true))
                   }
@@ -306,8 +308,7 @@ object SmallLlmMemoryExtractor:
                         ContentBlock.ToolResult(tc.id, out.jsonText, isError = Some(false))
                       case Left(err) =>
                         ContentBlock.ToolResult(tc.id, err, isError = Some(true))
-                else
-                  ContentBlock.ToolResult(tc.id, s"Unknown tool: ${tc.name}", isError = Some(true))
+                else ContentBlock.ToolResult(tc.id, s"Unknown tool: ${tc.name}", isError = Some(true))
               }
               val nextLookupRounds = if usedLookup then lookupRounds + 1 else lookupRounds
               step(

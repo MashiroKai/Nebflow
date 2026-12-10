@@ -66,7 +66,9 @@ class MigrateCommandSpec extends munit.FunSuite:
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
+      val res = MigrateCommand
+        .executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps)
+        .unsafeRunSync()
       assert(!migrateCalled)
       res match
         case CliResult.Json(j) =>
@@ -94,7 +96,9 @@ class MigrateCommandSpec extends munit.FunSuite:
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = false, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
+      val res = MigrateCommand
+        .executeMigrate(force = false, json = false, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps)
+        .unsafeRunSync()
       assert(!stopped, "must not stop engine when tasks are running without --force")
       assert(!migrated, "must not migrate when blocked by running tasks")
       res match
@@ -128,7 +132,9 @@ class MigrateCommandSpec extends munit.FunSuite:
         startEngine = () => IO { events += "start"; Right(()) }
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
+      val res = MigrateCommand
+        .executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps)
+        .unsafeRunSync()
       assertEquals(events.toList, List("stop", "migrate", "start"))
       res match
         case CliResult.Json(j) =>
@@ -168,7 +174,9 @@ class MigrateCommandSpec extends munit.FunSuite:
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
+      val res = MigrateCommand
+        .executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps)
+        .unsafeRunSync()
       res match
         case CliResult.Json(j) =>
           assertEquals(j.hcursor.downField("migrated").as[Boolean], Right(true))

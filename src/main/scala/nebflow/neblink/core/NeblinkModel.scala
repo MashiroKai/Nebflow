@@ -1762,6 +1762,7 @@ final case class FriendRemarkSyncState(
 
 object FriendRemarkSyncState:
   val empty: FriendRemarkSyncState = FriendRemarkSyncState()
+
   given Encoder[FriendRemarkSyncState] = Encoder.instance { s =>
     Json.obj(
       "updatedAt" -> s.updatedAt.asJson,
@@ -1769,6 +1770,7 @@ object FriendRemarkSyncState:
       "migrated" -> s.migrated.asJson
     )
   }
+
   given Decoder[FriendRemarkSyncState] = Decoder.instance { c =>
     for
       updatedAt <- c.getOrElse[Map[String, Long]]("updatedAt")(Map.empty)

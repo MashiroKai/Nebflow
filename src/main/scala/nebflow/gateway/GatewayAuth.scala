@@ -169,7 +169,7 @@ object GatewayAuth:
               case Some(record) if localTicketOnLeg(record, req) =>
                 val deviceMatches = (reqDev, record.deviceId) match
                   case (Some(rd), Some(recDev)) => rd == recDev
-                  case _                        => true
+                  case _ => true
                 if deviceMatches then IO.pure(Some(Credential.ViaSession(record)))
                 else tryNext(rest)
               case _ => tryNext(rest)

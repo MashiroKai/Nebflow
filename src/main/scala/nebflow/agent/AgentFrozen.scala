@@ -972,7 +972,20 @@ private[agent] object AgentFrozen:
 
       case AgentCommand.UpdateRunSlotModel(pin) =>
         resources.sessionStore.writeSlotModelPin(state.sessionId.getOrElse(""), Some(pin)) *>
-          IO.pure(frozen(agentDef, resources, depth, parentRef, state.copy(slotModelPin = Some(pin), slotModelRunActive = true), replyTo, resumeAt, reason, retryCount, escalation))
+          IO.pure(
+            frozen(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state.copy(slotModelPin = Some(pin), slotModelRunActive = true),
+              replyTo,
+              resumeAt,
+              reason,
+              retryCount,
+              escalation
+            )
+          )
 
       case AgentCommand.UpdateContextWindow(window) =>
         // 轻量存储：恢复后下一次 dispatch 的 autoCompact 自会按新窗口评估溢出。

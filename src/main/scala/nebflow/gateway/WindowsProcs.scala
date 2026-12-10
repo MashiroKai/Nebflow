@@ -158,14 +158,15 @@ object WindowsProcs:
       val p = pb.start()
       val reader = new java.util.concurrent.CompletableFuture[Array[Byte]]()
       val drainThread = new Thread(
-        (() =>
-          try
-            reader.complete(p.getInputStream.readAllBytes())
-            ()
-          catch
-            case ex: Throwable =>
-              reader.completeExceptionally(ex)
+        (
+          () =>
+            try
+              reader.complete(p.getInputStream.readAllBytes())
               ()
+            catch
+              case ex: Throwable =>
+                reader.completeExceptionally(ex)
+                ()
         ): Runnable,
         "windows-procs-drain"
       )

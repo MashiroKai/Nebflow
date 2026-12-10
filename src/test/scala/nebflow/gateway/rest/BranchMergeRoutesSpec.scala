@@ -102,7 +102,8 @@ class BranchMergeRoutesSpec extends CatsEffectSuite:
 
   test("branch-merges requires auth and confirmation, and merges on confirmed desktop POST") {
     val ws = root / "workspace"
-    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"acceptCheck":"echo ok","protectedTargets":["main","release*"]}"""
+    val policy =
+      """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"acceptCheck":"echo ok","protectedTargets":["main","release*"]}"""
     for
       _ <- IO(setupRepo(ws, policy))
       _ <- ProjectStore.create("example", ws.toString, None, "# example\n")
@@ -132,7 +133,8 @@ class BranchMergeRoutesSpec extends CatsEffectSuite:
 
   test("mobile or protected branch merge emits confirmation card instead of merging directly") {
     val ws = root / "workspace-mobile"
-    val policy = """{"version":1,"integrationLine":"main","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
+    val policy =
+      """{"version":1,"integrationLine":"main","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
     for
       captured <- Ref.of[IO, List[InteractionHubCommand]](Nil)
       fakeHub = new ActorRef[InteractionHubCommand]:

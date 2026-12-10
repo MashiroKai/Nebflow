@@ -4,12 +4,12 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.core.{BotRecord, BotStore, RecallEngine}
 import nebflow.core.ask.AskSessions
+import nebflow.core.{BotRecord, BotStore, RecallEngine}
 import nebflow.shared.{PathUtil, SessionScope}
 
-import java.time.{Instant, LocalDate, LocalDateTime, ZoneId}
 import java.time.format.DateTimeFormatter
+import java.time.{Instant, LocalDate, LocalDateTime, ZoneId}
 
 /**
  * Unified public chat history search across Bot, Friend, and Group conversations.
@@ -87,8 +87,7 @@ object ChatHistorySearchTool extends Tool:
   private[tools] def parseTimeBound(raw: String, isEnd: Boolean): Either[String, Long] =
     val s = raw.trim
     if s.isEmpty then Left("empty time bound")
-    else if s.forall(_.isDigit) then
-      scala.util.Try(s.toLong).toEither.left.map(_ => s"invalid epoch timestamp: $raw")
+    else if s.forall(_.isDigit) then scala.util.Try(s.toLong).toEither.left.map(_ => s"invalid epoch timestamp: $raw")
     else
       scala.util
         .Try(Instant.parse(s).toEpochMilli)
@@ -132,8 +131,7 @@ object ChatHistorySearchTool extends Tool:
       val untilRaw = input("until").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
       val limit = input("limit").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(DefaultLimit).max(1).min(MaxLimit)
 
-      if query.isEmpty then
-        IO.pure(Left(ToolError("ChatHistorySearch: 'query' must be non-empty. (INVALID_QUERY)")))
+      if query.isEmpty then IO.pure(Left(ToolError("ChatHistorySearch: 'query' must be non-empty. (INVALID_QUERY)")))
       else if query.length > MaxQueryChars then
         IO.pure(
           Left(ToolError(s"ChatHistorySearch: 'query' exceeds $MaxQueryChars characters. (INVALID_QUERY)"))

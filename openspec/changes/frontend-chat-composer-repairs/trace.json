@@ -325,11 +325,7 @@
       "tests": [
         {
           "path": "tests/chat-composer-consumers.spec.mjs",
-          "name": "FCC-SCN-013 the avatar flip runs to its end and the Agent tooltip survives the periodic status refresh"
-        },
-        {
-          "path": "tests/chat-composer-consumers.spec.mjs",
-          "name": "FCC-SCN-013 returning to the Agent inside the flip puts the account tooltip back"
+          "name": "FCC-SCN-013 entering a friend conversation never flips the activity-bar avatar and preserves its account tooltip"
         }
       ]
     },

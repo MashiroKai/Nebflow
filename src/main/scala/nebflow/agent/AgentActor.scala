@@ -22,7 +22,12 @@ object AgentActor extends AgentCore with AgentSession:
 
   private[agent] val MaxEmptyResponseRetries = 5
 
-  private[agent] def stampSourceIdentity(json: Json, agentDef: AgentDef, depth: Int, isTempOrBot: Boolean = false): Json =
+  private[agent] def stampSourceIdentity(
+    json: Json,
+    agentDef: AgentDef,
+    depth: Int,
+    isTempOrBot: Boolean = false
+  ): Json =
     json.asObject match
       case Some(obj) if !obj.contains("isRoot") =>
         val isRoot = !isTempOrBot && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
@@ -1243,7 +1248,9 @@ object AgentActor extends AgentCore with AgentSession:
         case Some(sid) if sid.nonEmpty =>
           resources.sessionStore
             .getSessionMeta(sid)
-            .map(_.flatMap(_.sessionKind).exists(k => k.trim.equalsIgnoreCase("temp") || k.trim.equalsIgnoreCase("bot")))
+            .map(
+              _.flatMap(_.sessionKind).exists(k => k.trim.equalsIgnoreCase("temp") || k.trim.equalsIgnoreCase("bot"))
+            )
         case _ => IO.pure(false)
       ).flatMap { isTempOrBotSession =>
         (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
@@ -2453,8 +2460,7 @@ object AgentActor extends AgentCore with AgentSession:
           rec
             .flatMap(_.status match
               case AgentStatus.Error(msg) => Some(msg)
-              case _ => None
-            )
+              case _ => None)
             .getOrElse("")
       val statusStr =
         if running then "running"

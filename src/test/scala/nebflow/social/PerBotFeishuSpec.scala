@@ -183,7 +183,18 @@ class PerBotFeishuSpec extends FunSuite:
 
       val pluginA = new FeishuBridgePlugin(
         root,
-        send = (_, _, _, chatId, text) => IO { sentA += (chatId -> text); FeishuChannel.SendResult(ok = true, messageId = Some("m1"), code = 0, msg = "ok", sentAt = "now", receiveIdType = "chat_id") },
+        send = (_, _, _, chatId, text) =>
+          IO {
+            sentA += (chatId -> text);
+            FeishuChannel.SendResult(
+              ok = true,
+              messageId = Some("m1"),
+              code = 0,
+              msg = "ok",
+              sentAt = "now",
+              receiveIdType = "chat_id"
+            )
+          },
         pinnedCreds = Some(FeishuCredentials.Credential("cli_aaaaaaaaaaaaaaaa", "sec_a", "test")),
         readBinding = allowAllRole,
         connectSeam = Some(() => ()),
@@ -193,7 +204,18 @@ class PerBotFeishuSpec extends FunSuite:
       )
       val pluginB = new FeishuBridgePlugin(
         root,
-        send = (_, _, _, chatId, text) => IO { sentB += (chatId -> text); FeishuChannel.SendResult(ok = true, messageId = Some("m1"), code = 0, msg = "ok", sentAt = "now", receiveIdType = "chat_id") },
+        send = (_, _, _, chatId, text) =>
+          IO {
+            sentB += (chatId -> text);
+            FeishuChannel.SendResult(
+              ok = true,
+              messageId = Some("m1"),
+              code = 0,
+              msg = "ok",
+              sentAt = "now",
+              receiveIdType = "chat_id"
+            )
+          },
         pinnedCreds = Some(FeishuCredentials.Credential("cli_bbbbbbbbbbbbbbbb", "sec_b", "test")),
         readBinding = allowAllRole,
         connectSeam = Some(() => ()),
@@ -207,9 +229,15 @@ class PerBotFeishuSpec extends FunSuite:
         _ <- mgr.register(pluginA)
         _ <- mgr.register(pluginB)
         _ <- mgr.startAll
-        _ <- mgr.dispatchAgentEvent(botA.sessionId, Json.obj("type" -> "textDelta".asJson, "delta" -> "hello from A".asJson))
+        _ <- mgr.dispatchAgentEvent(
+          botA.sessionId,
+          Json.obj("type" -> "textDelta".asJson, "delta" -> "hello from A".asJson)
+        )
         _ <- mgr.dispatchAgentEvent(botA.sessionId, Json.obj("type" -> "done".asJson))
-        _ <- mgr.dispatchAgentEvent(botB.sessionId, Json.obj("type" -> "textDelta".asJson, "delta" -> "hello from B".asJson))
+        _ <- mgr.dispatchAgentEvent(
+          botB.sessionId,
+          Json.obj("type" -> "textDelta".asJson, "delta" -> "hello from B".asJson)
+        )
         _ <- mgr.dispatchAgentEvent(botB.sessionId, Json.obj("type" -> "done".asJson))
         _ <- IO.sleep(scala.concurrent.duration.DurationInt(250).millis)
         _ <- mgr.stopAll
@@ -239,23 +267,27 @@ class PerBotFeishuSpec extends FunSuite:
 
       val sbA = new FeishuScanBind(
         root = root,
-        registerFn = opts => {
-          Option(opts.getOnQRCode).foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=AAAA-1111", 600)))
+        registerFn = opts =>
+          Option(opts.getOnQRCode)
+            .foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=AAAA-1111", 600)))
           gateA.get.unsafeRunSync()
           new RegisterAppResult("cli_qraaaaaaaaaaaaaaaa", "sec_qr_a", new UserInfo("ou_a", "feishu"))
-        },
+        ,
         activate = IO(activatedBots += botA.id),
-        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
+        persistFn =
+          Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
       )
       val sbB = new FeishuScanBind(
         root = root,
-        registerFn = opts => {
-          Option(opts.getOnQRCode).foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=BBBB-2222", 600)))
+        registerFn = opts =>
+          Option(opts.getOnQRCode)
+            .foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=BBBB-2222", 600)))
           gateB.get.unsafeRunSync()
           new RegisterAppResult("cli_qrbbbbbbbbbbbbbbbb", "sec_qr_b", new UserInfo("ou_b", "feishu"))
-        },
+        ,
         activate = IO(activatedBots += botB.id),
-        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
+        persistFn =
+          Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
       )
 
       val program = for
@@ -281,8 +313,14 @@ class PerBotFeishuSpec extends FunSuite:
       program.unsafeRunSync()
 
       assertEquals(activatedBots.toList, List(botA.id, botB.id))
-      assertEquals(FeishuCredentials.resolveForBot(root, botA.id, botA.isDefault).map(_.appId), Right("cli_qraaaaaaaaaaaaaaaa"))
-      assertEquals(FeishuCredentials.resolveForBot(root, botB.id, botB.isDefault).map(_.appId), Right("cli_qrbbbbbbbbbbbbbbbb"))
+      assertEquals(
+        FeishuCredentials.resolveForBot(root, botA.id, botA.isDefault).map(_.appId),
+        Right("cli_qraaaaaaaaaaaaaaaa")
+      )
+      assertEquals(
+        FeishuCredentials.resolveForBot(root, botB.id, botB.isDefault).map(_.appId),
+        Right("cli_qrbbbbbbbbbbbbbbbb")
+      )
     }
   }
 
@@ -296,13 +334,15 @@ class PerBotFeishuSpec extends FunSuite:
         root = root,
         registerFn = _ => new RegisterAppResult("cli_dupqr12345678901", "sec_1", new UserInfo("ou_1", "feishu")),
         activate = IO.unit,
-        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
+        persistFn =
+          Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
       )
       val sbB = new FeishuScanBind(
         root = root,
         registerFn = _ => new RegisterAppResult("cli_dupqr12345678901", "sec_2", new UserInfo("ou_2", "feishu")),
         activate = IO.unit,
-        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
+        persistFn =
+          Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
       )
 
       val program = for

@@ -26,10 +26,25 @@ class SmallLlmMemoryExtractorSpec extends FunSuite:
 
   private def mk20Messages(baseTs: Long): List[Message] =
     (1 to 18).toList.map { i =>
-      Message(MessageRole.Assistant, Left(s"internal draft $i"), timestamp = baseTs + i * 100L, messageId = Some(s"draft-$i"))
+      Message(
+        MessageRole.Assistant,
+        Left(s"internal draft $i"),
+        timestamp = baseTs + i * 100L,
+        messageId = Some(s"draft-$i")
+      )
     } ++ List(
-      Message(MessageRole.User, Left("Task #3988 decided to use structured-memory.db"), timestamp = baseTs + 2000L, messageId = Some("u-1")),
-      Message(MessageRole.Assistant, Left("<report>Confirmed #3988 uses structured-memory.db.</report>"), timestamp = baseTs + 3000L, messageId = Some("a-1"))
+      Message(
+        MessageRole.User,
+        Left("Task #3988 decided to use structured-memory.db"),
+        timestamp = baseTs + 2000L,
+        messageId = Some("u-1")
+      ),
+      Message(
+        MessageRole.Assistant,
+        Left("<report>Confirmed #3988 uses structured-memory.db.</report>"),
+        timestamp = baseTs + 3000L,
+        messageId = Some("a-1")
+      )
     )
 
   test("RootMemoryHook compaction trigger runs MemoryLookup -> MemoryCommit and keeps Soul.md/User.md untouched"):
@@ -111,8 +126,8 @@ class SmallLlmMemoryExtractorSpec extends FunSuite:
     assert(os.read(failLog).contains("schema_retry_exhausted"))
 
   test("Small LLM exception degrades silently without blocking compaction"):
-    val failingTurn: SmallLlmMemoryExtractor.SmallLlmTurn = (_, _) =>
-      IO.raiseError(new RuntimeException("provider 503"))
+    val failingTurn: SmallLlmMemoryExtractor.SmallLlmTurn =
+      (_, _) => IO.raiseError(new RuntimeException("provider 503"))
 
     val hook = RootMemoryHook.withExtractor(
       Some((msgs, sid) => SmallLlmMemoryExtractor.extract(tmpRoot, msgs, sid, failingTurn))
@@ -130,11 +145,19 @@ class SmallLlmMemoryExtractorSpec extends FunSuite:
     val conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + recallDb.toString)
     try
       val st = conn.createStatement()
-      st.execute("CREATE TABLE IF NOT EXISTS sessions(session_id TEXT PRIMARY KEY, name TEXT, kind TEXT, reason TEXT, agent_name TEXT, created_at INTEGER, updated_at INTEGER, msg_count INTEGER DEFAULT 0, first_ts INTEGER, last_ts INTEGER)")
-      st.execute("CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, ts INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, idx_text TEXT NOT NULL, hash TEXT NOT NULL, UNIQUE(session_id, ts, role, hash))")
+      st.execute(
+        "CREATE TABLE IF NOT EXISTS sessions(session_id TEXT PRIMARY KEY, name TEXT, kind TEXT, reason TEXT, agent_name TEXT, created_at INTEGER, updated_at INTEGER, msg_count INTEGER DEFAULT 0, first_ts INTEGER, last_ts INTEGER)"
+      )
+      st.execute(
+        "CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, ts INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, idx_text TEXT NOT NULL, hash TEXT NOT NULL, UNIQUE(session_id, ts, role, hash))"
+      )
       st.execute("INSERT INTO sessions(session_id, name) VALUES('s-rec', 'Recovery')")
-      st.execute(s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(101, 's-rec', ${T0 + 1000}, 'user', 'Decided on SQLite WAL mode', 'sqlite wal', 'h1')")
-      st.execute(s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(102, 's-rec', ${T0 + 2000}, 'assistant', '<report>SQLite WAL mode enabled.</report>', 'sqlite wal', 'h2')")
+      st.execute(
+        s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(101, 's-rec', ${T0 + 1000}, 'user', 'Decided on SQLite WAL mode', 'sqlite wal', 'h1')"
+      )
+      st.execute(
+        s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(102, 's-rec', ${T0 + 2000}, 'assistant', '<report>SQLite WAL mode enabled.</report>', 'sqlite wal', 'h2')"
+      )
       st.close()
     finally conn.close()
 

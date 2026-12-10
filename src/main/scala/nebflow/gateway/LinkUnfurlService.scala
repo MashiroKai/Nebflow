@@ -1,8 +1,8 @@
 package nebflow.gateway
 
 import cats.effect.{Deferred, IO}
-import io.circe.{Encoder, Json}
 import io.circe.syntax.*
+import io.circe.{Encoder, Json}
 import nebflow.gateway.ExternalOpenPolicy as P
 import nebflow.gateway.ExternalOpenPolicy.Refusal
 import nebflow.net.SocketFaces
@@ -12,6 +12,7 @@ import java.net.{InetAddress, SocketTimeoutException, URI}
 import java.nio.charset.{Charset, StandardCharsets}
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.util.matching.Regex
 
 /**
@@ -57,6 +58,7 @@ object LinkUnfurlService:
   )
 
   object UnfurlResult:
+
     given Encoder[UnfurlResult] = Encoder.instance { r =>
       Json.obj(
         "url" -> r.url.asJson,
@@ -101,8 +103,7 @@ object LinkUnfurlService:
             val existing = inFlight.putIfAbsent(normalized, fresh)
             if existing != null then existing.get
             else
-              fetchAndParse(normalized)
-                .attempt
+              fetchAndParse(normalized).attempt
                 .flatMap {
                   case Right(res) =>
                     putCache(normalized, res)
@@ -110,7 +111,10 @@ object LinkUnfurlService:
                   case Left(err) =>
                     val fallback = pendingResult(normalized, "fetch-failed", now())
                     putCache(normalized, fallback)
-                    fresh.complete(fallback).attempt.void *> IO.delay(inFlight.remove(normalized, fresh)).void.as(fallback)
+                    fresh
+                      .complete(fallback)
+                      .attempt
+                      .void *> IO.delay(inFlight.remove(normalized, fresh)).void.as(fallback)
                 }
           }
 
@@ -161,12 +165,10 @@ object LinkUnfurlService:
                         catch case _: Throwable => None
                       nextOpt match
                         case Some(nextUri) => hop(nextUri, hopsLeft - 1)
-                        case None          => IO.pure(pendingResult(rawUrl, "bad-redirect", now()))
+                        case None => IO.pure(pendingResult(rawUrl, "bad-redirect", now()))
                   case Right(Hop.Done(finalUri, status, contentType, body)) =>
-                    if status < 200 || status >= 300 then
-                      IO.pure(pendingResult(rawUrl, s"http-$status", now()))
-                    else
-                      resolveResultWithFaviconFallback(rawUrl, finalUri, contentType, body, gateFn, deadline)
+                    if status < 200 || status >= 300 then IO.pure(pendingResult(rawUrl, s"http-$status", now()))
+                    else resolveResultWithFaviconFallback(rawUrl, finalUri, contentType, body, gateFn, deadline)
                 }
 
           hop(uri, P.MaxRedirects)
@@ -225,7 +227,7 @@ object LinkUnfurlService:
                         catch case _: Throwable => None
                       nextOpt match
                         case Some(nextUri) => hop(nextUri, hopsLeft - 1)
-                        case None          => IO.pure(false)
+                        case None => IO.pure(false)
                   case Right(Right((status, ct))) =>
                     val lowerCt = ct.toLowerCase(Locale.ROOT)
                     val looksImage = lowerCt.startsWith("image/") || lowerCt.contains("octet-stream") || lowerCt.isEmpty
@@ -243,7 +245,8 @@ object LinkUnfurlService:
       val defaultPort = if scheme == "https" then 443 else 80
       val port = if uri.getPort > 0 then uri.getPort else defaultPort
       val remainingMs = math.max(500L, math.min(2500L, deadline - now())).toInt
-      val socket = SocketFaces.dialJudged(scheme, host, addr, port, math.min(ConnectTimeoutMs, remainingMs), remainingMs)
+      val socket =
+        SocketFaces.dialJudged(scheme, host, addr, port, math.min(ConnectTimeoutMs, remainingMs), remainingMs)
       try
         val out = socket.getOutputStream
         val in = new BufferedInputStream(socket.getInputStream)
@@ -253,9 +256,8 @@ object LinkUnfurlService:
         if status >= 300 && status < 400 then
           headers.get("location").filter(_.nonEmpty) match
             case Some(loc) => Left(new URI(loc))
-            case None      => Right((status, ""))
-        else
-          Right((status, headers.getOrElse("content-type", "")))
+            case None => Right((status, ""))
+        else Right((status, headers.getOrElse("content-type", "")))
       finally
         try socket.close()
         catch case _: Throwable => ()
@@ -281,7 +283,7 @@ object LinkUnfurlService:
         if status >= 300 && status < 400 then
           headers.get("location").filter(_.nonEmpty) match
             case Some(loc) => Hop.Redirect(new URI(loc))
-            case None      => Hop.Done(uri, status, "", Array.emptyByteArray)
+            case None => Hop.Done(uri, status, "", Array.emptyByteArray)
         else if status < 200 || status >= 300 then
           Hop.Done(uri, status, headers.getOrElse("content-type", ""), Array.emptyByteArray)
         else
@@ -404,12 +406,15 @@ object LinkUnfurlService:
     val sizesLower = sizesAttr.map(_.toLowerCase(Locale.ROOT).trim).getOrElse("")
     if sizesLower == "any" || isSvg then (true, 128)
     else
-      val dims = ReIconSize.findAllMatchIn(sizesLower).flatMap { m =>
-        for
-          w <- m.group(1).toIntOption
-          h <- m.group(2).toIntOption
-        yield math.max(w, h)
-      }.toList
+      val dims = ReIconSize
+        .findAllMatchIn(sizesLower)
+        .flatMap { m =>
+          for
+            w <- m.group(1).toIntOption
+            h <- m.group(2).toIntOption
+          yield math.max(w, h)
+        }
+        .toList
       if dims.nonEmpty then (true, dims.max)
       else (false, 0)
 
@@ -436,16 +441,16 @@ object LinkUnfurlService:
       val key = attrs.get("property").orElse(attrs.get("name")).map(_.toLowerCase(Locale.ROOT)).getOrElse("")
       val content = attrs.get("content").map(cleanText).filter(_.nonEmpty)
       (key, content) match
-        case ("og:title", Some(v))            if ogTitle.isEmpty       => ogTitle = Some(v)
-        case ("twitter:title", Some(v))       if twTitle.isEmpty       => twTitle = Some(v)
-        case ("og:description", Some(v))      if ogDesc.isEmpty        => ogDesc = Some(v)
-        case ("twitter:description", Some(v)) if twDesc.isEmpty        => twDesc = Some(v)
-        case ("description", Some(v))         if metaDesc.isEmpty      => metaDesc = Some(v)
-        case ("og:image", Some(v))            if ogImage.isEmpty       => ogImage = resolveHttpUrl(baseUri, v)
+        case ("og:title", Some(v)) if ogTitle.isEmpty => ogTitle = Some(v)
+        case ("twitter:title", Some(v)) if twTitle.isEmpty => twTitle = Some(v)
+        case ("og:description", Some(v)) if ogDesc.isEmpty => ogDesc = Some(v)
+        case ("twitter:description", Some(v)) if twDesc.isEmpty => twDesc = Some(v)
+        case ("description", Some(v)) if metaDesc.isEmpty => metaDesc = Some(v)
+        case ("og:image", Some(v)) if ogImage.isEmpty => ogImage = resolveHttpUrl(baseUri, v)
         case ("og:image:secure_url", Some(v)) if ogImageSecure.isEmpty => ogImageSecure = resolveHttpUrl(baseUri, v)
-        case ("twitter:image", Some(v))       if twImage.isEmpty       => twImage = resolveHttpUrl(baseUri, v)
-        case ("og:site_name", Some(v))        if ogSiteName.isEmpty    => ogSiteName = Some(v)
-        case _                                                         => ()
+        case ("twitter:image", Some(v)) if twImage.isEmpty => twImage = resolveHttpUrl(baseUri, v)
+        case ("og:site_name", Some(v)) if ogSiteName.isEmpty => ogSiteName = Some(v)
+        case _ => ()
     }
 
     ReLinkTag.findAllMatchIn(headSlice).foreach { m =>
@@ -462,7 +467,8 @@ object LinkUnfurlService:
         attrs.get("href").map(cleanText).filter(_.nonEmpty).foreach { href =>
           resolveHttpUrl(baseUri, href).foreach { resolvedUrl =>
             val (hasExplicit, px) = parseIconSizePx(attrs.get("sizes"), attrs.get("type"))
-            val isHighResRel = tokens.contains("fluid-icon") || tokens.contains("apple-touch-icon") || tokens.contains("apple-touch-icon-precomposed")
+            val isHighResRel = tokens.contains("fluid-icon") || tokens
+              .contains("apple-touch-icon") || tokens.contains("apple-touch-icon-precomposed")
             // Tier preference (lower tier number = higher priority):
             //   0: explicit size >= 32px (or SVG / sizes="any")
             //   1: fluid-icon / apple-touch-icon without explicit < 32px
@@ -479,7 +485,8 @@ object LinkUnfurlService:
         }
     }
 
-    val bestFavicon = iconCandidates.result()
+    val bestFavicon = iconCandidates
+      .result()
       .sortBy(c => (c.tier, -c.sizePx, c.order))
       .headOption
       .map(_.url)
@@ -548,10 +555,13 @@ object LinkUnfurlService:
       else
         val probe = new String(body, 0, math.min(body.length, 4096), StandardCharsets.ISO_8859_1)
         ReMetaCharset.findFirstMatchIn(probe).map(_.group(1))
-    fromHeader.orElse(fromMeta).flatMap { name =>
-      try Some(Charset.forName(name))
-      catch case _: Throwable => None
-    }.getOrElse(StandardCharsets.UTF_8)
+    fromHeader
+      .orElse(fromMeta)
+      .flatMap { name =>
+        try Some(Charset.forName(name))
+        catch case _: Throwable => None
+      }
+      .getOrElse(StandardCharsets.UTF_8)
 
   // ── Bounded HTTP/1.1 Reader ────────────────────────────────────────────
 
@@ -603,11 +613,14 @@ object LinkUnfurlService:
         if room > 0 then
           val take = math.min(room, len)
           out.write(chunk, 0, take)
-          val snippet = new String(out.toByteArray, math.max(0, out.size() - 2048), math.min(out.size(), 2048), StandardCharsets.ISO_8859_1)
-          if snippet.toLowerCase(Locale.ROOT).contains("</head>") || out.size() >= maxBytes then
-            stop = true
-        else
-          stop = true
+          val snippet = new String(
+            out.toByteArray,
+            math.max(0, out.size() - 2048),
+            math.min(out.size(), 2048),
+            StandardCharsets.ISO_8859_1
+          )
+          if snippet.toLowerCase(Locale.ROOT).contains("</head>") || out.size() >= maxBytes then stop = true
+        else stop = true
 
     val chunked = headers.get("transfer-encoding").exists(_.toLowerCase(Locale.ROOT).contains("chunked"))
     val declared = headers.get("content-length").flatMap(_.toLongOption).filter(_ >= 0)
@@ -640,7 +653,12 @@ object LinkUnfurlService:
             left -= n
         if more && !isDone() then readLine(input)
 
-  private def readFixed(input: InputStream, declared: Long, append: (Array[Byte], Int) => Unit, isDone: () => Boolean): Unit =
+  private def readFixed(
+    input: InputStream,
+    declared: Long,
+    append: (Array[Byte], Int) => Unit,
+    isDone: () => Boolean
+  ): Unit =
     val buf = new Array[Byte](16 * 1024)
     var left = declared
     while left > 0 && !isDone() do

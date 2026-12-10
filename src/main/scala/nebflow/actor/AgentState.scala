@@ -267,6 +267,7 @@ case class AgentRecord(
 )
 
 object AgentRecord:
+
   private def cleanSid(sid: String): String =
     sid.trim.stripPrefix("team-")
 
@@ -303,9 +304,7 @@ object AgentRecord:
         else None
       }
 
-  /**
-   * 收集当前节点沿 `parentSessionId` 到 `rootSessionId` 的有序祖先链（带环保护、去重）。
-   */
+  /** 收集当前节点沿 `parentSessionId` 到 `rootSessionId` 的有序祖先链（带环保护、去重）。 */
   def collectAncestorSessionIds(
     sessionId: String,
     parentSessionId: String,

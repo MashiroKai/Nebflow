@@ -130,9 +130,7 @@ class UploadOpKeyStore(private val path: os.Path):
         val servers = readServers() + (origin -> ServerCapability(origin, now))
         writeDoc(readRecords(), servers, now)
       }
-    }.handleErrorWith(e =>
-      IO(logger.warn(s"capability note failed (degraded to in-process only): ${e.getMessage}")).void
-    )
+    }.handleErrorWith(e => logger.warn(s"capability note failed (degraded to in-process only): ${e.getMessage}").void)
 
   // ── 文件面（原子 tmp+rename，PendingAskLedger 先例）────────────────────
 
@@ -146,7 +144,7 @@ class UploadOpKeyStore(private val path: os.Path):
           now
         )
       }
-    }.handleErrorWith(e => IO(logger.warn(s"op key retire failed (stays pending): ${e.getMessage}")))
+    }.handleErrorWith(e => logger.warn(s"op key retire failed (stays pending): ${e.getMessage}"))
       .void
 
   /** TTL 清扫 + 条目上限：过期条目丢弃；超限时先丢最老的终态、再丢最老的 pending。 */

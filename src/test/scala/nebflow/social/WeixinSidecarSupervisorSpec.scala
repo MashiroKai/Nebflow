@@ -509,6 +509,7 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
 
     val disarmed: scala.collection.mutable.ListBuffer[WeixinSidecarSupervisor.Guard] =
       scala.collection.mutable.ListBuffer.empty
+
     val disarmedRoots: scala.collection.mutable.ListBuffer[os.Path] =
       scala.collection.mutable.ListBuffer.empty
     var failArm: Boolean = false

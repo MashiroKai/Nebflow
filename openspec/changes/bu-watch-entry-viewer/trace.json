@@ -14,7 +14,7 @@
         "src/main/resources/web/css/chat.css"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (A4 前端半) 围观签只读解剖：无围观中文字/共享缩放胶囊/安全区/输入族全缺席"}
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (M1 只读观察态) 顶部横幅+右下仅缩放/适配胶囊；无接入桥、无主动接管钮、输入族全缺席"}
       ]
     },
     {
@@ -36,7 +36,7 @@
         "src/main/resources/web/js/locales/en.js"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致"}
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (M1 接管态、断开最后一帧保护与交还闭环) 断开立即撤销输入/遮罩可见；交还控制权先撤输入再发 finish"}
       ]
     },
     {

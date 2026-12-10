@@ -1,8 +1,8 @@
 package nebflow.core.browser
 
 import io.circe.Json
-import io.circe.syntax.*
 import io.circe.parser.parse
+import io.circe.syntax.*
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}

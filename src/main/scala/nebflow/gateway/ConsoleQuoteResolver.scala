@@ -101,6 +101,7 @@ object ConsoleQuoteResolver:
       }
     end if
   end structured
+
   private def isAsciiAlphaNum(c: Char): Boolean =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 

@@ -8,6 +8,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.concurrent.duration.*
 
 class HumanTodoStore(baseDir: os.Path = PathUtil.dataRoot / "human-todos"):

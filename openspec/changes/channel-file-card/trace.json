@@ -7,7 +7,7 @@
       "scenario": "CFC-SCN-001",
       "implementation": ["src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
       "tests": [
-        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3 a FAILED conversion STILL SENDS THE FILE (the 12-03 incident shape): no [未转图] card at all"},
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3 an on-disk markdown product is delivered as the original file only"},
         {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W4 a FAILED conversion STILL SENDS THE FILE (file_path) and puts out NO [未转图] card"}
       ]
     },
@@ -25,7 +25,7 @@
       "scenario": "CFC-SCN-003",
       "implementation": ["src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
       "tests": [
-        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3c NEGATIVE CONTROL: a REFUSED file upload degrades visibly and sends NO preview image"},
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3b a REFUSED original file upload degrades with retrieval-link guidance and sends no image"},
         {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W9 an OVERSIZE file never attempts the send: [文件过大] text card + console guidance, dedup records"}
       ]
     },

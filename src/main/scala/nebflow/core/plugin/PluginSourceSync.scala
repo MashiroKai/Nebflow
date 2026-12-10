@@ -405,8 +405,10 @@ object PluginSourceSync:
 
   def invalidateCheckCache(): Unit = checkAllCache.set(None)
 
-  /** 全量状态（面板一次拿全）。只对**声明表**里的包探远端——seed 包零网络。
-   *  并行探测所有源声明包（避免串行阻塞），并带短 TTL 缓存（写面更新时主动失效）。 */
+  /**
+   * 全量状态（面板一次拿全）。只对**声明表**里的包探远端——seed 包零网络。
+   *  并行探测所有源声明包（避免串行阻塞），并带短 TTL 缓存（写面更新时主动失效）。
+   */
   def checkAll(): IO[List[Status]] =
     IO.defer {
       val rootKey = PathUtil.dataRoot.toString

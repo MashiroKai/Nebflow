@@ -1,10 +1,7 @@
 package nebflow.cli
 
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.PrintStream
-import java.nio.charset.Charset
-import java.nio.charset.StandardCharsets
+import java.io.{ByteArrayOutputStream, OutputStream, PrintStream}
+import java.nio.charset.{Charset, StandardCharsets}
 
 /**
  * 统一 CLI 控制台输出出口：

@@ -375,7 +375,10 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
         IsolationGuards.assertSwitchRolledBack(before, RootLayer.Account(machineRoot, "a", acctA)),
         Right(())
       )
-      IsolationGuards.assertSwitchRolledBack(before, RootLayer.Account(machineRoot, "b", machineRoot / "accounts" / "b")) match
+      IsolationGuards.assertSwitchRolledBack(
+        before,
+        RootLayer.Account(machineRoot, "b", machineRoot / "accounts" / "b")
+      ) match
         case Left(msg) => assert(msg.contains("SWITCH-NOT-ROLLED-BACK"), s"稳定码缺失：$msg")
         case Right(()) => fail("切换没回到原账号，必须被 I3 断言抓住")
       IsolationGuards.assertSwitchRolledBack(before, RootLayer.Flat(machineRoot, machineRoot)) match

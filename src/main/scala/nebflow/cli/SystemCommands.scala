@@ -48,6 +48,7 @@ object UpdateCommand extends CliCommand:
   // 直接调用——方法面早已 private[cli]，对象面的 private 会把测试口一并封死。
   private[cli] object UpdateRun extends CliSubcommand:
     def name = "run"
+
     def description =
       "Run update (--channel stable|beta, --beta, --dry-run, --from <jar> two-phase local, --device for remote)"
 
@@ -568,77 +569,78 @@ object StatusCommand extends CliCommand:
       GatewayClient.readPort.flatMap { port =>
         DetachedApply.readState(nebflow.shared.PathUtil.dataRoot).flatMap { applyState =>
           IO.blocking {
-          val pidOpt = nebflow.cli.ProcessManager.readPid()
-          val pidRunning = pidOpt.exists(nebflow.cli.ProcessManager.isRunning)
-          // A5: the pid file alone made `status` report "✗ Gateway not running"
-          // while the gateway was actually serving (cross-home start, raced
-          // cleanup, an older build that wrote no pid). Probe the port too:
-          // an identity probe first (is the occupant ours?), then a plain TCP
-          // connect to tell "someone else is on this port" from "free".
-          val ours =
-            if pidRunning then None
-            else nebflow.cli.SingleInstanceGuard.checkPortBlocking("127.0.0.1", port)
-          val foreign =
-            if pidRunning || ours.isDefined then false
-            else nebflow.cli.SingleInstanceGuard.connectProbeAccepted(port)
-          val running = pidRunning || ours.isDefined
+            val pidOpt = nebflow.cli.ProcessManager.readPid()
+            val pidRunning = pidOpt.exists(nebflow.cli.ProcessManager.isRunning)
+            // A5: the pid file alone made `status` report "✗ Gateway not running"
+            // while the gateway was actually serving (cross-home start, raced
+            // cleanup, an older build that wrote no pid). Probe the port too:
+            // an identity probe first (is the occupant ours?), then a plain TCP
+            // connect to tell "someone else is on this port" from "free".
+            val ours =
+              if pidRunning then None
+              else nebflow.cli.SingleInstanceGuard.checkPortBlocking("127.0.0.1", port)
+            val foreign =
+              if pidRunning || ours.isDefined then false
+              else nebflow.cli.SingleInstanceGuard.connectProbeAccepted(port)
+            val running = pidRunning || ours.isDefined
 
-          // Phase 2 (§3.1): ownership sidecar fields — daemon true only for
-          // launcher-started instances; no meta file → null (not false).
-          val meta = PidMeta.read()
-          val startedBy = meta.map(_.startedBy)
-          val mode = meta.flatMap(_.mode)
-          val daemon: Option[Boolean] = startedBy.map(_ == PidMeta.StartedByLauncher)
-          val applyFailure = applyState.flatMap(s => DetachedApply.formatFailureNotice(s, nebflow.shared.PathUtil.dataRoot))
+            // Phase 2 (§3.1): ownership sidecar fields — daemon true only for
+            // launcher-started instances; no meta file → null (not false).
+            val meta = PidMeta.read()
+            val startedBy = meta.map(_.startedBy)
+            val mode = meta.flatMap(_.mode)
+            val daemon: Option[Boolean] = startedBy.map(_ == PidMeta.StartedByLauncher)
+            val applyFailure =
+              applyState.flatMap(s => DetachedApply.formatFailureNotice(s, nebflow.shared.PathUtil.dataRoot))
 
-          // Exit codes: 0 running / 3 not running / 4 abnormal (foreign
-          // occupant). CliResult.Exit keeps the text face prefix-free.
-          val code = if running then 0 else if foreign then 4 else 3
+            // Exit codes: 0 running / 3 not running / 4 abnormal (foreign
+            // occupant). CliResult.Exit keeps the text face prefix-free.
+            val code = if running then 0 else if foreign then 4 else 3
 
-          if ctx.json then
-            val lastApplyJson = applyState.map { s =>
-              io.circe.Json.obj(
-                "kind" -> s.kind.asJson,
-                "phase" -> s.phase.asJson,
-                "port" -> s.port.asJson,
-                "targetVersion" -> s.targetVersion.asJson,
-                "cause" -> s.cause.asJson,
-                "ts" -> s.ts.asJson,
-                "log" -> DetachedApply.logPath(nebflow.shared.PathUtil.dataRoot).toString.asJson
+            if ctx.json then
+              val lastApplyJson = applyState.map { s =>
+                io.circe.Json.obj(
+                  "kind" -> s.kind.asJson,
+                  "phase" -> s.phase.asJson,
+                  "port" -> s.port.asJson,
+                  "targetVersion" -> s.targetVersion.asJson,
+                  "cause" -> s.cause.asJson,
+                  "ts" -> s.ts.asJson,
+                  "log" -> DetachedApply.logPath(nebflow.shared.PathUtil.dataRoot).toString.asJson
+                )
+              }
+              CliResult.Exit(
+                code,
+                io.circe.Json
+                  .obj(
+                    "running" -> running.asJson,
+                    "pid" -> pidOpt.asJson,
+                    "port" -> port.asJson,
+                    "version" -> nebflow.Version.string.asJson,
+                    "daemon" -> daemon.asJson,
+                    "startedBy" -> startedBy.asJson,
+                    "mode" -> mode.asJson,
+                    "lastApply" -> lastApplyJson.asJson
+                  )
+                  .spaces2
               )
-            }
-            CliResult.Exit(
-              code,
-              io.circe.Json
-                .obj(
-                  "running" -> running.asJson,
-                  "pid" -> pidOpt.asJson,
-                  "port" -> port.asJson,
-                  "version" -> nebflow.Version.string.asJson,
-                  "daemon" -> daemon.asJson,
-                  "startedBy" -> startedBy.asJson,
-                  "mode" -> mode.asJson,
-                  "lastApply" -> lastApplyJson.asJson
-                )
-                .spaces2
-            )
-          else
-            val head =
-              if pidRunning then s"✓ Gateway running (pid: ${pidOpt.get}, port: $port)"
-              else if ours.isDefined then s"✓ Gateway running (port: $port, no pid file)"
-              else if foreign then s"✗ Gateway not running (port $port is in use by another program)"
-              else "✗ Gateway not running"
-            val metaLines = startedBy match
-              case Some(by) =>
-                List(
-                  s"  started-by: $by" +
-                    mode.fold("")(m => s" ($m)") +
-                    (if daemon.contains(true) then " [daemon]" else "")
-                )
-              case None => Nil
-            val applyLines = applyFailure.toList
-            CliResult.Exit(code, (head :: metaLines ++ applyLines).mkString("\n"))
-          end if
+            else
+              val head =
+                if pidRunning then s"✓ Gateway running (pid: ${pidOpt.get}, port: $port)"
+                else if ours.isDefined then s"✓ Gateway running (port: $port, no pid file)"
+                else if foreign then s"✗ Gateway not running (port $port is in use by another program)"
+                else "✗ Gateway not running"
+              val metaLines = startedBy match
+                case Some(by) =>
+                  List(
+                    s"  started-by: $by" +
+                      mode.fold("")(m => s" ($m)") +
+                      (if daemon.contains(true) then " [daemon]" else "")
+                  )
+                case None => Nil
+              val applyLines = applyFailure.toList
+              CliResult.Exit(code, (head :: metaLines ++ applyLines).mkString("\n"))
+            end if
           }
         }
       }
@@ -675,285 +677,284 @@ object DoctorCommand extends CliCommand:
     def run(ctx: CliContext): IO[CliResult] =
       IO.blocking(runSync(ctx))
 
-    def runSync(ctx: CliContext): CliResult = {
+    def runSync(ctx: CliContext): CliResult =
       val fix = ctx.args.get("fix").contains("true")
       val fixSeqCounter = fix || ctx.args.get("fix-seq-counter").contains("true")
-        val osName = sys.props.getOrElse("os.name", "").toLowerCase
-        val isWindows = osName.contains("win")
-        val isMac = osName.contains("mac")
-        val isLinux = osName.contains("linux")
+      val osName = sys.props.getOrElse("os.name", "").toLowerCase
+      val isWindows = osName.contains("win")
+      val isMac = osName.contains("mac")
+      val isLinux = osName.contains("linux")
 
-        val checks = scala.collection.mutable.ListBuffer.empty[Diagnostic]
-        val fixes = scala.collection.mutable.ListBuffer.empty[String]
-        val configDir = ctx.configDir
-        val configPath = nebflow.shared.PathUtil.configJsonReadPath(configDir)
+      val checks = scala.collection.mutable.ListBuffer.empty[Diagnostic]
+      val fixes = scala.collection.mutable.ListBuffer.empty[String]
+      val configDir = ctx.configDir
+      val configPath = nebflow.shared.PathUtil.configJsonReadPath(configDir)
 
-        // --- 1. Java ---
-        val javaVer = sys.props.getOrElse("java.version", "unknown")
-        val javaMajor =
-          try javaVer.takeWhile(_.isDigit).toInt
-          catch case _ => 0
-        val javaOk = javaMajor >= 21
+      // --- 1. Java ---
+      val javaVer = sys.props.getOrElse("java.version", "unknown")
+      val javaMajor =
+        try javaVer.takeWhile(_.isDigit).toInt
+        catch case _ => 0
+      val javaOk = javaMajor >= 21
+      checks += Diagnostic(
+        "Java",
+        javaOk,
+        javaVer,
+        if !javaOk && fix then
+          fixes += "Java 21+ required — please install or update JDK (https://adoptium.net/temurin/releases/?version=21)"
+          "Java 21+ required — install JDK 21, then re-run 'stand doctor --fix'"
+        else if !javaOk then
+          "Java 21+ required — install JDK 21 (https://adoptium.net/temurin/releases/?version=21), then re-run 'stand doctor'"
+        else ""
+      )
+
+      // --- 2. Config file ---
+      val configExists = os.exists(configPath)
+      val (configOk, configDetail, configFix) =
+        if !configExists then
+          if fix then
+            os.write.over(configPath, "{}", createFolders = true)
+            fixes += s"Created empty config: $configPath"
+            (true, s"Created: $configPath", "")
+          else (false, s"Not found: $configPath", "Run with --fix to create")
+        else
+          // Validate JSON
+          val content =
+            try os.read(configPath)
+            catch case _ => ""
+          parse(content) match
+            case Right(json) =>
+              // Check it's a valid object (not array or primitive)
+              if json.isObject then (true, s"Valid JSON ($configPath)", "")
+              else if fix then
+                val backupPath = configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
+                os.move.over(configPath, backupPath)
+                os.write.over(configPath, "{}")
+                fixes += s"Invalid JSON (was ${json.name}) — backed up to $backupPath, reset to {}"
+                (true, s"Reset to empty: $configPath", "")
+              else (false, s"Invalid: expected JSON object, got ${json.name}", "Run with --fix to reset")
+            case Left(err) =>
+              // Try to restore from snapshot
+              val snaps = ConfigSnapshot.snapshots()
+              if fix then
+                snaps.headOption match
+                  case Some(snap) =>
+                    try
+                      os.copy.over(snap, configPath, createFolders = true)
+                      fixes += s"Restored config from snapshot: ${snap.last}"
+                      (true, s"Restored from snapshot: ${snap.last}", "")
+                    catch
+                      case e: Exception =>
+                        val backupPath =
+                          configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
+                        try os.move.over(configPath, backupPath)
+                        catch case _ => ()
+                        os.write.over(configPath, "{}")
+                        fixes += s"Corrupt config (parse error at ${err.message}) — backed up, reset to {}"
+                        (true, "Reset to empty", "")
+                  case None =>
+                    val backupPath =
+                      configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
+                    try os.move.over(configPath, backupPath)
+                    catch case _ => ()
+                    os.write.over(configPath, "{}")
+                    fixes += s"Corrupt config (no snapshots) — backed up, reset to {}"
+                    (true, "Reset to empty", "")
+              else (false, s"Corrupt JSON: ${err.message}", "Run with --fix to restore from snapshot")
+              end if
+          end match
+      checks += Diagnostic("Config", configOk, configDetail, configFix)
+
+      // --- 3. Config snapshots ---
+      val snaps = ConfigSnapshot.snapshots()
+      if snaps.nonEmpty then
+        checks += Diagnostic("Snapshots", true, s"${snaps.length} snapshot(s), latest: ${snaps.head.last}", "")
+      else checks += Diagnostic("Snapshots", true, "No snapshots yet (created on next successful start)", "")
+
+      // --- 4. Auth token ---
+      val authPath = configDir / "auth.json"
+      val authExists = os.exists(authPath)
+      checks += Diagnostic(
+        "Auth",
+        authExists,
+        if authExists then authPath.toString else s"Not found: $authPath",
+        if !authExists then "Created automatically on next start" else ""
+      )
+
+      // --- 5. PID file / Gateway status ---
+      val isDefaultRoot =
+        nebflow.core.root.IsolationGuards.normalize(configDir) ==
+          nebflow.core.root.IsolationGuards.normalize(nebflow.shared.PathUtil.dataRoot)
+      val pidOpt =
+        if isDefaultRoot then ProcessManager.readPid()
+        else nebflow.core.root.DeviceLedger.readPid(configDir)
+      val gatewayRunning = pidOpt.exists(ProcessManager.isRunning)
+      val port = nebflow.shared.Branding
+        .env("GATEWAY_PORT")
+        .flatMap(_.toIntOption)
+        .getOrElse(nebflow.shared.Defaults.brandDefaultPort)
+      if gatewayRunning then checks += Diagnostic("Gateway", true, s"Running (pid=${pidOpt.get}, port=$port)", "")
+      else
+        // Stale PID file? 台账在设备层（账号数据隔离批 P5），探活与清账同源走 ProcessManager.pidPath
+        val pidExists = os.exists(ProcessManager.pidPath)
+        if pidExists && fix then
+          ProcessManager.removePid()
+          fixes += "Removed stale PID file"
+          checks += Diagnostic(
+            "Gateway",
+            false,
+            "Not running (cleaned stale PID file)",
+            "Run 'stand start' to start"
+          )
+        else if pidExists then
+          checks += Diagnostic(
+            "Gateway",
+            false,
+            "Not running (stale PID file)",
+            "Run with --fix to clean, or 'stand start'"
+          )
+        else checks += Diagnostic("Gateway", false, "Not running", "Run 'stand start'")
+        end if
+      end if
+
+      // --- 6. Disk space ---
+      val homeDir = java.io.File(sys.props("user.home"))
+      val freeGB = homeDir.getUsableSpace / (1024 * 1024 * 1024)
+      val totalGB = homeDir.getTotalSpace / (1024 * 1024 * 1024)
+      val usagePercent = ((totalGB - freeGB) * 100 / Math.max(totalGB, 1))
+      val diskOk = usagePercent < 90
+      checks += Diagnostic(
+        "Disk",
+        diskOk,
+        s"${freeGB}GB free / ${totalGB}GB total (${usagePercent}% used)",
+        if !diskOk then "Free up disk space" else ""
+      )
+
+      // --- 7. Sessions directory ---
+      val sessionsDir = configDir / "sessions"
+      val sessionsOk = os.exists(sessionsDir)
+      if !sessionsOk && fix then
+        os.makeDir.all(sessionsDir)
+        fixes += s"Created sessions directory: $sessionsDir"
+        checks += Diagnostic("Sessions", true, s"Created: $sessionsDir", "")
+      else
         checks += Diagnostic(
-          "Java",
-          javaOk,
-          javaVer,
-          if !javaOk && fix then
-            fixes += "Java 21+ required — please install or update JDK (https://adoptium.net/temurin/releases/?version=21)"
-            "Java 21+ required — install JDK 21, then re-run 'stand doctor --fix'"
-          else if !javaOk then
-            "Java 21+ required — install JDK 21 (https://adoptium.net/temurin/releases/?version=21), then re-run 'stand doctor'"
+          "Sessions",
+          sessionsOk,
+          if sessionsOk then s"$sessionsDir" else "Not found",
+          if !sessionsOk then "Run with --fix to create" else ""
+        )
+
+      // --- 8. Port availability (if gateway not running) ---
+      if !gatewayRunning then
+        try
+          val serverSocket = new java.net.ServerSocket(port)
+          serverSocket.close()
+          checks += Diagnostic("Port", true, s"$port available", "")
+        catch
+          case _: java.net.BindException =>
+            checks += Diagnostic(
+              "Port",
+              false,
+              s"Port $port in use by another process",
+              if isWindows then "Run 'netstat -ano | findstr :$port' to find the process"
+              else s"Run 'lsof -i :$port' to find the process"
+            )
+          case _ =>
+            checks += Diagnostic("Port", true, s"$port (check skipped)", "")
+      end if
+
+      // --- 9. Platform-specific checks ---
+      if isWindows then
+        // Check if running from a path with non-ASCII characters (common issue on Chinese Windows)
+        val home = sys.props("user.home")
+        val hasNonAscii = home.exists(c => c > 127)
+        if hasNonAscii then
+          checks += Diagnostic("Platform", true, s"Windows (home has non-ASCII chars — usually OK)", "")
+        else checks += Diagnostic("Platform", true, "Windows", "")
+
+        // Cross-drive check: warn if working directory and home are on different drives
+        val pwd = sys.props("user.dir")
+        val homeDrive = home.take(1).toUpperCase
+        val pwdDrive = pwd.take(1).toUpperCase
+        if homeDrive != pwdDrive then
+          checks += Diagnostic(
+            "Paths",
+            true,
+            s"Home=$homeDrive: drive, CWD=$pwdDrive: drive (cross-drive paths resolved automatically)",
+            ""
+          )
+        else checks += Diagnostic("Paths", true, s"Home=$home CWD=$pwd", "")
+      else
+        // Unix: check write permission on config dir
+        val canWrite = configDir.toIO.canWrite()
+        checks += Diagnostic(
+          "Permissions",
+          canWrite,
+          if canWrite then s"Write OK: $configDir" else s"Cannot write: $configDir",
+          if !canWrite && fix then
+            try
+              configDir.toIO.setWritable(true)
+              fixes += s"Fixed write permission: $configDir"
+              "Fixed"
+            catch case _ => "Run: chmod u+w " + configDir.toString
+          else if !canWrite then "Run: chmod u+w " + configDir.toString
           else ""
         )
+      end if
 
-        // --- 2. Config file ---
-        val configExists = os.exists(configPath)
-        val (configOk, configDetail, configFix) =
-          if !configExists then
-            if fix then
-              os.write.over(configPath, "{}", createFolders = true)
-              fixes += s"Created empty config: $configPath"
-              (true, s"Created: $configPath", "")
-            else (false, s"Not found: $configPath", "Run with --fix to create")
-          else
-            // Validate JSON
-            val content =
-              try os.read(configPath)
-              catch case _ => ""
-            parse(content) match
-              case Right(json) =>
-                // Check it's a valid object (not array or primitive)
-                if json.isObject then (true, s"Valid JSON ($configPath)", "")
-                else if fix then
-                  val backupPath = configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
-                  os.move.over(configPath, backupPath)
-                  os.write.over(configPath, "{}")
-                  fixes += s"Invalid JSON (was ${json.name}) — backed up to $backupPath, reset to {}"
-                  (true, s"Reset to empty: $configPath", "")
-                else (false, s"Invalid: expected JSON object, got ${json.name}", "Run with --fix to reset")
-              case Left(err) =>
-                // Try to restore from snapshot
-                val snaps = ConfigSnapshot.snapshots()
-                if fix then
-                  snaps.headOption match
-                    case Some(snap) =>
-                      try
-                        os.copy.over(snap, configPath, createFolders = true)
-                        fixes += s"Restored config from snapshot: ${snap.last}"
-                        (true, s"Restored from snapshot: ${snap.last}", "")
-                      catch
-                        case e: Exception =>
-                          val backupPath =
-                            configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
-                          try os.move.over(configPath, backupPath)
-                          catch case _ => ()
-                          os.write.over(configPath, "{}")
-                          fixes += s"Corrupt config (parse error at ${err.message}) — backed up, reset to {}"
-                          (true, "Reset to empty", "")
-                    case None =>
-                      val backupPath =
-                        configDir / (configPath.last + nebflow.shared.PathUtil.configMigrationBackupSuffix)
-                      try os.move.over(configPath, backupPath)
-                      catch case _ => ()
-                      os.write.over(configPath, "{}")
-                      fixes += s"Corrupt config (no snapshots) — backed up, reset to {}"
-                      (true, "Reset to empty", "")
-                else (false, s"Corrupt JSON: ${err.message}", "Run with --fix to restore from snapshot")
-                end if
-            end match
-        checks += Diagnostic("Config", configOk, configDetail, configFix)
-
-        // --- 3. Config snapshots ---
-        val snaps = ConfigSnapshot.snapshots()
-        if snaps.nonEmpty then
-          checks += Diagnostic("Snapshots", true, s"${snaps.length} snapshot(s), latest: ${snaps.head.last}", "")
-        else checks += Diagnostic("Snapshots", true, "No snapshots yet (created on next successful start)", "")
-
-        // --- 4. Auth token ---
-        val authPath = configDir / "auth.json"
-        val authExists = os.exists(authPath)
+      // --- 10. Logs directory ---
+      val logsDir = configDir / "logs"
+      val logsOk = os.exists(logsDir)
+      if !logsOk && fix then
+        os.makeDir.all(logsDir)
+        fixes += s"Created logs directory: $logsDir"
+        checks += Diagnostic("Logs", true, s"Created: $logsDir", "")
+      else
         checks += Diagnostic(
-          "Auth",
-          authExists,
-          if authExists then authPath.toString else s"Not found: $authPath",
-          if !authExists then "Created automatically on next start" else ""
+          "Logs",
+          logsOk,
+          if logsOk then s"$logsDir" else "Not found (auto-created on start)",
+          if !logsOk then "" else ""
         )
 
-        // --- 5. PID file / Gateway status ---
-        val isDefaultRoot =
-          nebflow.core.root.IsolationGuards.normalize(configDir) ==
-            nebflow.core.root.IsolationGuards.normalize(nebflow.shared.PathUtil.dataRoot)
-        val pidOpt =
-          if isDefaultRoot then ProcessManager.readPid()
-          else nebflow.core.root.DeviceLedger.readPid(configDir)
-        val gatewayRunning = pidOpt.exists(ProcessManager.isRunning)
-        val port = nebflow.shared.Branding
-          .env("GATEWAY_PORT")
-          .flatMap(_.toIntOption)
-          .getOrElse(nebflow.shared.Defaults.brandDefaultPort)
-        if gatewayRunning then checks += Diagnostic("Gateway", true, s"Running (pid=${pidOpt.get}, port=$port)", "")
-        else
-          // Stale PID file? 台账在设备层（账号数据隔离批 P5），探活与清账同源走 ProcessManager.pidPath
-          val pidExists = os.exists(ProcessManager.pidPath)
-          if pidExists && fix then
-            ProcessManager.removePid()
-            fixes += "Removed stale PID file"
-            checks += Diagnostic(
-              "Gateway",
-              false,
-              "Not running (cleaned stale PID file)",
-              "Run 'stand start' to start"
-            )
-          else if pidExists then
-            checks += Diagnostic(
-              "Gateway",
-              false,
-              "Not running (stale PID file)",
-              "Run with --fix to clean, or 'stand start'"
-            )
-          else checks += Diagnostic("Gateway", false, "Not running", "Run 'stand start'")
-          end if
-        end if
+      // --- 11. NebLink domain / legacy domain check ---
+      checks += checkNeblinkDomain(configDir, fix, fixes)
 
-        // --- 6. Disk space ---
-        val homeDir = java.io.File(sys.props("user.home"))
-        val freeGB = homeDir.getUsableSpace / (1024 * 1024 * 1024)
-        val totalGB = homeDir.getTotalSpace / (1024 * 1024 * 1024)
-        val usagePercent = ((totalGB - freeGB) * 100 / Math.max(totalGB, 1))
-        val diskOk = usagePercent < 90
-        checks += Diagnostic(
-          "Disk",
-          diskOk,
-          s"${freeGB}GB free / ${totalGB}GB total (${usagePercent}% used)",
-          if !diskOk then "Free up disk space" else ""
-        )
+      // --- 12. DB seq/counter.json integrity (design §3.6) ---
+      checks += checkSeqCounter(configDir, gatewayRunning, fixSeqCounter, fixes)
 
-        // --- 7. Sessions directory ---
-        val sessionsDir = configDir / "sessions"
-        val sessionsOk = os.exists(sessionsDir)
-        if !sessionsOk && fix then
-          os.makeDir.all(sessionsDir)
-          fixes += s"Created sessions directory: $sessionsDir"
-          checks += Diagnostic("Sessions", true, s"Created: $sessionsDir", "")
-        else
-          checks += Diagnostic(
-            "Sessions",
-            sessionsOk,
-            if sessionsOk then s"$sessionsDir" else "Not found",
-            if !sessionsOk then "Run with --fix to create" else ""
-          )
-
-        // --- 8. Port availability (if gateway not running) ---
-        if !gatewayRunning then
-          try
-            val serverSocket = new java.net.ServerSocket(port)
-            serverSocket.close()
-            checks += Diagnostic("Port", true, s"$port available", "")
-          catch
-            case _: java.net.BindException =>
-              checks += Diagnostic(
-                "Port",
-                false,
-                s"Port $port in use by another process",
-                if isWindows then "Run 'netstat -ano | findstr :$port' to find the process"
-                else s"Run 'lsof -i :$port' to find the process"
+      // --- Build output ---
+      if ctx.json then
+        CliResult.Json(
+          Json.obj(
+            "version" -> nebflow.Version.string.asJson,
+            "checks" -> checks.toList.map { d =>
+              Json.obj(
+                "name" -> d.name.asJson,
+                "ok" -> d.ok.asJson,
+                "detail" -> d.detail.asJson,
+                "hint" -> d.hint.asJson
               )
-            case _ =>
-              checks += Diagnostic("Port", true, s"$port (check skipped)", "")
-        end if
-
-        // --- 9. Platform-specific checks ---
-        if isWindows then
-          // Check if running from a path with non-ASCII characters (common issue on Chinese Windows)
-          val home = sys.props("user.home")
-          val hasNonAscii = home.exists(c => c > 127)
-          if hasNonAscii then
-            checks += Diagnostic("Platform", true, s"Windows (home has non-ASCII chars — usually OK)", "")
-          else checks += Diagnostic("Platform", true, "Windows", "")
-
-          // Cross-drive check: warn if working directory and home are on different drives
-          val pwd = sys.props("user.dir")
-          val homeDrive = home.take(1).toUpperCase
-          val pwdDrive = pwd.take(1).toUpperCase
-          if homeDrive != pwdDrive then
-            checks += Diagnostic(
-              "Paths",
-              true,
-              s"Home=$homeDrive: drive, CWD=$pwdDrive: drive (cross-drive paths resolved automatically)",
-              ""
-            )
-          else checks += Diagnostic("Paths", true, s"Home=$home CWD=$pwd", "")
-        else
-          // Unix: check write permission on config dir
-          val canWrite = configDir.toIO.canWrite()
-          checks += Diagnostic(
-            "Permissions",
-            canWrite,
-            if canWrite then s"Write OK: $configDir" else s"Cannot write: $configDir",
-            if !canWrite && fix then
-              try
-                configDir.toIO.setWritable(true)
-                fixes += s"Fixed write permission: $configDir"
-                "Fixed"
-              catch case _ => "Run: chmod u+w " + configDir.toString
-            else if !canWrite then "Run: chmod u+w " + configDir.toString
-            else ""
+            }.asJson,
+            "fixes" -> fixes.toList.asJson
           )
-        end if
-
-        // --- 10. Logs directory ---
-        val logsDir = configDir / "logs"
-        val logsOk = os.exists(logsDir)
-        if !logsOk && fix then
-          os.makeDir.all(logsDir)
-          fixes += s"Created logs directory: $logsDir"
-          checks += Diagnostic("Logs", true, s"Created: $logsDir", "")
-        else
-          checks += Diagnostic(
-            "Logs",
-            logsOk,
-            if logsOk then s"$logsDir" else "Not found (auto-created on start)",
-            if !logsOk then "" else ""
-          )
-
-        // --- 11. NebLink domain / legacy domain check ---
-        checks += checkNeblinkDomain(configDir, fix, fixes)
-
-        // --- 12. DB seq/counter.json integrity (design §3.6) ---
-        checks += checkSeqCounter(configDir, gatewayRunning, fixSeqCounter, fixes)
-
-        // --- Build output ---
-        if ctx.json then
-          CliResult.Json(
-            Json.obj(
-              "version" -> nebflow.Version.string.asJson,
-              "checks" -> checks.toList.map { d =>
-                Json.obj(
-                  "name" -> d.name.asJson,
-                  "ok" -> d.ok.asJson,
-                  "detail" -> d.detail.asJson,
-                  "hint" -> d.hint.asJson
-                )
-              }.asJson,
-              "fixes" -> fixes.toList.asJson
-            )
-          )
-        else
-          val lines = scala.collection.mutable.ListBuffer.empty[String]
-          lines += s"${nebflow.shared.Branding.productName} ${nebflow.Version.string} — diagnostics"
+        )
+      else
+        val lines = scala.collection.mutable.ListBuffer.empty[String]
+        lines += s"${nebflow.shared.Branding.productName} ${nebflow.Version.string} — diagnostics"
+        lines += ""
+        for d <- checks do
+          val icon = if d.ok then "✓" else "✗"
+          val line = s"  $icon ${d.name}: ${d.detail}"
+          lines += line
+          if d.hint.nonEmpty then lines += s"     → ${d.hint}"
+        if fixes.nonEmpty then
           lines += ""
-          for d <- checks do
-            val icon = if d.ok then "✓" else "✗"
-            val line = s"  $icon ${d.name}: ${d.detail}"
-            lines += line
-            if d.hint.nonEmpty then lines += s"     → ${d.hint}"
-          if fixes.nonEmpty then
-            lines += ""
-            lines += "Fixes applied:"
-            fixes.foreach(f => lines += s"  ✓ $f")
-          CliResult.Text(lines.toList)
-        end if
-      }
+          lines += "Fixes applied:"
+          fixes.foreach(f => lines += s"  ✓ $f")
+        CliResult.Text(lines.toList)
+      end if
 
     private def extractHost(rawUrl: String): Option[String] =
       val trimmed = rawUrl.trim
@@ -1029,7 +1030,8 @@ object DoctorCommand extends CliCommand:
                       if extractHost(s.url).exists(isRetiredNebflowHost) then s.copy(url = defaultServerUrl) else s
                     }
                     val updatedLogto = cfg.logto.map { l =>
-                      if extractHost(l.endpoint).exists(isRetiredNebflowHost) then l.copy(endpoint = defaultLogtoEndpoint)
+                      if extractHost(l.endpoint).exists(isRetiredNebflowHost) then
+                        l.copy(endpoint = defaultLogtoEndpoint)
                       else l
                     }
                     val updatedPortal = cfg.portalUrl.map { p =>

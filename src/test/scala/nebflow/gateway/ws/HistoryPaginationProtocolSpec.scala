@@ -22,6 +22,7 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
   os.remove.all(tempRoot)
   os.makeDir.all(tempRoot)
   os.makeDir.all(tempRoot / "agents" / "general")
+
   os.write.over(
     tempRoot / "agents" / "general" / "agent.json",
     """{"name":"general","description":"history protocol spec agent","tools":[],"category":"standalone"}"""
@@ -111,7 +112,9 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
       replays <- askReplayed.get
     yield (frames, replays)
 
-  test("corrupt ui.json without shadow returns retryable historyPageError, never vacuum historyPage, and skips replayPendingAsks") {
+  test(
+    "corrupt ui.json without shadow returns retryable historyPageError, never vacuum historyPage, and skips replayPendingAsks"
+  ) {
     val sessionsDir = tempRoot / "corrupt-sessions"
     val tasksDir = tempRoot / "corrupt-tasks"
     os.makeDir.all(sessionsDir)
@@ -140,8 +143,7 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
       val sid = s"unreadable-ui-${scala.util.Random.nextInt(10000)}"
       val blocked = tempRoot / "sessions" / s"$sid.ui.json"
       os.makeDir.all(blocked)
-      for
-        (frames, replays) <- wsGetHistory(res, sid, ""","requestId":"req-unreadable","beforeIndex":20""")
+      for (frames, replays) <- wsGetHistory(res, sid, ""","requestId":"req-unreadable","beforeIndex":20""")
       yield
         assertEquals(replays, 0, "pending Asks must not replay on error")
         val f = frames.head
@@ -152,7 +154,9 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
     }
   }
 
-  test("protocol echoes requestId, requestedBeforeIndex, windowVersion, trimVersion and detects cursor_stale on recall/bounds") {
+  test(
+    "protocol echoes requestId, requestedBeforeIndex, windowVersion, trimVersion and detects cursor_stale on recall/bounds"
+  ) {
     withStore { res =>
       val sid = s"protocol-cursor-stale-${scala.util.Random.nextInt(10000)}"
       for

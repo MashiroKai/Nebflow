@@ -63,6 +63,11 @@ const WHITELIST = [
   'tests/branding-migration.spec.mjs',  // b) rename-day 旧品牌启动夹具（迁移测试）
   'tests/plugins-panel-pure-plugins.spec.mjs', // b) ⑦ 品牌清扫门禁自身（模式字面）
   'src/main/resources/seed/plugins/website/skills/deploy-website/SKILL.md', // c) 显式 legacy 标注
+  'delivery/mobile-diff-survey-20261118/fixtures/', // a) 冻结的调研测试夹具（含旧 README 快照）
+  'src/main/resources/web/js/reseatTarget.js',     // b) 控制台域闸注释引用退役域行为
+  'scripts/tests/reseat-target.test.mjs',          // b) 控制台域闸测试：验证对退役域的拦截
+  'src/main/scala/nebflow/cli/SystemCommands.scala', // b) stand doctor 旧域配置自检守卫
+  'src/test/scala/nebflow/cli/DoctorSpec.scala',   // b) stand doctor 旧域配置自检测试
 ];
 const whitelisted = (p) => WHITELIST.some((w) => p === w || p.startsWith(w));
 

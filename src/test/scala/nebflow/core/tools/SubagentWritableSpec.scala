@@ -67,6 +67,7 @@ class SubagentWritableSpec extends CatsEffectSuite:
     captured: TrieMap[String, List[LlmRequest]] = TrieMap.empty
   ) extends LlmHandle[IO]:
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
@@ -79,7 +80,9 @@ class SubagentWritableSpec extends CatsEffectSuite:
       Behaviors.receiveMessage[AgentCommand](_ => IO.pure(loop))
     system.spawn(loop, s"parent-${scala.util.Random.nextInt(100000)}")
 
-  private def withEnv[A](llm: LlmHandle[IO])(f: (ActorSystem, SharedResources, nebflow.actor.ActorRef[AgentCommand]) => IO[A]): IO[A] =
+  private def withEnv[A](llm: LlmHandle[IO])(
+    f: (ActorSystem, SharedResources, nebflow.actor.ActorRef[AgentCommand]) => IO[A]
+  ): IO[A] =
     val system = ActorSystem("subagent-writable-spec")
     (for
       parent <- dummyParent(system)
@@ -115,12 +118,26 @@ class SubagentWritableSpec extends CatsEffectSuite:
     }
   }
 
-  test("2. mode='worker' exposes 8 tools, forbids recursion/orchestration, and enforces parentAllowedTools intersection") {
+  test(
+    "2. mode='worker' exposes 8 tools, forbids recursion/orchestration, and enforces parentAllowedTools intersection"
+  ) {
     val workerDef = BuiltinAgents.entry(BuiltinAgents.SubagentWorkerName).get.toAgentDef
     val fixed = AgentCore.fixedToolsFor(workerDef)
     assertEquals(fixed, AgentCore.SubagentWorkerFixedTools)
     assertEquals(fixed, Set("Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"))
-    List("Subagent", "AskUserQuestion", "AskHost", "Delegate", "Mail", "ChainWrite", "NodeEdit", "TaskBoard", "Pop", "Schedule", "MemoryNote")
+    List(
+      "Subagent",
+      "AskUserQuestion",
+      "AskHost",
+      "Delegate",
+      "Mail",
+      "ChainWrite",
+      "NodeEdit",
+      "TaskBoard",
+      "Pop",
+      "Schedule",
+      "MemoryNote"
+    )
       .foreach(forbidden => assert(!fixed.contains(forbidden), s"worker must forbid $forbidden"))
 
     val captured = TrieMap.empty[String, List[LlmRequest]]
@@ -139,11 +156,20 @@ class SubagentWritableSpec extends CatsEffectSuite:
         parentAllowedTools = Some(Set("Read", "Edit", "Bash"))
       )
       for
-        badMode <- SubagentTool.call(JsonObject.fromIterable(List("prompt" -> "x".asJson, "mode" -> "admin".asJson)), ctx)
+        badMode <- SubagentTool.call(
+          JsonObject.fromIterable(List("prompt" -> "x".asJson, "mode" -> "admin".asJson)),
+          ctx
+        )
         _ = assert(badMode.isLeft)
-        badIso <- SubagentTool.call(JsonObject.fromIterable(List("prompt" -> "x".asJson, "isolation" -> "docker".asJson)), ctx)
+        badIso <- SubagentTool.call(
+          JsonObject.fromIterable(List("prompt" -> "x".asJson, "isolation" -> "docker".asJson)),
+          ctx
+        )
         _ = assert(badIso.isLeft)
-        out <- SubagentTool.call(JsonObject.fromIterable(List("prompt" -> "edit x".asJson, "mode" -> "worker".asJson)), ctx)
+        out <- SubagentTool.call(
+          JsonObject.fromIterable(List("prompt" -> "edit x".asJson, "mode" -> "worker".asJson)),
+          ctx
+        )
         _ = assert(out.isRight, s"worker failed: $out")
         body = out.toOption.get
         _ = assert(body.contains("[Subagent hand-back]"))
@@ -153,7 +179,11 @@ class SubagentWritableSpec extends CatsEffectSuite:
         reqs = captured.values.flatten.toList
         _ = assert(reqs.nonEmpty)
         toolNames = reqs.head.tools.getOrElse(Nil).map(_.name).toSet
-        _ = assertEquals(toolNames, Set("Read", "Edit", "Bash"), "one-way tightening must intersect with parentAllowedTools")
+        _ = assertEquals(
+          toolNames,
+          Set("Read", "Edit", "Bash"),
+          "one-way tightening must intersect with parentAllowedTools"
+        )
       yield ()
     }
   }
@@ -232,7 +262,8 @@ class SubagentWritableSpec extends CatsEffectSuite:
 
   test("6a. isolation='worktree' auto-cleans when no changes are made") {
     val repo = initTempGitRepo()
-    val llm = new ScriptedLlm(_ => IO.pure(List(StreamChunk.TextDelta("nothing changed"), StreamChunk.Done(None, None))))
+    val llm =
+      new ScriptedLlm(_ => IO.pure(List(StreamChunk.TextDelta("nothing changed"), StreamChunk.Done(None, None))))
     withEnv(llm) { (system, res, parent) =>
       val ctx = ToolContext(
         projectRoot = repo.toString,
@@ -280,8 +311,7 @@ class SubagentWritableSpec extends CatsEffectSuite:
             StreamChunk.Done(None, None)
           )
         )
-      else
-        IO.pure(List(StreamChunk.TextDelta("wrote worker-output.txt"), StreamChunk.Done(None, None)))
+      else IO.pure(List(StreamChunk.TextDelta("wrote worker-output.txt"), StreamChunk.Done(None, None)))
     })
 
     withEnv(llm) { (system, res, parent) =>
@@ -296,7 +326,11 @@ class SubagentWritableSpec extends CatsEffectSuite:
       for
         out <- SubagentTool.call(
           JsonObject.fromIterable(
-            List("prompt" -> "create worker-output.txt".asJson, "mode" -> "worker".asJson, "isolation" -> "worktree".asJson)
+            List(
+              "prompt" -> "create worker-output.txt".asJson,
+              "mode" -> "worker".asJson,
+              "isolation" -> "worktree".asJson
+            )
           ),
           ctx
         )
@@ -320,20 +354,22 @@ class SubagentWritableSpec extends CatsEffectSuite:
     val captured = TrieMap.empty[String, List[LlmRequest]]
     val prevProp = System.getProperty("nebflow.subagent.workerMaxTurns")
     val turn = new AtomicInteger(0)
-    val llm = new ScriptedLlm({ _ =>
-      val n = turn.incrementAndGet()
-      if n == 1 then
-        IO.pure(
-          List(
-            StreamChunk.ToolCallChunk(
-              ToolCall("tc-1", "Glob", JsonObject.fromIterable(List("pattern" -> "*.md".asJson)))
-            ),
-            StreamChunk.Done(None, None)
+    val llm = new ScriptedLlm(
+      { _ =>
+        val n = turn.incrementAndGet()
+        if n == 1 then
+          IO.pure(
+            List(
+              StreamChunk.ToolCallChunk(
+                ToolCall("tc-1", "Glob", JsonObject.fromIterable(List("pattern" -> "*.md".asJson)))
+              ),
+              StreamChunk.Done(None, None)
+            )
           )
-        )
-      else
-        IO.pure(List(StreamChunk.TextDelta("forced summary at maxTurns"), StreamChunk.Done(None, None)))
-    }, captured)
+        else IO.pure(List(StreamChunk.TextDelta("forced summary at maxTurns"), StreamChunk.Done(None, None)))
+      },
+      captured
+    )
 
     (IO(System.setProperty("nebflow.subagent.workerMaxTurns", "2")) *>
       withEnv(llm) { (system, res, parent) =>

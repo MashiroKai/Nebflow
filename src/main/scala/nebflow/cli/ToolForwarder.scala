@@ -6,6 +6,7 @@ import nebflow.shared.PathUtil
 import java.io.{IOException, InputStream, OutputStream}
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
+
 import scala.util.Try
 
 enum ToolRuntime:
@@ -44,7 +45,7 @@ object ToolForwarder:
   private def resolveInterpreter(runtime: ToolRuntime): String =
     runtime match
       case ToolRuntime.Python3 => pythonCmd
-      case ToolRuntime.Node    => "node"
+      case ToolRuntime.Node => "node"
 
   private def ancestors(start: os.Path, maxDepth: Int): List[os.Path] =
     Iterator
@@ -90,7 +91,7 @@ object ToolForwarder:
 
   private def pumpStream(in: InputStream, out: OutputStream): Thread =
     val t = new Thread(
-      () => {
+      () =>
         val buf = new Array[Byte](8192)
         try
           var n = in.read(buf)
@@ -100,7 +101,7 @@ object ToolForwarder:
             n = in.read(buf)
         catch case _: IOException => ()
         finally Try(in.close()): Unit
-      },
+      ,
       "stand-tool-forwarder-io"
     )
     t.setDaemon(true)

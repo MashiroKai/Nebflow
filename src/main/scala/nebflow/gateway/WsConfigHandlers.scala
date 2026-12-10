@@ -443,7 +443,9 @@ private[gateway] object WsConfigHandlers:
       thinkingOverrides <- sharedResources.sessionThinkingOverrides.get
       globalThinking <- sharedResources.thinkingConfigRef.get
       botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
-      defaultOpt <- sharedResources.providerRegistry.getCandidates().map(_.headOption.map(c => s"${c.providerId}/${c.model}"))
+      defaultOpt <- sharedResources.providerRegistry
+        .getCandidates()
+        .map(_.headOption.map(c => s"${c.providerId}/${c.model}"))
       sessionOverride = overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
       botDefault = botOpt.flatMap(_.modelRef.map(_.trim).filter(_.nonEmpty))
       currentOpt = sessionOverride.orElse(botDefault)

@@ -100,7 +100,9 @@ class BotClearHistorySpec extends CatsEffectSuite:
       .unsafeRunSync()
     sessionStore.markUnread(bot.sessionId).unsafeRunSync()
 
-    val resp = routes.run(authed(Request[IO](Method.POST, Uri.unsafeFromString(s"/api/bots/${bot.id}/clear-history")))).unsafeRunSync()
+    val resp = routes
+      .run(authed(Request[IO](Method.POST, Uri.unsafeFromString(s"/api/bots/${bot.id}/clear-history"))))
+      .unsafeRunSync()
     assertEquals(resp.status, Status.Ok)
     val body = resp.as[Json].unsafeRunSync()
     assertEquals(body.hcursor.get[Boolean]("ok").toOption, Some(true))
@@ -130,7 +132,9 @@ class BotClearHistorySpec extends CatsEffectSuite:
   }
 
   test("POST /api/bots/:id/clear-history returns 404 for unknown bot") {
-    val resp = routes.run(authed(Request[IO](Method.POST, Uri.unsafeFromString("/api/bots/no-such-bot/clear-history")))).unsafeRunSync()
+    val resp = routes
+      .run(authed(Request[IO](Method.POST, Uri.unsafeFromString("/api/bots/no-such-bot/clear-history"))))
+      .unsafeRunSync()
     assertEquals(resp.status, Status.NotFound)
   }
 
@@ -139,13 +143,17 @@ class BotClearHistorySpec extends CatsEffectSuite:
     sessionStore.saveMessagesForSession(meta.id, List(Message(MessageRole.User, Left("ping")))).unsafeRunSync()
     sessionStore.appendUiMessages(meta.id, List(UiMessage.User(text = "ping", timestamp = 1000L))).unsafeRunSync()
 
-    val resp = routes.run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString(s"/api/sessions/${meta.id}/messages")))).unsafeRunSync()
+    val resp = routes
+      .run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString(s"/api/sessions/${meta.id}/messages"))))
+      .unsafeRunSync()
     assertEquals(resp.status, Status.Ok)
 
     assertEquals(sessionStore.getUiMessages(meta.id, 0, 50).unsafeRunSync()._2, 0)
     assert(!os.exists(PathUtil.dataRoot / "sessions" / s"${meta.id}.json"))
     assert(sessionStore.getSessionMeta(meta.id).unsafeRunSync().isDefined)
 
-    val notFound = routes.run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString("/api/sessions/missing-sid/messages")))).unsafeRunSync()
+    val notFound = routes
+      .run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString("/api/sessions/missing-sid/messages"))))
+      .unsafeRunSync()
     assertEquals(notFound.status, Status.NotFound)
   }

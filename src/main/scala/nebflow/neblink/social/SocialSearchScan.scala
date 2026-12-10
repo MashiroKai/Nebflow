@@ -33,8 +33,7 @@ private[nebflow] object SocialSearchScan:
       accHits: List[Hit],
       skippedOlder: Boolean
     ): IO[Result] =
-      if pages >= MaxPagesPerConversation then
-        IO.pure(Result(accHits, pages, truncated = true, failed = false))
+      if pages >= MaxPagesPerConversation then IO.pure(Result(accHits, pages, truncated = true, failed = false))
       else
         fetch(id, after, PageSize).flatMap {
           case Left(_) =>
@@ -42,10 +41,8 @@ private[nebflow] object SocialSearchScan:
           case Right(msgs) =>
             val hits = msgs.filter(matches).map(Hit(id, _))
             val nextHits = accHits ++ hits
-            if msgs.size < PageSize then
-              IO.pure(Result(nextHits, pages + 1, truncated = skippedOlder, failed = false))
-            else if msgs.last.id <= after then
-              IO.pure(Result(nextHits, pages + 1, truncated = true, failed = true))
+            if msgs.size < PageSize then IO.pure(Result(nextHits, pages + 1, truncated = skippedOlder, failed = false))
+            else if msgs.last.id <= after then IO.pure(Result(nextHits, pages + 1, truncated = true, failed = true))
             else scanForward(id, msgs.last.id, pages + 1, nextHits, skippedOlder)
         }
 
@@ -54,8 +51,8 @@ private[nebflow] object SocialSearchScan:
       else
         val probeAfter = lo + step
         fetch(id, probeAfter, 1).flatMap {
-          case Left(_)         => IO.pure(Left(()))
-          case Right(Nil)      => IO.pure(Right((lo, probeAfter)))
+          case Left(_) => IO.pure(Left(()))
+          case Right(Nil) => IO.pure(Right((lo, probeAfter)))
           case Right(m :: _) =>
             if m.id <= lo then IO.pure(Right((lo, probeAfter)))
             else
@@ -68,8 +65,8 @@ private[nebflow] object SocialSearchScan:
       else
         val mid = lo + (hi - lo) / 2L
         fetch(id, mid, 1).flatMap {
-          case Left(_)       => IO.pure(Left(()))
-          case Right(Nil)    => narrowTail(id, lo, mid, steps + 1)
+          case Left(_) => IO.pure(Left(()))
+          case Right(Nil) => narrowTail(id, lo, mid, steps + 1)
           case Right(m :: _) =>
             val nextLo = if m.id > lo then m.id else mid + 1L
             narrowTail(id, nextLo, math.max(nextLo, hi), steps + 1)
@@ -92,8 +89,7 @@ private[nebflow] object SocialSearchScan:
                   case Left(_) => IO.pure(Result(Nil, 1, truncated = true, failed = true))
                   case Right(tailHi) =>
                     val startAfter = math.max(0L, tailHi - WindowSize)
-                    if startAfter <= page1LastId then
-                      scanForward(id, page1LastId, 1, page1Hits, skippedOlder = false)
+                    if startAfter <= page1LastId then scanForward(id, page1LastId, 1, page1Hits, skippedOlder = false)
                     else scanForward(id, startAfter, 0, Nil, skippedOlder = true)
                 }
             }

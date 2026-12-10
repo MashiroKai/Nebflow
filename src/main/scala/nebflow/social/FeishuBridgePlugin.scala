@@ -1974,7 +1974,9 @@ final class FeishuBridgePlugin(
 
   private def strikes(): List[Json] =
     botIdOpt
-      .fold(SocialChannels.channelHealth(root, FeishuBridgePlugin.Name))(id => SocialChannels.botChannelHealth(root, id))
+      .fold(SocialChannels.channelHealth(root, FeishuBridgePlugin.Name))(id =>
+        SocialChannels.botChannelHealth(root, id)
+      )
       .flatMap(_.hcursor.downField("strikes").as[List[Json]].toOption)
       .getOrElse(Nil)
 

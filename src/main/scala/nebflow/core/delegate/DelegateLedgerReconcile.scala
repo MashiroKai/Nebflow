@@ -288,17 +288,18 @@ object DelegateLedgerReconcile:
           (cancelOk, restartOk)
         }.flatMap {
           case (Right(_), Right(_)) =>
-            IO(
-              logger
-                .info(s"[ledger-reconcile] '${rec.id}' terminal row '${t.status}' — tombstone/restart marks cleared")
-            ).as(true)
+            logger
+              .info(s"[ledger-reconcile] '${rec.id}' terminal row '${t.status}' — tombstone/restart marks cleared")
+              .as(true)
           case (c, r) =>
-            IO(logger.warn(s"[ledger-reconcile] terminal-mark clear failed for '${rec.id}': cancel=$c restart=$r"))
+            logger
+              .warn(s"[ledger-reconcile] terminal-mark clear failed for '${rec.id}': cancel=$c restart=$r")
               .as(false)
         }
       case Right(_) => IO.pure(false) // 在飞 / pending-recovery / 行缺失：fail-close 零触碰
       case Left(err) =>
-        IO(logger.warn(s"[ledger-reconcile] task-row read failed for '${rec.id}' (marks kept): ${err.getMessage}"))
+        logger
+          .warn(s"[ledger-reconcile] task-row read failed for '${rec.id}' (marks kept): ${err.getMessage}")
           .as(false)
     }
 

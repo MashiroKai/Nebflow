@@ -353,7 +353,10 @@ class MailToolRootSenderSpec extends FunSuite:
       // 5. Unknown sessionId must still return unresolvableError
       val rUnknown = MailTool
         .call(
-          JsonObject("address" -> Json.fromString("00000000-0000-0000-0000-000000000000"), "message" -> Json.fromString("hi")),
+          JsonObject(
+            "address" -> Json.fromString("00000000-0000-0000-0000-000000000000"),
+            "message" -> Json.fromString("hi")
+          ),
           spiderRootCtx
         )
         .unsafeRunSync()

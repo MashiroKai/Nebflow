@@ -40,7 +40,14 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
   private def p50(samplesNs: Vector[Long]): Double = percentileMs(samplesNs, 0.50)
   private def p95(samplesNs: Vector[Long]): Double = percentileMs(samplesNs, 0.95)
 
-  private def mkTask(taskId: String, parentId: String, rootId: String, desc: String, status: String, now: Long): SubAgentTask =
+  private def mkTask(
+    taskId: String,
+    parentId: String,
+    rootId: String,
+    desc: String,
+    status: String,
+    now: Long
+  ): SubAgentTask =
     SubAgentTask(
       taskId = taskId,
       parentSessionId = parentId,
@@ -188,7 +195,8 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       assertEquals(revokedStatus, Status.Forbidden)
 
       // 4. Modify 61st -> 200 + new ETag + body
-      val updatedTasks = rootTasks.updated(0, rootTasks.head.copy(status = "completed", completedAt = Some(now + 5000L)))
+      val updatedTasks =
+        rootTasks.updated(0, rootTasks.head.copy(status = "completed", completedAt = Some(now + 5000L)))
       taskStore.saveTasks(rootId, updatedTasks).unsafeRunSync()
       val (modStatus, modBytes, modEtag, _, modCe) = doGet()
       assertEquals(modStatus, Status.Ok)
@@ -242,7 +250,9 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       // 1. Initial bounded reset (1 MiB file -> 64 KiB tail window, truncated=true)
       val initCmd = RemoteBgOutputLog.streamCommand(posixPath, None, 0L, RemoteBgOutputLog.TailMaxBytes)
       val initRaw = runBash(initCmd)
-      val initChunkParsed = RemoteBgOutputLog.parseStreamOutput(initRaw).getOrElse(fail(s"missing init stream chunk; cmd=[$initCmd] raw=[$initRaw]"))
+      val initChunkParsed = RemoteBgOutputLog
+        .parseStreamOutput(initRaw)
+        .getOrElse(fail(s"missing init stream chunk; cmd=[$initCmd] raw=[$initRaw]"))
       assertEquals(initChunkParsed.kind, "reset")
       assertEquals(initChunkParsed.truncated, true)
       assertEquals(initChunkParsed.next, 1024L * 1024L)
@@ -250,7 +260,8 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       var offset = initChunkParsed.next
 
       // Unchanged poll -> 0 data bytes
-      val unchRaw = runBash(RemoteBgOutputLog.streamCommand(posixPath, Some(gen), offset, RemoteBgOutputLog.TailMaxBytes))
+      val unchRaw =
+        runBash(RemoteBgOutputLog.streamCommand(posixPath, Some(gen), offset, RemoteBgOutputLog.TailMaxBytes))
       val unchParsed = RemoteBgOutputLog.parseStreamOutput(unchRaw).getOrElse(fail("missing unchanged chunk"))
       assertEquals(unchParsed.kind, "unchanged")
       assertEquals(unchParsed.data, "")
@@ -299,9 +310,11 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       val utf8Tail = "你好世界🚀🎉cd"
       val utf8Payload = utf8Head + utf8Tail
       os.write.over(utf8File, utf8Head.getBytes(StandardCharsets.UTF_8))
-      val firstU = RemoteBgOutputLog.parseStreamOutput(
-        runBash(RemoteBgOutputLog.streamCommand(utf8Posix, None, 0L, 7L))
-      ).getOrElse(fail("missing first utf8 chunk"))
+      val firstU = RemoteBgOutputLog
+        .parseStreamOutput(
+          runBash(RemoteBgOutputLog.streamCommand(utf8Posix, None, 0L, 7L))
+        )
+        .getOrElse(fail("missing first utf8 chunk"))
       var uOff = firstU.next
       val uGen = Some(firstU.generation)
       val uOut = new StringBuilder(firstU.data)
@@ -319,7 +332,8 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
 
       // 4. Truncation / rotation -> explicit reset
       os.write.over(logFile, "rotated-new-log\n".getBytes(StandardCharsets.UTF_8))
-      val rotRaw = runBash(RemoteBgOutputLog.streamCommand(posixPath, Some(gen), offset, RemoteBgOutputLog.TailMaxBytes))
+      val rotRaw =
+        runBash(RemoteBgOutputLog.streamCommand(posixPath, Some(gen), offset, RemoteBgOutputLog.TailMaxBytes))
       val rotParsed = RemoteBgOutputLog.parseStreamOutput(rotRaw).getOrElse(fail("missing reset chunk"))
       assertEquals(rotParsed.kind, "reset")
       assertEquals(rotParsed.data, "rotated-new-log\n")
@@ -435,13 +449,14 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
         wireBodyBytes += bytes.length.toLong
         resp.headers.get(CIString("ETag")).map(_.head.value) match
           case Some(e) => lastEtag = Some(e)
-          case None    => lastEtag = None
+          case None => lastEtag = None
         unchangedLatencies += dt
         (resp.status, bytes.length.toLong)
 
       val (_, initBytes) = doGet()
       (1 to 60).foreach(_ => doGet())
-      val updatedTasks = rootTasks.updated(0, rootTasks.head.copy(status = "completed", completedAt = Some(now + 5000L)))
+      val updatedTasks =
+        rootTasks.updated(0, rootTasks.head.copy(status = "completed", completedAt = Some(now + 5000L)))
       taskStore.saveTasks(rootId, updatedTasks).unsafeRunSync()
       val (_, modBytes) = doGet()
 
@@ -509,6 +524,7 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
     val execCount = new AtomicLong(0L)
 
     server.setExecutor(pool)
+
     server.createContext(
       "/api/neblink/remote-exec",
       (ex: HttpExchange) =>
@@ -516,8 +532,7 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
         reqBytes.addAndGet(bodyBytes.length.toLong)
         execCount.incrementAndGet()
         val bodyStr = new String(bodyBytes, StandardCharsets.UTF_8)
-        val cmd = parse(bodyStr)
-          .toOption
+        val cmd = parse(bodyStr).toOption
           .flatMap(_.hcursor.downField("params").downField("command").as[String].toOption)
           .getOrElse("")
         val out = bashRunner(cmd)
@@ -532,10 +547,12 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
     server.start()
 
     def address: String = s"http://127.0.0.1:${server.getAddress.getPort}"
+
     def resetCounters(): Unit =
       reqBytes.set(0L)
       respBytes.set(0L)
       execCount.set(0L)
+
     def close(): Unit =
       server.stop(0)
       pool.shutdownNow()
@@ -630,7 +647,9 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       (0 to 100).foreach { idx =>
         val jid = f"bench-leg-$idx%03d"
         registeredJobs += jid
-        BgTaskRegistry.register(jid, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = legPosix).unsafeRunSync()
+        BgTaskRegistry
+          .register(jid, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = legPosix)
+          .unsafeRunSync()
       }
       stub.resetCounters()
 
@@ -675,7 +694,9 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
       writeInit1MiB(strFile)
       val strJob = "bench-str-000"
       registeredJobs += strJob
-      BgTaskRegistry.register(strJob, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = strPosix).unsafeRunSync()
+      BgTaskRegistry
+        .register(strJob, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = strPosix)
+        .unsafeRunSync()
       stub.resetCounters()
 
       var strHttpWireBytes = 0L

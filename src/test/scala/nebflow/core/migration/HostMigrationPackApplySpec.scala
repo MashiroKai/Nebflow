@@ -947,7 +947,9 @@ class HostMigrationPackApplySpec extends FunSuite:
       assertEquals(os.read(dataRoot / "projects" / "local-proj" / "project.json"), localOriginal)
     }
 
-  test("social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"):
+  test(
+    "social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"
+  ):
     import cats.effect.unsafe.implicits.global
     withTempDir("hm-social-db-") { tmp =>
       val srcRoot = tmp / "src"
@@ -1011,7 +1013,8 @@ class HostMigrationPackApplySpec extends FunSuite:
       val restoredStore = new nebflow.neblink.social.SocialHistoryStore(() => dstDefault)
       val readBack = restoredStore.listMessages("conv-alice", 0L, 50).unsafeRunSync().getOrElse(fail("read failed"))
       assertEquals(readBack.map(_.body), List("Migration social history test payload"))
-      val searchHits = restoredStore.searchMessages("Migration social", "friend").unsafeRunSync().getOrElse(fail("search failed"))
+      val searchHits =
+        restoredStore.searchMessages("Migration social", "friend").unsafeRunSync().getOrElse(fail("search failed"))
       assertEquals(searchHits.map(_.messageId), List(101L))
 
       // Pack with allSessions = true: social-media included

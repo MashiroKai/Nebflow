@@ -116,7 +116,8 @@ object RefResolver:
         val sourceKind = sanitize(src.downField("sourceKind").as[String].getOrElse(""))
         val rawLocator = src.downField("locator").as[String].getOrElse("").trim
         val validLocator =
-          if rawLocator.nonEmpty && nebflow.shared.SocialMessageLocator.parse(rawLocator).isRight then sanitize(rawLocator)
+          if rawLocator.nonEmpty && nebflow.shared.SocialMessageLocator.parse(rawLocator).isRight then
+            sanitize(rawLocator)
           else ""
         val date = sanitize(ref.hcursor.downField("meta").downField("date").as[String].getOrElse(""))
         // Body: keep newlines (legitimate message content) but strip other

@@ -1,7 +1,7 @@
 package nebflow.core.tools
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.core.memory.StructuredMemoryStore
 import nebflow.core.memory.StructuredMemoryStore.{EvolutionEvent, Family, SearchHit}
 import nebflow.core.project.TaskLedgerStore
@@ -59,8 +59,14 @@ object MemoryLookupTool:
     ledgerLookup: String => Option[TaskSnapshot] = defaultLedgerLookup,
     nowMs: Long = System.currentTimeMillis()
   ): Either[String, LookupOutcome] =
-    val taskIds = input("taskIds").flatMap(_.asArray).map(_.flatMap(_.asString).map(_.trim).filter(_.nonEmpty).toList).getOrElse(Nil)
-    val keywords = input("keywords").flatMap(_.asArray).map(_.flatMap(_.asString).map(_.trim).filter(_.nonEmpty).toList).getOrElse(Nil)
+    val taskIds = input("taskIds")
+      .flatMap(_.asArray)
+      .map(_.flatMap(_.asString).map(_.trim).filter(_.nonEmpty).toList)
+      .getOrElse(Nil)
+    val keywords = input("keywords")
+      .flatMap(_.asArray)
+      .map(_.flatMap(_.asString).map(_.trim).filter(_.nonEmpty).toList)
+      .getOrElse(Nil)
     val entityTypeRaw = input("entityType").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
     val familyEither = entityTypeRaw match
       case None => Right(None)

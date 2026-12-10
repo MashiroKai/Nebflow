@@ -147,25 +147,56 @@ class BotPluginTypeSpec extends CatsEffectSuite:
 
     val allResp = routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins")))).unsafeRunSync()
     assertEquals(allResp.status, Status.Ok)
-    val allNames = allResp.as[Json].unsafeRunSync().hcursor.downField("plugins").as[List[Json]].toOption.get
+    val allNames = allResp
+      .as[Json]
+      .unsafeRunSync()
+      .hcursor
+      .downField("plugins")
+      .as[List[Json]]
+      .toOption
+      .get
       .flatMap(_.hcursor.downField("name").as[String].toOption)
     assertEquals(allNames, List("bot-helper", "proj-helper"))
 
-    val botResp = routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?type=bot")))).unsafeRunSync()
+    val botResp =
+      routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?type=bot")))).unsafeRunSync()
     assertEquals(botResp.status, Status.Ok)
-    val botNames = botResp.as[Json].unsafeRunSync().hcursor.downField("plugins").as[List[Json]].toOption.get
+    val botNames = botResp
+      .as[Json]
+      .unsafeRunSync()
+      .hcursor
+      .downField("plugins")
+      .as[List[Json]]
+      .toOption
+      .get
       .flatMap(_.hcursor.downField("name").as[String].toOption)
     assertEquals(botNames, List("bot-helper"))
 
-    val kindResp = routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?kind=bot")))).unsafeRunSync()
+    val kindResp =
+      routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?kind=bot")))).unsafeRunSync()
     assertEquals(kindResp.status, Status.Ok)
-    val kindNames = kindResp.as[Json].unsafeRunSync().hcursor.downField("plugins").as[List[Json]].toOption.get
+    val kindNames = kindResp
+      .as[Json]
+      .unsafeRunSync()
+      .hcursor
+      .downField("plugins")
+      .as[List[Json]]
+      .toOption
+      .get
       .flatMap(_.hcursor.downField("name").as[String].toOption)
     assertEquals(kindNames, List("bot-helper"))
 
-    val projResp = routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?type=project")))).unsafeRunSync()
+    val projResp =
+      routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?type=project")))).unsafeRunSync()
     assertEquals(projResp.status, Status.Ok)
-    val projNames = projResp.as[Json].unsafeRunSync().hcursor.downField("plugins").as[List[Json]].toOption.get
+    val projNames = projResp
+      .as[Json]
+      .unsafeRunSync()
+      .hcursor
+      .downField("plugins")
+      .as[List[Json]]
+      .toOption
+      .get
       .flatMap(_.hcursor.downField("name").as[String].toOption)
     assertEquals(projNames, List("proj-helper"))
   }

@@ -92,7 +92,9 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
       IO.pure(0)
     )
 
-  test("ember WS server pushing 150KB + 44KB + 121KB + 58KB + 178KB incompressible + downlink + GC through PortalTunnelBridge (portalV2=true)"):
+  test(
+    "ember WS server pushing 150KB + 44KB + 121KB + 58KB + 178KB incompressible + downlink + GC through PortalTunnelBridge (portalV2=true)"
+  ):
     TunnelOriginMark.arm()
     val rng = new scala.util.Random(42)
     def randStr(n: Int): String =
@@ -143,24 +145,26 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
         for
           fiber <- bridge.run.start
           _ = bridge.enqueueFrame(WsOpen(rid, "/ws", None, None))
-          opened <- IO
-            .monotonic
+          opened <- IO.monotonic
             .flatMap { start =>
               def loop: IO[Boolean] =
                 if decodeSent(fake).exists(_.isInstanceOf[WsOpenResult]) then IO.pure(true)
-                else IO.monotonic.flatMap(now => if now - start > 5.seconds then IO.pure(false) else IO.sleep(20.millis) *> loop)
+                else
+                  IO.monotonic
+                    .flatMap(now => if now - start > 5.seconds then IO.pure(false) else IO.sleep(20.millis) *> loop)
               loop
             }
           _ = assert(opened, "expected WsOpenResult")
           _ = (1 to 10).foreach(i =>
             bridge.enqueueFrame(WsFrame(rid, "text", s"""{"type":"ping","seq":$i}""".getBytes(UTF_8), fin = true))
           )
-          done <- IO
-            .monotonic
+          done <- IO.monotonic
             .flatMap { start =>
               def loop: IO[Boolean] =
                 if decodeSent(fake).count(_.isInstanceOf[WsDataFrame]) >= 12 then IO.pure(true)
-                else IO.monotonic.flatMap(now => if now - start > 5.seconds then IO.pure(false) else IO.sleep(20.millis) *> loop)
+                else
+                  IO.monotonic
+                    .flatMap(now => if now - start > 5.seconds then IO.pure(false) else IO.sleep(20.millis) *> loop)
               loop
             }
           _ = assert(done, "expected >= 12 WsDataFrames")
@@ -180,9 +184,15 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
       HttpRoutes.of[IO] { case GET -> Root / "ws" =>
         for
           q <- Queue.unbounded[IO, WebSocketFrame]
-          _ <- (1 to 200).toList.traverse_(i => q.offer(WebSocketFrame.Text(s"""{"type":"msg","i":$i,"pad":"${"x" * 10000}"}""")))
+          _ <- (1 to 200).toList.traverse_(i =>
+            q.offer(WebSocketFrame.Text(s"""{"type":"msg","i":$i,"pad":"${"x" * 10000}"}"""))
+          )
           res <- wsb.build(
-            send = Stream.fromQueueUnterminated(q).merge(Stream.awakeEvery[IO](1.millis).map(d => WebSocketFrame.Text(s"""{"type":"tick","t":${d.toMillis}}"""))),
+            send = Stream
+              .fromQueueUnterminated(q)
+              .merge(
+                Stream.awakeEvery[IO](1.millis).map(d => WebSocketFrame.Text(s"""{"type":"tick","t":${d.toMillis}}"""))
+              ),
             receive = _.evalMap {
               case WebSocketFrame.Text(_, _) => q.offer(WebSocketFrame.Text("""{"type":"pong"}"""))
               case _ => IO.unit
@@ -208,7 +218,9 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
           fiber <- bridge.run.start
           _ = bridge.enqueueFrame(WsOpen(rid, "/ws", None, None))
           _ <- IO.sleep(300.millis)
-          _ = bridge.enqueueFrame(WsFrame(rid, "text", """{"type":"takeoverIdentify","clientId":"c1"}""".getBytes(UTF_8), fin = true))
+          _ = bridge.enqueueFrame(
+            WsFrame(rid, "text", """{"type":"takeoverIdentify","clientId":"c1"}""".getBytes(UTF_8), fin = true)
+          )
           _ <- IO.sleep(200.millis)
           _ = bridge.enqueueFrame(WsClose(rid, 1000, "browser closed"))
           _ <- IO.sleep(500.millis)
@@ -216,8 +228,7 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
           closes = frames.collect { case c: WsClose => c }
           _ <- bridge.teardown()
           _ <- fiber.cancel
-        yield
-          assertEquals(closes, Nil, s"relay-initiated WsClose must not echo 1011/33047 back to relay: $closes")
+        yield assertEquals(closes, Nil, s"relay-initiated WsClose must not echo 1011/33047 back to relay: $closes")
       }
 
   test("PortalTunnelBridge sanitizes invalid WsClose code/reason and exits cleanly"):
@@ -256,6 +267,5 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
           closes = frames.collect { case c: WsClose => c }
           _ <- bridge.teardown()
           _ <- fiber.cancel
-        yield
-          assertEquals(closes, Nil, s"relay-initiated WsClose must not echo back: $closes")
+        yield assertEquals(closes, Nil, s"relay-initiated WsClose must not echo back: $closes")
       }

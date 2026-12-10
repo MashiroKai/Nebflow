@@ -1,12 +1,13 @@
 package nebflow.core.memory
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
-import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, StandardOpenOption}
+import io.circe.{Json, JsonObject}
 import nebflow.core.memory.StructuredMemoryStore.*
 import nebflow.core.memory.VisibleMessageFilter.MessageEnvelope
 import nebflow.core.tools.MemoryDirectWriteGuard
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, StandardOpenOption}
 
 /**
  * 阶段二小 LLM 输出校验关卡（设计件 §2.4 六道确定性关卡 + §2.2 Schema 单一来源 + 审核意见 8 脱敏关）。
@@ -35,6 +36,7 @@ object MemoryOutputValidator:
   // ── §2.2 Schema 单一来源（同时供 MemoryCommit 工具入参 schema 与 Gate ① 校验使用）──────────
 
   private val AllowedTopKeys = Set("facts", "evolutionEvents", "unlinkedMentions", "proposedCases")
+
   private val AllowedFactKeys = Set(
     "entityType",
     "entityId",
@@ -85,17 +87,31 @@ object MemoryOutputValidator:
               "enum" -> Json.arr("task".asJson, "decision".asJson, "project".asJson, "preference".asJson)
             ).asJson,
             "entityId" -> JsonObject("type" -> "string".asJson).asJson,
-            "aspect" -> JsonObject("type" -> "string".asJson, "description" -> "Optional aspect key, default 'general'.".asJson).asJson,
+            "aspect" -> JsonObject(
+              "type" -> "string".asJson,
+              "description" -> "Optional aspect key, default 'general'.".asJson
+            ).asJson,
             "claim" -> JsonObject("type" -> "string".asJson).asJson,
             "sourceMsgId" -> JsonObject("type" -> "string".asJson).asJson,
-            "confidence" -> JsonObject("type" -> "number".asJson, "minimum" -> 0.0.asJson, "maximum" -> 1.0.asJson).asJson,
-            "staleAfterDays" -> JsonObject("type" -> "integer".asJson, "minimum" -> 1.asJson, "maximum" -> 3650.asJson).asJson,
+            "confidence" -> JsonObject(
+              "type" -> "number".asJson,
+              "minimum" -> 0.0.asJson,
+              "maximum" -> 1.0.asJson
+            ).asJson,
+            "staleAfterDays" -> JsonObject(
+              "type" -> "integer".asJson,
+              "minimum" -> 1.asJson,
+              "maximum" -> 3650.asJson
+            ).asJson,
             "relation" -> JsonObject(
               "type" -> "string".asJson,
               "enum" -> Json.arr("new".asJson, "confirms".asJson, "supersedes".asJson, "refines".asJson)
             ).asJson,
             "targetFactId" -> JsonObject("type" -> "integer".asJson).asJson,
-            "status" -> JsonObject("type" -> "string".asJson, "enum" -> Json.arr("active".asJson, "superseded".asJson)).asJson,
+            "status" -> JsonObject(
+              "type" -> "string".asJson,
+              "enum" -> Json.arr("active".asJson, "superseded".asJson)
+            ).asJson,
             "secretRef" -> JsonObject("type" -> "string".asJson).asJson
           ).asJson
         ).asJson
@@ -206,12 +222,20 @@ object MemoryOutputValidator:
       parsed.unlinked.zipWithIndex.foreach { (u, idx) =>
         envelopesById.get(u.sourceMsgId) match
           case None =>
-            rejected += RejectedItem("anchor", s"unlinked[$idx]", s"sourceMsgId '${u.sourceMsgId}' not in current window")
+            rejected += RejectedItem(
+              "anchor",
+              s"unlinked[$idx]",
+              s"sourceMsgId '${u.sourceMsgId}' not in current window"
+            )
           case Some(env) =>
             if env.ts <= 0L || env.ts > maxWindowTs then
               rejected += RejectedItem("time", s"unlinked[$idx]", s"ts ${env.ts} out of window bounds")
             else if Redaction.containsCredential(u.mentionText) || Redaction.containsCredential(u.reason) then
-              rejected += RejectedItem("redaction", s"unlinked[$idx]", "credential pattern detected in unlinked mention")
+              rejected += RejectedItem(
+                "redaction",
+                s"unlinked[$idx]",
+                "credential pattern detected in unlinked mention"
+              )
             else if u.mentionText.trim.isEmpty || u.reason.trim.isEmpty then
               rejected += RejectedItem("consistency", s"unlinked[$idx]", "mentionText and reason must be non-empty")
             else
@@ -239,13 +263,18 @@ object MemoryOutputValidator:
               rejected += RejectedItem("consistency", label, "claim must be non-empty")
             else if f.relation != Relation.Confirms && mentionTexts.contains(f.claim.trim) then
               rejected += RejectedItem("consistency", label, "claim merely repeats unlinked mentionText")
-            else if f.entityId.contains(':') || f.entityId.contains('\n') || f.aspect.contains(':') || f.aspect.contains('\n') then
-              rejected += RejectedItem("consistency", label, "entityId/aspect must not contain ':' or newline")
+            else if f.entityId.contains(':') || f.entityId.contains('\n') || f.aspect.contains(':') || f.aspect
+                .contains('\n')
+            then rejected += RejectedItem("consistency", label, "entityId/aspect must not contain ':' or newline")
             else if f.relation != Relation.New && !f.targetFactId.exists(reinjectedFactIds.contains) then
-              rejected += RejectedItem("anchor", label, s"targetFactId ${f.targetFactId} not in reinjected MemoryLookup set")
-            else if f.relation == Relation.Confirms && f.targetFactId.flatMap(reinjectedFactClaims.get).exists(old =>
-                f.claim.trim.nonEmpty && f.claim.trim != old.trim
+              rejected += RejectedItem(
+                "anchor",
+                label,
+                s"targetFactId ${f.targetFactId} not in reinjected MemoryLookup set"
               )
+            else if f.relation == Relation.Confirms && f.targetFactId
+                .flatMap(reinjectedFactClaims.get)
+                .exists(old => f.claim.trim.nonEmpty && f.claim.trim != old.trim)
             then
               rejected += RejectedItem("consistency", label, "confirms relation must not introduce new claim content")
             else if f.family == Family.Task && !taskExists(f.entityId) then
@@ -257,7 +286,11 @@ object MemoryOutputValidator:
                 reason = s"task_not_found:${f.entityId}",
                 sessionId = env.sessionId
               )
-              rejected += RejectedItem("anchor", label, s"task '${f.entityId}' not found in ledger; demoted to unlinked")
+              rejected += RejectedItem(
+                "anchor",
+                label,
+                s"task '${f.entityId}' not found in ledger; demoted to unlinked"
+              )
             else if f.confidence < minConfidence then
               // §2.4 置信关：低置信度转 unlinked
               acceptedUnlinked += UnlinkedMentionEntry(
@@ -267,7 +300,11 @@ object MemoryOutputValidator:
                 reason = f"low_confidence:${f.confidence}",
                 sessionId = env.sessionId
               )
-              rejected += RejectedItem("confidence", label, s"confidence ${f.confidence} < $minConfidence; demoted to unlinked")
+              rejected += RejectedItem(
+                "confidence",
+                label,
+                s"confidence ${f.confidence} < $minConfidence; demoted to unlinked"
+              )
             else
               val logicalKey = s"${f.family.wire}:${f.entityId}:${f.aspect}"
               val effectiveClaim =
@@ -325,8 +362,9 @@ object MemoryOutputValidator:
       parsed.proposed.zipWithIndex.foreach { (p, idx) =>
         val label = s"proposedCases[$idx]"
         val combined = s"${p.trigger} ${p.source} ${p.reason}".toLowerCase
-        if Redaction.containsCredential(p.trigger) || Redaction.containsCredential(p.source) || Redaction.containsCredential(p.reason) then
-          rejected += RejectedItem("redaction", label, "credential pattern detected in proposedCase")
+        if Redaction.containsCredential(p.trigger) || Redaction.containsCredential(p.source) || Redaction
+            .containsCredential(p.reason)
+        then rejected += RejectedItem("redaction", label, "credential pattern detected in proposedCase")
         else if combined.contains("soul.md") || combined.contains("user.md") then
           rejected += RejectedItem("guard", label, "proposedCase must not target Soul.md or User.md")
         else
@@ -390,7 +428,8 @@ object MemoryOutputValidator:
           if claimOpt.isEmpty then errors += s"facts[$idx].claim must be a string"
           val msgIdOpt = obj("sourceMsgId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
           if msgIdOpt.isEmpty then errors += s"facts[$idx].sourceMsgId must be a non-empty string"
-          val confOpt = obj("confidence").flatMap(_.asNumber).map(_.toDouble).filter(d => !d.isNaN && d >= 0.0 && d <= 1.0)
+          val confOpt =
+            obj("confidence").flatMap(_.asNumber).map(_.toDouble).filter(d => !d.isNaN && d >= 0.0 && d <= 1.0)
           if confOpt.isEmpty then errors += s"facts[$idx].confidence must be a number in [0,1]"
           val relOpt = obj("relation").flatMap(_.asString).flatMap(Relation.parse)
           if relOpt.isEmpty then errors += s"facts[$idx].relation must be one of new|confirms|supersedes|refines"
@@ -411,7 +450,8 @@ object MemoryOutputValidator:
               if n.isEmpty then errors += s"facts[$idx].targetFactId must be an integer"
               n
 
-          val statusValid = obj("status").forall(v => v.isNull || v.asString.exists(s => s == "active" || s == "superseded"))
+          val statusValid =
+            obj("status").forall(v => v.isNull || v.asString.exists(s => s == "active" || s == "superseded"))
           if !statusValid then errors += s"facts[$idx].status must be active|superseded"
           val secretRef = obj("secretRef").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
 
@@ -440,7 +480,8 @@ object MemoryOutputValidator:
           val tidOpt = obj("targetId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
           if tidOpt.isEmpty then errors += s"evolutionEvents[$idx].targetId must be a non-empty string"
           val etOpt = obj("eventType").flatMap(_.asString).flatMap(EventType.parse)
-          if etOpt.isEmpty then errors += s"evolutionEvents[$idx].eventType must be phase_change|decision_made|blocker_cleared"
+          if etOpt.isEmpty then
+            errors += s"evolutionEvents[$idx].eventType must be phase_change|decision_made|blocker_cleared"
           val sumOpt = obj("summary").flatMap(_.asString)
           if sumOpt.isEmpty then errors += s"evolutionEvents[$idx].summary must be a string"
           val midOpt = obj("sourceMsgId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)

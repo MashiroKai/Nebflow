@@ -116,6 +116,7 @@ end OwnerStore
 object OwnerStore:
   private val Version = 1
   private val instances = new ConcurrentHashMap[Path, OwnerStore]()
+
   def at(file: Path): OwnerStore =
     val normalized = file.toAbsolutePath.normalize()
     instances.computeIfAbsent(normalized, p => new OwnerStore(p))

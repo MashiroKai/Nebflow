@@ -2,8 +2,8 @@ package nebflow.gateway
 
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
-import io.circe.{Decoder, Json}
 import io.circe.syntax.*
+import io.circe.{Decoder, Json}
 import nebflow.shared.{NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -67,6 +67,7 @@ private[gateway] object UploadRoutes:
     totalChunks: Option[Int],
     sha256: Option[String]
   )
+
   private given Decoder[InitReq] = Decoder.forProduct7(
     "sessionId",
     "name",
@@ -229,9 +230,11 @@ private[gateway] object UploadRoutes:
                   Left((Status.PayloadTooLarge, "UPLOAD_CHUNK_TOO_LARGE", "chunk exceeded declared size"))
                 )
               case e =>
-                logger.warn(s"chunk write failed: ${e.getMessage}").as(
-                  Left((Status.InternalServerError, "UPLOAD_IO_ERROR", s"chunk write failed: ${e.getMessage}"))
-                )
+                logger
+                  .warn(s"chunk write failed: ${e.getMessage}")
+                  .as(
+                    Left((Status.InternalServerError, "UPLOAD_IO_ERROR", s"chunk write failed: ${e.getMessage}"))
+                  )
             }
         }
 
@@ -279,14 +282,22 @@ private[gateway] object UploadRoutes:
               case None =>
                 errJson(Status.BadRequest, "UPLOAD_BAD_SESSION", "valid sessionId is required")
               case Some(_) if declared > MaxFileBytes =>
-                errJson(Status.PayloadTooLarge, "UPLOAD_TOO_LARGE", s"file exceeds ${MaxFileBytes / (1024 * 1024)} MB limit")
+                errJson(
+                  Status.PayloadTooLarge,
+                  "UPLOAD_TOO_LARGE",
+                  s"file exceeds ${MaxFileBytes / (1024 * 1024)} MB limit"
+                )
               case Some(sid) =>
                 val uploadId = s"up-${UUID.randomUUID().toString}"
                 val temp = stagingDir.resolve(s"$uploadId.single")
                 streamToFile(req.body, temp, MaxFileBytes)
                   .flatMap {
                     case Left("UPLOAD_TOO_LARGE") =>
-                      errJson(Status.PayloadTooLarge, "UPLOAD_TOO_LARGE", s"file exceeds ${MaxFileBytes / (1024 * 1024)} MB limit")
+                      errJson(
+                        Status.PayloadTooLarge,
+                        "UPLOAD_TOO_LARGE",
+                        s"file exceeds ${MaxFileBytes / (1024 * 1024)} MB limit"
+                      )
                     case Left(code) =>
                       errJson(Status.InternalServerError, code, "failed to stream upload")
                     case Right((size, sha256)) =>
@@ -328,8 +339,7 @@ private[gateway] object UploadRoutes:
                 errJson(Status.BadRequest, "UPLOAD_BAD_REQUEST", s"invalid init payload: ${err.message}")
               case Right(init) =>
                 val sidOpt = AttachmentScope.segmentOf(init.sessionId.trim)
-                if sidOpt.isEmpty then
-                  errJson(Status.BadRequest, "UPLOAD_BAD_SESSION", "valid sessionId is required")
+                if sidOpt.isEmpty then errJson(Status.BadRequest, "UPLOAD_BAD_SESSION", "valid sessionId is required")
                 else if init.size <= 0L || init.size > MaxFileBytes then
                   errJson(
                     Status.PayloadTooLarge,
@@ -338,7 +348,8 @@ private[gateway] object UploadRoutes:
                   )
                 else
                   val sid = sidOpt.get
-                  val chunkSize = math.max(MinChunkSizeBytes, math.min(MaxChunkSizeBytes, init.chunkSize.getOrElse(ChunkSizeBytes)))
+                  val chunkSize =
+                    math.max(MinChunkSizeBytes, math.min(MaxChunkSizeBytes, init.chunkSize.getOrElse(ChunkSizeBytes)))
                   val totalChunks = ((init.size + chunkSize.toLong - 1L) / chunkSize.toLong).toInt
                   if init.totalChunks.exists(_ != totalChunks) then
                     errJson(Status.BadRequest, "UPLOAD_BAD_CHUNKS", s"expected totalChunks=$totalChunks")
@@ -387,7 +398,8 @@ private[gateway] object UploadRoutes:
               case Some(s) =>
                 val offset = index.toLong * s.chunkSize.toLong
                 val expectedBytes = math.min(s.chunkSize.toLong, s.size - offset)
-                val expectedChunkSha = req.headers.get(CIString("X-Chunk-Sha256")).map(_.head.value.trim.toLowerCase).filter(_.nonEmpty)
+                val expectedChunkSha =
+                  req.headers.get(CIString("X-Chunk-Sha256")).map(_.head.value.trim.toLowerCase).filter(_.nonEmpty)
                 writeChunkAtOffset(req.body, s.partFile, offset, expectedBytes).flatMap {
                   case Left((st, code, msg)) => errJson(st, code, msg)
                   case Right((written, chunkSha)) =>
@@ -397,7 +409,7 @@ private[gateway] object UploadRoutes:
                       sessionsRef.update { m =>
                         m.get(uploadId) match
                           case Some(cur) => m + (uploadId -> cur.copy(completedChunks = cur.completedChunks + index))
-                          case None      => m
+                          case None => m
                       } *>
                         Ok(
                           Json.obj(
@@ -430,50 +442,66 @@ private[gateway] object UploadRoutes:
                     s"missing ${missing.size} chunk(s): ${missing.take(10).mkString(",")}"
                   )
                 else
-                  req.attemptAs[CompleteReq].value.map(_.toOption.flatMap(_.sha256).map(_.trim.toLowerCase).filter(_.nonEmpty)).flatMap { bodySha =>
-                    val expectedSha = bodySha.orElse(s.expectedSha256)
-                    IO.blocking(Files.size(s.partFile)).attempt.flatMap {
-                      case Left(e) =>
-                        errJson(Status.InternalServerError, "UPLOAD_IO_ERROR", s"staged file unreadable: ${e.getMessage}")
-                      case Right(actualSize) if actualSize != s.size =>
-                        errJson(Status.BadRequest, "UPLOAD_SIZE_MISMATCH", s"expected ${s.size} bytes, got $actualSize")
-                      case Right(_) =>
-                        (for
-                          sha256 <- sha256OfFile(s.partFile)
-                          resp <-
-                            if expectedSha.exists(_ != sha256) then
-                              errJson(Status.BadRequest, "UPLOAD_SHA_MISMATCH", "final file sha256 mismatch")
-                            else
-                              val key = buildResourceKey(s.name, sha256)
-                              val root = uploadRootFor(s.sessionId)
-                              Resource
-                                .fromAutoCloseable(IO.blocking(new BufferedInputStream(Files.newInputStream(s.partFile))))
-                                .use { in =>
-                                  AttachmentCommitService.at(root).commit(access, key, s"${s.scopeSegment}/${key.value}", in)
-                                }
-                                .flatMap { target =>
-                                  logger.info(
-                                    s"chunked upload committed: sid=${s.sessionId} name='${s.name}' size=${s.size} chunks=${s.totalChunks} path=$target"
-                                  ) *>
-                                    Ok(
-                                      Json.obj(
-                                        "ok" -> true.asJson,
-                                        "uploadId" -> uploadId.asJson,
-                                        "path" -> target.toString.asJson,
-                                        "resourceKey" -> key.value.asJson,
-                                        "name" -> s.name.asJson,
-                                        "mimeType" -> s.mimeType.asJson,
-                                        "size" -> s.size.asJson,
-                                        "sha256" -> sha256.asJson
+                  req
+                    .attemptAs[CompleteReq]
+                    .value
+                    .map(_.toOption.flatMap(_.sha256).map(_.trim.toLowerCase).filter(_.nonEmpty))
+                    .flatMap { bodySha =>
+                      val expectedSha = bodySha.orElse(s.expectedSha256)
+                      IO.blocking(Files.size(s.partFile)).attempt.flatMap {
+                        case Left(e) =>
+                          errJson(
+                            Status.InternalServerError,
+                            "UPLOAD_IO_ERROR",
+                            s"staged file unreadable: ${e.getMessage}"
+                          )
+                        case Right(actualSize) if actualSize != s.size =>
+                          errJson(
+                            Status.BadRequest,
+                            "UPLOAD_SIZE_MISMATCH",
+                            s"expected ${s.size} bytes, got $actualSize"
+                          )
+                        case Right(_) =>
+                          (for
+                            sha256 <- sha256OfFile(s.partFile)
+                            resp <-
+                              if expectedSha.exists(_ != sha256) then
+                                errJson(Status.BadRequest, "UPLOAD_SHA_MISMATCH", "final file sha256 mismatch")
+                              else
+                                val key = buildResourceKey(s.name, sha256)
+                                val root = uploadRootFor(s.sessionId)
+                                Resource
+                                  .fromAutoCloseable(
+                                    IO.blocking(new BufferedInputStream(Files.newInputStream(s.partFile)))
+                                  )
+                                  .use { in =>
+                                    AttachmentCommitService
+                                      .at(root)
+                                      .commit(access, key, s"${s.scopeSegment}/${key.value}", in)
+                                  }
+                                  .flatMap { target =>
+                                    logger.info(
+                                      s"chunked upload committed: sid=${s.sessionId} name='${s.name}' size=${s.size} chunks=${s.totalChunks} path=$target"
+                                    ) *>
+                                      Ok(
+                                        Json.obj(
+                                          "ok" -> true.asJson,
+                                          "uploadId" -> uploadId.asJson,
+                                          "path" -> target.toString.asJson,
+                                          "resourceKey" -> key.value.asJson,
+                                          "name" -> s.name.asJson,
+                                          "mimeType" -> s.mimeType.asJson,
+                                          "size" -> s.size.asJson,
+                                          "sha256" -> sha256.asJson
+                                        )
                                       )
-                                    )
-                                }
-                        yield resp).guarantee(
-                          sessionsRef.update(_ - uploadId) *>
-                            IO.blocking(Files.deleteIfExists(s.partFile)).void.handleError(_ => ())
-                        )
+                                  }
+                          yield resp).guarantee(
+                            sessionsRef.update(_ - uploadId) *>
+                              IO.blocking(Files.deleteIfExists(s.partFile)).void.handleError(_ => ())
+                          )
+                      }
                     }
-                  }
             }
         }
     }

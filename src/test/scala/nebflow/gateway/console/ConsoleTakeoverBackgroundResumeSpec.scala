@@ -49,6 +49,7 @@ class ConsoleTakeoverBackgroundResumeSpec extends CatsEffectSuite:
 
   private val uaPhone =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
   private val uaHeadless =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"
 
@@ -128,8 +129,7 @@ class ConsoleTakeoverBackgroundResumeSpec extends CatsEffectSuite:
         List(Some("takeover")),
         "修法不是「一律不弹卡」：真接管照旧弹"
       )
-      assertEquals(phoneFrames.flatMap(reasonOf), List(ConsoleTakeover.TakeoverReasonOtherDevice),
-        "文案理由必须可证「另一台设备接管」")
+      assertEquals(phoneFrames.flatMap(reasonOf), List(ConsoleTakeover.TakeoverReasonOtherDevice), "文案理由必须可证「另一台设备接管」")
 
   // ── R3 负控续：自动化页不得顶掉后台挂起的人类端 ─────────────────────────────
 
@@ -145,8 +145,7 @@ class ConsoleTakeoverBackgroundResumeSpec extends CatsEffectSuite:
       autoFrames <- typesTo(sent, "conn-auto")
       phoneFrames <- typesTo(sent, "conn-phone")
     yield
-      assertEquals(owner, Some("c:".concat(cidPhone)),
-        "自动化端只落观察位：后台挂起的人仍是「活着的人」（`stand.log` 09:09:53 的误踢在这一腿被挡住）")
+      assertEquals(owner, Some("c:".concat(cidPhone)), "自动化端只落观察位：后台挂起的人仍是「活着的人」（`stand.log` 09:09:53 的误踢在这一腿被挡住）")
       assertEquals(autoFrames, List("consoleRecovery"), "观察位给一条自愈提示（不许静默空页）")
       assertEquals(phoneFrames, Nil, "手机端一条帧都不收：它没有被挤掉")
 
@@ -194,16 +193,15 @@ class ConsoleTakeoverBackgroundResumeSpec extends CatsEffectSuite:
     yield
       assertEquals(owner, Some("c:".concat(cidPhone)), "座位未变：续租不是让位")
       assert(!backFrames.contains("takeover"), s"回前台绝不许收「被挤掉」：${backFrames}")
-      assertEquals(backFrames.count(_ == "takeoverClear"), 1,
-        "定向收回一张可能已上屏的卡（一次且只一次）")
+      assertEquals(backFrames.count(_ == "takeoverClear"), 1, "定向收回一张可能已上屏的卡（一次且只一次）")
 
   // ── R7 负控：座位在别人手里时，续租不收回那张卡 ────────────────────────────
 
   test("R7 negative control — resume does NOT retract the card when another clientId holds the seat"):
     for
       (reg, sent) <- fixture(seatStaleMs = shortStale, seatSuspendMs = shortGrace)
-      _ <- reg.onConnect(sidPhone, "conn-phone", meta(Some(cidPhone)))                       // 手机先占
-      _ <- reg.onConnect("sid-desk", "conn-desk", meta(Some(cidOther), ua = uaDesk))         // 另一台设备真接管
+      _ <- reg.onConnect(sidPhone, "conn-phone", meta(Some(cidPhone))) // 手机先占
+      _ <- reg.onConnect("sid-desk", "conn-desk", meta(Some(cidOther), ua = uaDesk)) // 另一台设备真接管
       before <- reg.owner
       // 手机这时候才带着「我在后台」的申报回来（门户腿先到会话键，身份随后在带）
       _ <- reg.onConnect(sidPhone, "conn-back", ConsoleTakeover.ClientMeta(None, Some(uaPhone), Some("192.168.1.20")))
@@ -216,8 +214,7 @@ class ConsoleTakeoverBackgroundResumeSpec extends CatsEffectSuite:
       assertEquals(after, Some("c:".concat(cidOther)), "座位不属于它 ⇒ 续租不夺位（旧主回连不反抢）")
       assert(backFrames.contains("takeover"), s"该弹的卡照弹：${backFrames}")
       assert(!backFrames.contains("takeoverClear"), s"别人的座位不许被续租收回：${backFrames}")
-      assert(reasons.contains(ConsoleTakeover.TakeoverReasonOtherDevice),
-        s"可证另一台设备接管 ⇒ 文案走 other-device 腿：$reasons")
+      assert(reasons.contains(ConsoleTakeover.TakeoverReasonOtherDevice), s"可证另一台设备接管 ⇒ 文案走 other-device 腿：$reasons")
 
   // ── R8 判据单测（单源函数，防两份拷贝漂移）────────────────────────────────
 

@@ -1,20 +1,20 @@
 package nebflow.gateway
 
 import cats.effect.IO
-import io.circe.{Json, JsonObject, parser}
 import io.circe.syntax.*
-import nebflow.core.{AtomicJson, CredentialFileAcl}
+import io.circe.{Json, JsonObject, parser}
 import nebflow.core.secrets.{AccountCloudSyncHooks, SecretsCatalog, SecretsStore}
+import nebflow.core.{AtomicJson, CredentialFileAcl}
 import nebflow.neblink.core.*
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, StandardCopyOption, StandardOpenOption}
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.{Files, StandardCopyOption, StandardOpenOption}
 import java.security.MessageDigest
-import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, TimeUnit}
 
 /**
  * 账号级 LLM 配置与密钥全自动静默云端同步引擎（免独立主密码，服务端托管加密）。
@@ -40,6 +40,7 @@ final class AccountCloudSyncService(
 
   private val logger = NebflowLogger.forName("nebflow.account-sync")
   private val lock = new ReentrantLock()
+
   private val scheduler = Executors.newSingleThreadScheduledExecutor { r =>
     val t = new Thread(r, "stand-account-sync")
     t.setDaemon(true)
@@ -78,9 +79,7 @@ final class AccountCloudSyncService(
     )
   }
 
-  /**
-   * 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。
-   */
+  /** 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。 */
   def syncNow(): IO[Either[String, SyncStatus]] = IO.defer {
     transportProvider() match
       case None => IO.pure(Left("NebLink cloud transport is not available"))
@@ -145,8 +144,7 @@ final class AccountCloudSyncService(
   /** 账号登录态就绪后非阻塞触发静默拉取+合并同步。 */
   def triggerLoginSync(): Unit =
     if transportProvider().isDefined then
-      try
-        scheduler.execute(() => runSyncSafe("login"))
+      try scheduler.execute(() => runSyncSafe("login"))
       catch case _: Throwable => ()
 
   /** 本地写钩子触发的防抖静默推送（多次连续写入合并为单次远端同步）。 */
@@ -157,11 +155,11 @@ final class AccountCloudSyncService(
         prev.foreach(_.cancel(false))
         val delay = math.max(0L, debounceMs)
         val future = scheduler.schedule(
-          new Runnable {
+          new Runnable:
             override def run(): Unit =
               pendingPushRef.set(None)
               runSyncSafe("push")
-          },
+          ,
           delay,
           TimeUnit.MILLISECONDS
         )
@@ -194,8 +192,7 @@ final class AccountCloudSyncService(
               // 🔴 设备作用域强隔离：非本机 device 专属密钥绝不落地本机
               val allowedForThisDevice =
                 scope == SecretsCatalog.ScopeAccount || targetDevIdOpt.contains(localDevId)
-              if allowedForThisDevice then
-                st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt)
+              if allowedForThisDevice then st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt)
             case None =>
               logger.warnSync(s"[account-sync] skipping unknown secret itemKey: ${item.itemKey}")
         else if item.family == FamilyLlmConfig then
@@ -215,18 +212,21 @@ final class AccountCloudSyncService(
     targetDevIdOpt: Option[String]
   ): SyncState =
     val existingOpt = st.entries.get(item.itemKey)
-    val cmp = existingOpt.map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem)).getOrElse(1)
+    val cmp = existingOpt
+      .map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem))
+      .getOrElse(1)
     if cmp < 0 then
       val updatedEntry = existingOpt.get.withHistory(
         SyncHistoryEntry(item.updatedAt, item.deviceId, item.idem, item.deleted, existingOpt.get.deviceId)
       )
       st.copy(entries = st.entries.updated(item.itemKey, updatedEntry))
-    else if cmp == 0 then
-      st
+    else if cmp == 0 then st
     else
-      val history = existingOpt.map(e =>
-        (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
-      ).getOrElse(Vector.empty)
+      val history = existingOpt
+        .map(e =>
+          (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
+        )
+        .getOrElse(Vector.empty)
       if item.deleted then
         AccountCloudSyncHooks.withSuppressed {
           deleteLocalSecret(secretName)
@@ -269,18 +269,21 @@ final class AccountCloudSyncService(
     providerId: String
   ): SyncState =
     val existingOpt = st.entries.get(item.itemKey)
-    val cmp = existingOpt.map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem)).getOrElse(1)
+    val cmp = existingOpt
+      .map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem))
+      .getOrElse(1)
     if cmp < 0 then
       val updatedEntry = existingOpt.get.withHistory(
         SyncHistoryEntry(item.updatedAt, item.deviceId, item.idem, item.deleted, existingOpt.get.deviceId)
       )
       st.copy(entries = st.entries.updated(item.itemKey, updatedEntry))
-    else if cmp == 0 then
-      st
+    else if cmp == 0 then st
     else
-      val history = existingOpt.map(e =>
-        (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
-      ).getOrElse(Vector.empty)
+      val history = existingOpt
+        .map(e =>
+          (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
+        )
+        .getOrElse(Vector.empty)
       if item.deleted then
         AccountCloudSyncHooks.withSuppressed {
           removeLocalLlmProvider(providerId)
@@ -340,7 +343,19 @@ final class AccountCloudSyncService(
         val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
         val idem = java.util.UUID.randomUUID().toString.take(12)
         out += CloudSyncPushItem(FamilyLlmConfig, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
-        entries = entries.updated(itemKey, LocalSyncEntry(FamilyLlmConfig, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
+        entries = entries.updated(
+          itemKey,
+          LocalSyncEntry(
+            FamilyLlmConfig,
+            itemKey,
+            ts,
+            localDevId,
+            idem,
+            deleted = false,
+            hash,
+            prev.map(_.history).getOrElse(Vector.empty)
+          )
+        )
     }
 
     // 2. 收集本地 Secrets（含 config-<uuid> 与具名密钥）
@@ -356,7 +371,19 @@ final class AccountCloudSyncService(
         val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
         val idem = java.util.UUID.randomUUID().toString.take(12)
         out += CloudSyncPushItem(FamilySecrets, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
-        entries = entries.updated(itemKey, LocalSyncEntry(FamilySecrets, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
+        entries = entries.updated(
+          itemKey,
+          LocalSyncEntry(
+            FamilySecrets,
+            itemKey,
+            ts,
+            localDevId,
+            idem,
+            deleted = false,
+            hash,
+            prev.map(_.history).getOrElse(Vector.empty)
+          )
+        )
     }
 
     // 3. 检测本地已删除项 → 发送墓碑（仅针对之前在本机活跃且属于本机作用域的条目）
@@ -374,7 +401,10 @@ final class AccountCloudSyncService(
           val ts = math.max(now, e.updatedAt + 1L)
           val idem = java.util.UUID.randomUUID().toString.take(12)
           out += CloudSyncPushItem(e.family, k, None, deleted = true, ts, localDevId, idem)
-          entries = entries.updated(k, e.copy(updatedAt = ts, deviceId = localDevId, idem = idem, deleted = true, contentHash = ""))
+          entries = entries.updated(
+            k,
+            e.copy(updatedAt = ts, deviceId = localDevId, idem = idem, deleted = true, contentHash = "")
+          )
     }
 
     (out.toList, state.copy(entries = entries))
@@ -385,7 +415,9 @@ final class AccountCloudSyncService(
     val cfgFile = PathUtil.configJsonReadPath(dataRoot)
     if !os.isFile(cfgFile) then Map.empty
     else
-      parser.parse(os.read(cfgFile)).toOption
+      parser
+        .parse(os.read(cfgFile))
+        .toOption
         .flatMap(_.hcursor.downField("llm").downField("providers").as[Map[String, Json]].toOption)
         .getOrElse(Map.empty)
 
@@ -423,7 +455,9 @@ final class AccountCloudSyncService(
       os.list(secretsDir)
         .filter(p => Files.isRegularFile(p.toNIO))
         .map(_.last)
-        .filterNot(n => n.startsWith(".") || SecretsStore.isArchiveBackup(n) || n.startsWith("social-") || n.startsWith("daemon-"))
+        .filterNot(n =>
+          n.startsWith(".") || SecretsStore.isArchiveBackup(n) || n.startsWith("social-") || n.startsWith("daemon-")
+        )
         .sorted
         .toList
         .flatMap { name =>
@@ -435,8 +469,10 @@ final class AccountCloudSyncService(
               val value = new String(bytes, StandardCharsets.UTF_8)
               val m = metaMap.get(name)
               val scope = m.map(x => SecretsCatalog.normalizeScope(x.scope)).getOrElse(SecretsCatalog.ScopeAccount)
-              val devId = if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceId).orElse(Some(localDevId)) else None
-              val devName = if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceName).orElse(Some(localDevName)) else None
+              val devId =
+                if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceId).orElse(Some(localDevId)) else None
+              val devName =
+                if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceName).orElse(Some(localDevName)) else None
               if scope == SecretsCatalog.ScopeDevice && devId.exists(_ != localDevId) then None
               else
                 Some(
@@ -470,8 +506,7 @@ final class AccountCloudSyncService(
       Files.write(tmp, sec.value.getBytes(StandardCharsets.UTF_8), StandardOpenOption.WRITE)
       Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
       CredentialFileAcl.restrict(target)
-    finally
-      Files.deleteIfExists(tmp)
+    finally Files.deleteIfExists(tmp)
 
     val currentMeta = SecretsCatalog.load(dataRoot)
     val normalizedScope = SecretsCatalog.normalizeScope(sec.scope)
@@ -523,6 +558,7 @@ object AccountCloudSyncService:
     contentHash: String,
     history: Vector[SyncHistoryEntry] = Vector.empty
   ):
+
     def withHistory(row: SyncHistoryEntry): LocalSyncEntry =
       copy(history = (row +: history).take(MaxHistory))
 
@@ -624,7 +660,8 @@ object AccountCloudSyncService:
       variableName = c.downField("variableName").as[String].toOption.filter(_.nonEmpty),
       description = c.downField("description").as[String].toOption.getOrElse(""),
       tags = c.downField("tags").as[List[String]].toOption.getOrElse(Nil),
-      scope = SecretsCatalog.normalizeScope(c.downField("scope").as[String].toOption.getOrElse(SecretsCatalog.ScopeAccount)),
+      scope =
+        SecretsCatalog.normalizeScope(c.downField("scope").as[String].toOption.getOrElse(SecretsCatalog.ScopeAccount)),
       deviceId = c.downField("deviceId").as[String].toOption.map(_.trim).filter(_.nonEmpty),
       deviceName = c.downField("deviceName").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     )
@@ -726,17 +763,18 @@ private[gateway] object AccountCloudSyncRegistry:
     if !hooksRegistered then
       hooksRegistered = true
       AccountCloudSyncHooks.register(
-        onSecretChange = (root, _) =>
-          Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
-        onConfigChange = root =>
-          Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush())
+        onSecretChange = (root, _) => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
+        onConfigChange = root => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush())
       )
       AccountCloudSyncHooks.registerSessionCallbacks(
         onReady = () => instances.values().forEach(_.triggerLoginSync()),
         onCleared = () => instances.values().forEach(_.cancelPendingPush())
       )
 
-  def forRoot(root: os.Path, transportOverride: Option[() => Option[CloudSyncTransport]] = None): AccountCloudSyncService =
+  def forRoot(
+    root: os.Path,
+    transportOverride: Option[() => Option[CloudSyncTransport]] = None
+  ): AccountCloudSyncService =
     ensureHooksRegistered()
     transportOverride.foreach(transportRef.set)
     instances.computeIfAbsent(
@@ -745,8 +783,7 @@ private[gateway] object AccountCloudSyncRegistry:
         new AccountCloudSyncService(
           dataRoot = root,
           transportProvider = () => transportRef.get()(),
-          localDeviceIdProvider = () =>
-            DeviceIdentity.readDeviceIdOnly.getOrElse(DeviceIdentity.selfDeviceNameOrHost),
+          localDeviceIdProvider = () => DeviceIdentity.readDeviceIdOnly.getOrElse(DeviceIdentity.selfDeviceNameOrHost),
           localDeviceNameProvider = () => DeviceIdentity.selfDeviceNameOrHost
         )
     )

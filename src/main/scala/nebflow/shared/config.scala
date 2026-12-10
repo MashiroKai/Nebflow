@@ -313,6 +313,7 @@ case class SearchProviderEntry(
 )
 
 object SearchProviderEntry:
+
   given Decoder[SearchProviderEntry] = Decoder.instance { c =>
     for
       tpe <- c.getOrElse[String]("type")("")
@@ -341,6 +342,7 @@ case class SearchConfig(
 )
 
 object SearchConfig:
+
   given Decoder[SearchConfig] = Decoder.instance { c =>
     for
       provider <- c.getOrElse[String]("provider")("")

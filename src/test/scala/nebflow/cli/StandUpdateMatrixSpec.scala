@@ -127,17 +127,19 @@ class StandUpdateMatrixSpec extends CatsEffectSuite:
         ).getBytes(StandardCharsets.UTF_8)
         server.createContext(
           "/updates/manifest-beta.json",
-          ex => {
+          ex =>
             ex.sendResponseHeaders(200, betaManifest.length.toLong)
-            val o = ex.getResponseBody; try o.write(betaManifest) finally o.close()
-          }
+            val o = ex.getResponseBody;
+            try o.write(betaManifest)
+            finally o.close()
         )
         server.createContext(
           "/jars/stand-assembly-2026.12.09-beta.4.jar",
-          ex => {
+          ex =>
             ex.sendResponseHeaders(200, newJarBytes.length.toLong)
-            val o = ex.getResponseBody; try o.write(newJarBytes) finally o.close()
-          }
+            val o = ex.getResponseBody;
+            try o.write(newJarBytes)
+            finally o.close()
         )
         server.start()
         (server, base)
@@ -189,11 +191,17 @@ class StandUpdateMatrixSpec extends CatsEffectSuite:
       ).getBytes(StandardCharsets.UTF_8)
       server.createContext(
         "/updates/manifest.json",
-        ex => { ex.sendResponseHeaders(200, stableManifest.length.toLong); val o = ex.getResponseBody; try o.write(stableManifest) finally o.close() }
+        ex =>
+          ex.sendResponseHeaders(200, stableManifest.length.toLong); val o = ex.getResponseBody;
+          try o.write(stableManifest)
+          finally o.close()
       )
       server.createContext(
         "/jars/stand-assembly-2026.12.09.jar",
-        ex => { ex.sendResponseHeaders(200, newJarBytes.length.toLong); val o = ex.getResponseBody; try o.write(newJarBytes) finally o.close() }
+        ex =>
+          ex.sendResponseHeaders(200, newJarBytes.length.toLong); val o = ex.getResponseBody;
+          try o.write(newJarBytes)
+          finally o.close()
       )
       server.start()
       (server, base)
@@ -236,12 +244,40 @@ class StandUpdateMatrixSpec extends CatsEffectSuite:
       val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
       server.setExecutor(Executors.newCachedThreadPool())
       val base = s"http://127.0.0.1:${server.getAddress.getPort}"
-      val mStable = manifestJson("stable", "2026.12.10", s"$base/s.jar", sha256Hex(stableBytes), stableBytes.length.toLong).getBytes(StandardCharsets.UTF_8)
-      val mBeta = manifestJson("beta", "2026.12.10-beta.1", s"$base/b.jar", sha256Hex(betaBytes), betaBytes.length.toLong).getBytes(StandardCharsets.UTF_8)
-      server.createContext("/updates/manifest.json", ex => { ex.sendResponseHeaders(200, mStable.length.toLong); val o = ex.getResponseBody; try o.write(mStable) finally o.close() })
-      server.createContext("/updates/manifest-beta.json", ex => { ex.sendResponseHeaders(200, mBeta.length.toLong); val o = ex.getResponseBody; try o.write(mBeta) finally o.close() })
-      server.createContext("/s.jar", ex => { ex.sendResponseHeaders(200, stableBytes.length.toLong); val o = ex.getResponseBody; try o.write(stableBytes) finally o.close() })
-      server.createContext("/b.jar", ex => { ex.sendResponseHeaders(200, betaBytes.length.toLong); val o = ex.getResponseBody; try o.write(betaBytes) finally o.close() })
+      val mStable =
+        manifestJson("stable", "2026.12.10", s"$base/s.jar", sha256Hex(stableBytes), stableBytes.length.toLong)
+          .getBytes(StandardCharsets.UTF_8)
+      val mBeta =
+        manifestJson("beta", "2026.12.10-beta.1", s"$base/b.jar", sha256Hex(betaBytes), betaBytes.length.toLong)
+          .getBytes(StandardCharsets.UTF_8)
+      server.createContext(
+        "/updates/manifest.json",
+        ex =>
+          ex.sendResponseHeaders(200, mStable.length.toLong); val o = ex.getResponseBody;
+          try o.write(mStable)
+          finally o.close()
+      )
+      server.createContext(
+        "/updates/manifest-beta.json",
+        ex =>
+          ex.sendResponseHeaders(200, mBeta.length.toLong); val o = ex.getResponseBody;
+          try o.write(mBeta)
+          finally o.close()
+      )
+      server.createContext(
+        "/s.jar",
+        ex =>
+          ex.sendResponseHeaders(200, stableBytes.length.toLong); val o = ex.getResponseBody;
+          try o.write(stableBytes)
+          finally o.close()
+      )
+      server.createContext(
+        "/b.jar",
+        ex =>
+          ex.sendResponseHeaders(200, betaBytes.length.toLong); val o = ex.getResponseBody;
+          try o.write(betaBytes)
+          finally o.close()
+      )
       server.start()
       (server, base)
     }.bracket { case (server, base) =>
@@ -309,8 +345,20 @@ class StandUpdateMatrixSpec extends CatsEffectSuite:
         wrongSha,
         badJarBytes.length.toLong
       ).getBytes(StandardCharsets.UTF_8)
-      server.createContext("/updates/manifest-beta.json", ex => { ex.sendResponseHeaders(200, badManifest.length.toLong); val o = ex.getResponseBody; try o.write(badManifest) finally o.close() })
-      server.createContext("/bad.jar", ex => { ex.sendResponseHeaders(200, badJarBytes.length.toLong); val o = ex.getResponseBody; try o.write(badJarBytes) finally o.close() })
+      server.createContext(
+        "/updates/manifest-beta.json",
+        ex =>
+          ex.sendResponseHeaders(200, badManifest.length.toLong); val o = ex.getResponseBody;
+          try o.write(badManifest)
+          finally o.close()
+      )
+      server.createContext(
+        "/bad.jar",
+        ex =>
+          ex.sendResponseHeaders(200, badJarBytes.length.toLong); val o = ex.getResponseBody;
+          try o.write(badJarBytes)
+          finally o.close()
+      )
       server.start()
       (server, base)
     }.bracket { case (server, base) =>

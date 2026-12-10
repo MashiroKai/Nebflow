@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "change": "todo-fab-design",
+  "mappings": [
+    {
+      "requirement": "TFD-REQ-001",
+      "scenario": "TFD-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/todoTilesPanel.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/todo-capsule-create.spec.mjs",
+          "name": "① 右下角加号：40px 圆钮贴列表右下角且不压末行，点击 ⇒ 行内新建行出现并聚焦"
+        }
+      ]
+    }
+  ]
+}

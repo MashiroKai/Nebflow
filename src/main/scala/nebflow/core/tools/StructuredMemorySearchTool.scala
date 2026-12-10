@@ -1,8 +1,8 @@
 package nebflow.core.tools
 
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.core.memory.StructuredMemoryStore
 import nebflow.core.memory.StructuredMemoryStore.{EvolutionEvent, Family, SearchHit}
 import nebflow.shared.PathUtil
@@ -27,16 +27,33 @@ object StructuredMemorySearchTool extends Tool:
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
     "properties" -> JsonObject(
-      "query" -> JsonObject("type" -> "string".asJson, "description" -> "Optional keyword query across claim, aspect, and entityId".asJson).asJson,
+      "query" -> JsonObject(
+        "type" -> "string".asJson,
+        "description" -> "Optional keyword query across claim, aspect, and entityId".asJson
+      ).asJson,
       "entityType" -> JsonObject(
         "type" -> "string".asJson,
         "enum" -> Json.arr("task".asJson, "decision".asJson, "project".asJson, "preference".asJson),
         "description" -> "Optional entity family filter".asJson
       ).asJson,
-      "entityId" -> JsonObject("type" -> "string".asJson, "description" -> "Optional exact entityId (e.g. taskId or project name)".asJson).asJson,
-      "includeStale" -> JsonObject("type" -> "boolean".asJson, "description" -> "Include stale facts (default false; stale-only matches are still returned with stale=true)".asJson).asJson,
-      "includeEvents" -> JsonObject("type" -> "boolean".asJson, "description" -> "Include evolutionEvents for entityId (default false)".asJson).asJson,
-      "limit" -> JsonObject("type" -> "integer".asJson, "minimum" -> 1.asJson, "maximum" -> MaxLimit.asJson, "description" -> s"Max hits to return (default $DefaultLimit, max $MaxLimit)".asJson).asJson
+      "entityId" -> JsonObject(
+        "type" -> "string".asJson,
+        "description" -> "Optional exact entityId (e.g. taskId or project name)".asJson
+      ).asJson,
+      "includeStale" -> JsonObject(
+        "type" -> "boolean".asJson,
+        "description" -> "Include stale facts (default false; stale-only matches are still returned with stale=true)".asJson
+      ).asJson,
+      "includeEvents" -> JsonObject(
+        "type" -> "boolean".asJson,
+        "description" -> "Include evolutionEvents for entityId (default false)".asJson
+      ).asJson,
+      "limit" -> JsonObject(
+        "type" -> "integer".asJson,
+        "minimum" -> 1.asJson,
+        "maximum" -> MaxLimit.asJson,
+        "description" -> s"Max hits to return (default $DefaultLimit, max $MaxLimit)".asJson
+      ).asJson
     ).asJson,
     "required" -> Json.arr()
   )
@@ -51,7 +68,11 @@ object StructuredMemorySearchTool extends Tool:
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     if !ctx.isNebulaRoot then
-      IO.pure(Left(ToolError("StructuredMemorySearch is restricted to the Nebula root agent. STRUCTURED_MEMORY_SEARCH_FORBIDDEN")))
+      IO.pure(
+        Left(
+          ToolError("StructuredMemorySearch is restricted to the Nebula root agent. STRUCTURED_MEMORY_SEARCH_FORBIDDEN")
+        )
+      )
     else
       IO.blocking {
         executeSearch(PathUtil.dataRoot, input)
@@ -88,7 +109,8 @@ object StructuredMemorySearchTool extends Tool:
         nowMs = nowMs
       )
       val events =
-        if includeEvents then entityId.map(eid => StructuredMemoryStore.eventsOf(dataRoot, eid, limit = limit)).getOrElse(Nil)
+        if includeEvents then
+          entityId.map(eid => StructuredMemoryStore.eventsOf(dataRoot, eid, limit = limit)).getOrElse(Nil)
         else Nil
 
       val rendered = renderJson(hits, events).spaces2

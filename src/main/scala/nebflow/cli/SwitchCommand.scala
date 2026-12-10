@@ -2,8 +2,8 @@ package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 import nebflow.core.root.{AccountRoot, AccountStatus, ActiveAccount, IsolationGuards, RootLadder, RootLayer}
 import nebflow.neblink.identity.{DeviceCredential, LogoutNotifyOutbox}
 import nebflow.net.HttpFaces

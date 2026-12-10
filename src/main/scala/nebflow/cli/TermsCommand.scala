@@ -39,6 +39,7 @@ object TermsCommand extends CliCommand:
   private object Rebuild extends CliSubcommand:
     def name = "rebuild"
     def description = "全量重建词条索引库"
+
     def params = List(
       CliParam("project", None, "仅重建指定项目"),
       CliParam("scripts", None, "指定 check_wiki_docs.py 所在目录")
@@ -69,6 +70,7 @@ object TermsCommand extends CliCommand:
   private object ListCmd extends CliSubcommand:
     def name = "list"
     def description = "列出词条"
+
     def params = List(
       CliParam("project", None, "按项目标签过滤"),
       CliParam("topic", None, "按主题标签过滤"),
@@ -79,9 +81,13 @@ object TermsCommand extends CliCommand:
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
       try
         val db = resolveDb(ctx)
-        val limit = ctx.args.getOrElse("limit", "50").trim.toIntOption.getOrElse(
-          throw TermsEngine.TermsError("invalid --limit", 2)
-        )
+        val limit = ctx.args
+          .getOrElse("limit", "50")
+          .trim
+          .toIntOption
+          .getOrElse(
+            throw TermsEngine.TermsError("invalid --limit", 2)
+          )
         val res = TermsEngine.list(
           dbPath = db,
           project = ctx.args.get("project").map(_.trim).filter(_.nonEmpty),
@@ -98,6 +104,7 @@ object TermsCommand extends CliCommand:
   private object Show extends CliSubcommand:
     def name = "show"
     def description = "查看词条详情与原文档信息"
+
     def params = List(
       CliParam("fuzzy", None, "启用模糊子串匹配", isFlag = true)
     ) ++ commonParams
@@ -120,6 +127,7 @@ object TermsCommand extends CliCommand:
   private object Doc extends CliSubcommand:
     def name = "doc"
     def description = "查看指定文档关联的所有词条"
+
     def params = List(
       CliParam("project", None, "限定项目名")
     ) ++ commonParams
@@ -133,7 +141,8 @@ object TermsCommand extends CliCommand:
           val res = TermsEngine.doc(db, target, ctx.args.get("project").map(_.trim).filter(_.nonEmpty))
           if ctx.json then CliResult.Json(res.asJson)
           else
-            val header = s"${res.project}/${res.rel} (${res.title}) [${res.docType}/${res.status}] — ${res.terms.size} term(s)"
+            val header =
+              s"${res.project}/${res.rel} (${res.title}) [${res.docType}/${res.status}] — ${res.terms.size} term(s)"
             CliResult.Text(header :: renderTermTable(res.terms, res.terms.size))
         catch case e: TermsEngine.TermsError => CliResult.Error(e.getMessage, e.exitCode)
     }
@@ -141,6 +150,7 @@ object TermsCommand extends CliCommand:
   private object Refs extends CliSubcommand:
     def name = "refs"
     def description = "查看引用指定词条的文档位置"
+
     def params = List(
       CliParam("fuzzy", None, "启用模糊子串匹配", isFlag = true)
     ) ++ commonParams
@@ -158,7 +168,8 @@ object TermsCommand extends CliCommand:
             CliResult.Json(Json.obj("count" -> hits.size.asJson, "results" -> Json.arr(hits.map(_.asJson)*)))
           else
             val lines = hits.flatMap { d =>
-              val head = s"${d.term.name} (${d.term.doc.project}/${d.term.doc.rel}:${d.term.line}) — ${d.refs.size} ref(s)"
+              val head =
+                s"${d.term.name} (${d.term.doc.project}/${d.term.doc.rel}:${d.term.line}) — ${d.refs.size} ref(s)"
               val refLines =
                 if d.refs.isEmpty then List("  (no refs)")
                 else d.refs.map(r => s"  ${r.fromRel}:${r.line} | ${r.raw} | resolved=${r.resolved}")

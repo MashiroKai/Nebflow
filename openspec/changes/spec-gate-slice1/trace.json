@@ -3,8 +3,8 @@
   "change": "spec-gate-slice1",
   "mappings": [
     {
-      "requirement": "GIT-HANDOFF-01",
-      "scenario": "GIT-HANDOFF-01-SCN",
+      "requirement": "SGS-REQ-001",
+      "scenario": "SGS-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala",
         "openspec/constraint-registry.json"
@@ -17,8 +17,8 @@
       ]
     },
     {
-      "requirement": "SPEC-GATE-01",
-      "scenario": "SPEC-GATE-01-SCN",
+      "requirement": "SGS-REQ-002",
+      "scenario": "SGS-SCN-002",
       "implementation": [
         "src/main/scala/nebflow/core/project/SpecRegressionGate.scala",
         "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
@@ -35,8 +35,8 @@
       ]
     },
     {
-      "requirement": "SPEC-GATE-02",
-      "scenario": "SPEC-GATE-02-SCN",
+      "requirement": "SGS-REQ-003",
+      "scenario": "SGS-SCN-003",
       "implementation": [
         "src/main/scala/nebflow/core/project/SpecRegressionGate.scala",
         "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
@@ -49,8 +49,8 @@
       ]
     },
     {
-      "requirement": "SPEC-GATE-03",
-      "scenario": "SPEC-GATE-03-SCN",
+      "requirement": "SGS-REQ-004",
+      "scenario": "SGS-SCN-004",
       "implementation": [
         "src/main/scala/nebflow/core/project/SpecConflictMapper.scala",
         "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
@@ -63,8 +63,8 @@
       ]
     },
     {
-      "requirement": "SPEC-GATE-04",
-      "scenario": "SPEC-GATE-04-SCN",
+      "requirement": "SGS-REQ-005",
+      "scenario": "SGS-SCN-005",
       "implementation": [
         ".nebflow/branch-policy.json",
         "scripts/run-accept-gate.py",

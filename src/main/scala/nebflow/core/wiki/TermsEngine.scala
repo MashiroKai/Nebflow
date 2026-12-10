@@ -1,11 +1,12 @@
 package nebflow.core.wiki
 
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 
 import java.sql.{Connection, DriverManager, PreparedStatement, Statement}
 import java.time.Instant
+
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.util.control.NonFatal
@@ -28,6 +29,7 @@ object TermsEngine:
     refs: Int,
     dbPath: String
   ):
+
     def asJson: Json = Json.obj(
       "vaults" -> vaults.asJson,
       "documents" -> documents.asJson,
@@ -47,6 +49,7 @@ object TermsEngine:
     status: String,
     terms: List[TermRecord]
   ):
+
     def asJson: Json = Json.obj(
       "project" -> project.asJson,
       "rel" -> rel.asJson,
@@ -64,6 +67,7 @@ object TermsEngine:
     byProjectTag: List[(String, Int)],
     byTopicTag: List[(String, Int)]
   ):
+
     def asJson: Json = Json.obj(
       "db_path" -> base.dbPath.asJson,
       "schema_version" -> base.schemaVersion.asJson,
@@ -182,16 +186,23 @@ object TermsEngine:
     candidates += dataRoot / "plugins" / "visual-report" / "skills" / "wiki-docs" / "scripts" / "check_wiki_docs.py"
     candidates += os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "visual-report" / "skills" / "wiki-docs" / "scripts" / "check_wiki_docs.py"
 
-    candidates.find { p =>
-      os.isFile(p) && (try os.read(p).contains("--dump-terms") catch case NonFatal(_) => false)
-    }.getOrElse(
-      throw TermsError(
-        "check_wiki_docs.py (with --dump-terms) not found; pass --scripts DIR or set STAND_WIKI_DOCS_SCRIPTS",
-        4
+    candidates
+      .find { p =>
+        os.isFile(p) && (try os.read(p).contains("--dump-terms")
+        catch case NonFatal(_) => false)
+      }
+      .getOrElse(
+        throw TermsError(
+          "check_wiki_docs.py (with --dump-terms) not found; pass --scripts DIR or set STAND_WIKI_DOCS_SCRIPTS",
+          4
+        )
       )
-    )
 
-  private def discoverVaults(dataRoot: os.Path, project: Option[String], rootVault: Option[os.Path]): List[(String, os.Path)] =
+  private def discoverVaults(
+    dataRoot: os.Path,
+    project: Option[String],
+    rootVault: Option[os.Path]
+  ): List[(String, os.Path)] =
     rootVault match
       case Some(v) =>
         if !os.isDir(v) then throw TermsError(s"vault directory not found: $v", 2)
@@ -244,8 +255,7 @@ object TermsEngine:
     lines.drop(bodyStart).foreach { line =>
       val trimmed = line.trim
       if trimmed.startsWith("```") then inFence = !inFence
-      else if !inFence && title.isEmpty && trimmed.startsWith("# ") then
-        title = trimmed.drop(2).trim
+      else if !inFence && title.isEmpty && trimmed.startsWith("# ") then title = trimmed.drop(2).trim
     }
     (title, docType, status, summary)
 
@@ -295,9 +305,11 @@ object TermsEngine:
         "INSERT INTO terms(doc_id, name, name_key, anchor, line, end_line, definition, source, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         Statement.RETURN_GENERATED_KEYS
       )
-      val insAlias = conn.prepareStatement("INSERT OR IGNORE INTO term_aliases(term_id, alias, alias_key) VALUES (?, ?, ?)")
+      val insAlias =
+        conn.prepareStatement("INSERT OR IGNORE INTO term_aliases(term_id, alias, alias_key) VALUES (?, ?, ?)")
       val insTag = conn.prepareStatement("INSERT OR IGNORE INTO term_tags(term_id, facet, value) VALUES (?, ?, ?)")
-      val insRef = conn.prepareStatement("INSERT INTO term_refs(from_rel, line, raw, term_id, resolved) VALUES (?, ?, ?, ?, ?)")
+      val insRef =
+        conn.prepareStatement("INSERT INTO term_refs(from_rel, line, raw, term_id, resolved) VALUES (?, ?, ?, ?, ?)")
 
       val termIdByKey = mutable.Map.empty[String, Long]
       val pendingRefs = ListBuffer.empty[(String, Int, String, Int)]
@@ -305,13 +317,24 @@ object TermsEngine:
       try
         vaults.foreach { case (projName, vaultPath) =>
           val res = os
-            .proc("python3", script.toString, "--root", vaultPath.toString, "--project", projName, "--dump-terms", "--json")
+            .proc(
+              "python3",
+              script.toString,
+              "--root",
+              vaultPath.toString,
+              "--project",
+              projName,
+              "--dump-terms",
+              "--json"
+            )
             .call(check = false)
           if res.exitCode != 0 && res.out.text().trim.isEmpty then
             throw TermsError(s"check_wiki_docs.py failed for $projName: ${res.err.text().trim}", 1)
-          val dumpJson = parser.parse(res.out.text()).getOrElse(
-            throw TermsError(s"invalid JSON from check_wiki_docs.py for $projName", 1)
-          )
+          val dumpJson = parser
+            .parse(res.out.text())
+            .getOrElse(
+              throw TermsError(s"invalid JSON from check_wiki_docs.py for $projName", 1)
+            )
 
           val docIdByRel = mutable.Map.empty[String, Long]
           val docFiles = os.walk(vaultPath).filter { p =>
@@ -515,7 +538,14 @@ object TermsEngine:
         project.filter(_.nonEmpty).foreach(ps.setString(1, _))
         val rs = ps.executeQuery()
         while rs.next() do
-          docs += ((rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)))
+          docs += ((
+            rs.getString(1),
+            rs.getString(2),
+            rs.getString(3),
+            rs.getString(4),
+            rs.getString(5),
+            rs.getString(6)
+          ))
       finally ps.close()
     finally
       if conn != null then
@@ -523,32 +553,37 @@ object TermsEngine:
         catch case NonFatal(_) => ()
 
     val needle = target.trim.replace('\\', '/').stripPrefix("./").toLowerCase
-    val scored = docs.toList.flatMap { case d @ (_, rel, _, _, _, _) =>
-      val relL = rel.toLowerCase
-      val base = relL.split('/').lastOption.getOrElse(relL)
-      val stem = base.lastIndexOf('.') match
-        case i if i > 0 => base.substring(0, i)
-        case _ => base
-      val score =
-        if relL == needle then 100
-        else if base == needle || stem == needle then 90
-        else if relL.contains(needle) then 60
-        else 0
-      if score > 0 then Some(score -> d) else None
-    }.sortBy(-_._1)
+    val scored = docs.toList
+      .flatMap { case d @ (_, rel, _, _, _, _) =>
+        val relL = rel.toLowerCase
+        val base = relL.split('/').lastOption.getOrElse(relL)
+        val stem = base.lastIndexOf('.') match
+          case i if i > 0 => base.substring(0, i)
+          case _ => base
+        val score =
+          if relL == needle then 100
+          else if base == needle || stem == needle then 90
+          else if relL.contains(needle) then 60
+          else 0
+        if score > 0 then Some(score -> d) else None
+      }
+      .sortBy(-_._1)
 
     scored.headOption match
       case None => throw TermsError(s"no document matching '$target'", 1)
       case Some((_, (proj, rel, absPath, title, docType, status))) =>
-        val res = new TermDb(dbPath).terms(project = Some(proj), doc = Some(rel), limit = TermDb.MaxLimit).unsafeRunSync()
+        val res =
+          new TermDb(dbPath).terms(project = Some(proj), doc = Some(rel), limit = TermDb.MaxLimit).unsafeRunSync()
         DocTermsResult(proj, rel, absPath, title, docType, status, res.terms)
   end doc
 
   def stats(dbPath: os.Path): ExtendedStats =
     ensureReadableDb(dbPath)
-    val base = new TermDb(dbPath).stats.unsafeRunSync().getOrElse(
-      throw TermsError(s"failed to read stats from $dbPath", 3)
-    )
+    val base = new TermDb(dbPath).stats
+      .unsafeRunSync()
+      .getOrElse(
+        throw TermsError(s"failed to read stats from $dbPath", 3)
+      )
     var conn: Connection = null
     val bySource = ListBuffer.empty[(String, Int)]
     val byProjTag = ListBuffer.empty[(String, Int)]
@@ -562,10 +597,14 @@ object TermsEngine:
         val rs1 = st.executeQuery("SELECT source, count(*) FROM terms GROUP BY source ORDER BY count(*) DESC, source")
         while rs1.next() do bySource += (rs1.getString(1) -> rs1.getInt(2))
         rs1.close()
-        val rs2 = st.executeQuery("SELECT value, count(*) FROM term_tags WHERE facet = 'project' GROUP BY value ORDER BY count(*) DESC, value")
+        val rs2 = st.executeQuery(
+          "SELECT value, count(*) FROM term_tags WHERE facet = 'project' GROUP BY value ORDER BY count(*) DESC, value"
+        )
         while rs2.next() do byProjTag += (rs2.getString(1) -> rs2.getInt(2))
         rs2.close()
-        val rs3 = st.executeQuery("SELECT value, count(*) FROM term_tags WHERE facet = 'topic' GROUP BY value ORDER BY count(*) DESC, value")
+        val rs3 = st.executeQuery(
+          "SELECT value, count(*) FROM term_tags WHERE facet = 'topic' GROUP BY value ORDER BY count(*) DESC, value"
+        )
         while rs3.next() do byTopicTag += (rs3.getString(1) -> rs3.getInt(2))
         rs3.close()
       finally st.close()

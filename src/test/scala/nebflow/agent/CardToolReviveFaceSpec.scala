@@ -54,7 +54,10 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       "the ask face must be exactly AskSessions.AllowedTools (closed set)"
     )
     // 2026-12-09 裁定：Ask = uicard + Card; Bot / 临时 = uicard + Pop + Card; 次级 agent 排除 Card。
-    assert(!AskSessions.AskExclusiveTools.contains("Card"), "Card must not be in AskExclusiveTools (moved to UserFacingOnlyTools)")
+    assert(
+      !AskSessions.AskExclusiveTools.contains("Card"),
+      "Card must not be in AskExclusiveTools (moved to UserFacingOnlyTools)"
+    )
     assert(AskSessions.UserFacingOnlyTools.contains("Card"), "Card must be in UserFacingOnlyTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")
@@ -161,12 +164,15 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       "Pop must not be remotely executable"
     )
 
-  test("⑤ 2026-12-09 Card restore: subagent-worker & secondary prefixes excluded; Bot/Temp/Ask persist to cards/; prompt updated"):
+  test(
+    "⑤ 2026-12-09 Card restore: subagent-worker & secondary prefixes excluded; Bot/Temp/Ask persist to cards/; prompt updated"
+  ):
     // 1. subagent-worker (mode="worker") must NOT have Card even if tools=["*"]
     object WorkerProbe extends AgentCore:
       def allowed(d: nebflow.actor.AgentDef): Set[String] = buildAllowedToolSet(d)
     val workerAllowed = WorkerProbe.allowed(
-      nebflow.actor.AgentDef(name = nebflow.core.entity.BuiltinAgents.SubagentWorkerName, description = "", tools = List("*"))
+      nebflow.actor
+        .AgentDef(name = nebflow.core.entity.BuiltinAgents.SubagentWorkerName, description = "", tools = List("*"))
     )
     assert(!workerAllowed.contains("Card"), s"subagent-worker must not carry Card: $workerAllowed")
     assert(!workerAllowed.contains("Pop"), s"subagent-worker must not carry Pop: $workerAllowed")
@@ -234,7 +240,10 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       )
     )
     assert(botBlocks.contains("一次性演示/画稿（可含交互）"), "Bot prompt must inject new uiCardSelectionSection")
-    assert(!botBlocks.contains("(in Ask sessions, use `Card`)"), "Bot prompt must not carry stale Ask-only Card wording")
+    assert(
+      !botBlocks.contains("(in Ask sessions, use `Card`)"),
+      "Bot prompt must not carry stale Ask-only Card wording"
+    )
 
     val nebulaTpl = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
     assert(!nebulaTpl.contains("Card tool is retired"), "PromptCatalog must not claim Card tool is retired")

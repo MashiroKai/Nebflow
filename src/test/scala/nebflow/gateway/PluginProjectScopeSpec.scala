@@ -101,7 +101,9 @@ class PluginProjectScopeSpec extends CatsEffectSuite:
     )
     PluginRegistry.invalidateCache()
 
-  test("general plugins are visible to all project allocators; project-scoped (>1) are filtered; bot plugins stay isolated") {
+  test(
+    "general plugins are visible to all project allocators; project-scoped (>1) are filtered; bot plugins stay isolated"
+  ) {
     writePlugin("general-plug", pluginType = None, projects = None)
     writePlugin("single-proj-plug", pluginType = None, projects = Some(List("alpha")))
     writePlugin("multi-proj-plug", pluginType = None, projects = Some(List("alpha", "beta")))
@@ -124,7 +126,9 @@ class PluginProjectScopeSpec extends CatsEffectSuite:
     assert(catalogAll.contains("general-plug"))
   }
 
-  test("PUT /api/plugins/:name/projects persists multi-project scope, clears back to general, and rejects bot plugins") {
+  test(
+    "PUT /api/plugins/:name/projects persists multi-project scope, clears back to general, and rejects bot plugins"
+  ) {
     writePlugin("general-plug", pluginType = None, projects = None)
     writePlugin("manifest-scoped", pluginType = None, projects = Some(List("alpha")))
     writePlugin("bot-plug", pluginType = Some("bot"), projects = None)
@@ -173,9 +177,18 @@ class PluginProjectScopeSpec extends CatsEffectSuite:
     )
 
     // 3) GET /api/plugins?scope=project & ?scope=general & ?scope=bot
-    val scopedResp = routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?scope=project")))).unsafeRunSync()
+    val scopedResp =
+      routes.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/plugins?scope=project")))).unsafeRunSync()
     assertEquals(
-      scopedResp.as[Json].unsafeRunSync().hcursor.downField("plugins").as[List[Json]].toOption.get.flatMap(_.hcursor.downField("name").as[String].toOption),
+      scopedResp
+        .as[Json]
+        .unsafeRunSync()
+        .hcursor
+        .downField("plugins")
+        .as[List[Json]]
+        .toOption
+        .get
+        .flatMap(_.hcursor.downField("name").as[String].toOption),
       List("general-plug")
     )
 

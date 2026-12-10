@@ -212,7 +212,8 @@ private[gateway] object RegistryRoutes:
         withAuth(req) {
           val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(50).max(1).min(500)
           IO.blocking {
-            val items = nebflow.core.memory.MemoryIndexSeed.listPendingProposedCases(nebflow.shared.PathUtil.dataRoot, limit)
+            val items =
+              nebflow.core.memory.MemoryIndexSeed.listPendingProposedCases(nebflow.shared.PathUtil.dataRoot, limit)
             Json.obj(
               "count" -> items.size.asJson,
               "items" -> items.map { c =>

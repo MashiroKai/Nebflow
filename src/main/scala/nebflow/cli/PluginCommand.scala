@@ -81,9 +81,12 @@ object PluginCommand extends CliCommand:
                 val version = p.hcursor.downField("version").as[String].getOrElse("-")
                 val pluginType = p.hcursor.downField("type").as[String].getOrElse("project")
                 val projects = p.hcursor.downField("projects").as[List[String]].getOrElse(Nil)
-                val scope = p.hcursor.downField("scope").as[String].getOrElse(
-                  if pluginType == "bot" then "bot" else if projects.nonEmpty then "project" else "general"
-                )
+                val scope = p.hcursor
+                  .downField("scope")
+                  .as[String]
+                  .getOrElse(
+                    if pluginType == "bot" then "bot" else if projects.nonEmpty then "project" else "general"
+                  )
                 val scopeMark = scope match
                   case "bot" => "Bot 型"
                   case "project" => s"项目型: ${projects.mkString(", ")}"

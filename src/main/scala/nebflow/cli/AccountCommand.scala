@@ -59,7 +59,8 @@ object AccountCommand extends CliCommand:
             s"device-layer layout entries: ${report.machineLayerPresent.mkString(", ")}",
             s"device-layer leftovers (should be empty once migrated): " +
               (if report.machineLayerExtras.isEmpty then "(none)" else report.machineLayerExtras.mkString(", ")),
-            if report.ok then "isolation checks: OK" else s"isolation checks: FAILED — ${report.problems.mkString("; ")}"
+            if report.ok then "isolation checks: OK"
+            else s"isolation checks: FAILED — ${report.problems.mkString("; ")}"
           )
           if report.ok then CliResult.Text(lines) else CliResult.Error(lines.mkString("\n"), 1)
       }
@@ -79,6 +80,7 @@ object AccountCommand extends CliCommand:
 
   private object AccountMigrate extends CliSubcommand:
     def name = "migrate"
+
     def description =
       "Migrate a legacy flat data root into an isolated account root (moves by default; --keep keeps the originals)"
 

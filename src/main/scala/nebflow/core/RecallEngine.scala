@@ -218,7 +218,13 @@ object RecallEngine:
       case Right(json) =>
         json.hcursor.downField("sessions").as[List[Json]].getOrElse(Nil).map { s =>
           val bridges = s.hcursor.downField("bridges").as[Map[String, Json]].toOption.exists(_.nonEmpty)
-          val skind = s.hcursor.downField("sessionKind").as[Json].toOption.flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+          val skind = s.hcursor
+            .downField("sessionKind")
+            .as[Json]
+            .toOption
+            .flatMap(_.asString)
+            .map(_.trim.toLowerCase)
+            .filter(_.nonEmpty)
           SessionMeta(
             id = s.hcursor.downField("id").as[String].getOrElse(""),
             name = s.hcursor.downField("name").as[String].getOrElse(""),
@@ -239,10 +245,8 @@ object RecallEngine:
         case Some((inc, why)) => Classified(s, if inc then Some("override") else None, why)
         case None =>
           if !SessionScope.isMainSession(sid) then Classified(s, None, s"后台/节点会话排除（$sid）")
-          else if s.sessionKind.contains("bot") || sid.startsWith("bot-sess-") then
-            Classified(s, Some("bot"), "Bot 会话")
-          else if s.sessionKind.contains("temp") then
-            Classified(s, Some("temp"), "临时会话")
+          else if s.sessionKind.contains("bot") || sid.startsWith("bot-sess-") then Classified(s, Some("bot"), "Bot 会话")
+          else if s.sessionKind.contains("temp") then Classified(s, Some("temp"), "临时会话")
           else if s.agentName.contains("Nebula") then Classified(s, Some("main-current"), "agentName=Nebula（当前根会话）")
           else if s.agentName.isDefined then Classified(s, None, s"agentName=${s.agentName.get}（team/子 agent 会话）")
           else if ExcludeIdPrefixes.exists(sid.startsWith) then Classified(s, None, "外部执行器会话")

@@ -1,3 +1,4 @@
+// scalafix:off DisableSyntax.return
 package nebflow.core.tools
 
 import cats.effect.IO

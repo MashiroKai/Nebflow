@@ -1375,7 +1375,7 @@ private[agent] object AgentProcessing:
           //     时无上限），绝不能让 actor 的 idle 迁移等它。
           _ <- resources.mcpCardStore
             .invalidatePendingForSession(state.sessionId.getOrElse(""), "turn-interrupted")
-            .handleErrorWith(e => IO(logger.warn(s"MCP card invalidation on interrupt failed: ${e.getMessage}")).as(0))
+            .handleErrorWith(e => logger.warn(s"MCP card invalidation on interrupt failed: ${e.getMessage}").as(0))
             .start
             .map(_ => ())
         yield
@@ -1509,7 +1509,9 @@ private[agent] object AgentProcessing:
         clearReadTrackerStay(state)(IO.pure(processing(agentDef, resources, depth, parentRef, state, pending)))
 
       case AgentCommand.QueryAskStatus(replyTo) =>
-        queryAskStatusStay(resources, state, replyTo)(IO.pure(processing(agentDef, resources, depth, parentRef, state, pending)))
+        queryAskStatusStay(resources, state, replyTo)(
+          IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
+        )
 
       // F (2026-09-25 命令消重): 与 frozen 态逐字同形,收敛至
       // AgentActor.resetSessionHandler（实现体原样迁入,R2 注释随行）。
@@ -2026,7 +2028,16 @@ private[agent] object AgentProcessing:
       // Pin update is serialized in the mailbox; the currently built request is untouched.
       case AgentCommand.UpdateRunSlotModel(pin) =>
         resources.sessionStore.writeSlotModelPin(state.sessionId.getOrElse(""), Some(pin)) *>
-          IO.pure(processing(agentDef, resources, depth, parentRef, state.copy(slotModelPin = Some(pin), slotModelRunActive = true), pending))
+          IO.pure(
+            processing(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state.copy(slotModelPin = Some(pin), slotModelRunActive = true),
+              pending
+            )
+          )
 
       // --- Session model switched ---
       case AgentCommand.UpdateContextWindow(window) =>

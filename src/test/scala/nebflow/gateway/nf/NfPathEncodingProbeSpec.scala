@@ -86,7 +86,8 @@ class NfPathEncodingProbeSpec extends CatsEffectSuite:
     sys.props.update("user.home", home.toString)
     credentialSeed = cardsRootIsolation.resolve("secrets/fixture.png")
     Files.createDirectories(credentialSeed.getParent)
-    Files.write(credentialSeed, PngBytes)
+    // Distinct bytes from PngBytes so Windows SHA-256 contentKey does not collide with PngBytes fixtures.
+    Files.write(credentialSeed, PngBytes :+ 0.toByte)
     nebflow.shared.PathUtil.setDataRoot(os.Path(cardsRootIsolation, os.pwd))
 
   override def afterAll(): Unit =
@@ -589,7 +590,7 @@ class NfPathEncodingProbeSpec extends CatsEffectSuite:
     val canonical = Paths.get(plain).toRealPath().toString
     val ticket = store.issue("spec", canonical).unsafeRunSync().token
     val (status, body) =
-      httpGet(s"http://127.0.0.1:$port/api/nf-file?path=${plain.replace(" ", "%20")}&ticket=$ticket")
+      httpGet(s"http://127.0.0.1:$port/api/nf-file?path=${wirePath(plain).replace(" ", "%20")}&ticket=$ticket")
     (status, text(body))
 
   /**

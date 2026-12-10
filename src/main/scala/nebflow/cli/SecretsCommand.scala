@@ -253,7 +253,15 @@ private[cli] object SecretsList extends CliSubcommand:
         )
     else
       val cells =
-        entries.map(e => (e, SecretsCli.scopeBadge(e), SecretsCli.tagsCell(e.tags), SecretsCli.stamp(e.mtime), SecretsCli.cell(e.description)))
+        entries.map(e =>
+          (
+            e,
+            SecretsCli.scopeBadge(e),
+            SecretsCli.tagsCell(e.tags),
+            SecretsCli.stamp(e.mtime),
+            SecretsCli.cell(e.description)
+          )
+        )
       val nameW = cells.foldLeft(4)((w, c) => math.max(w, c._1.name.length))
       val scopeW = cells.foldLeft(5)((w, c) => math.max(w, c._2.length))
       val tagW = cells.foldLeft(4)((w, c) => math.max(w, c._3.length))

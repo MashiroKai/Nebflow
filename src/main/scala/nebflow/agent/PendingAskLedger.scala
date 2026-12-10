@@ -306,28 +306,30 @@ class PendingAskLedger(
             )
             .handleErrorWith(_ => IO.unit)
       }
-      legacyRehung <- legacyKeep.traverse { case (e, _) =>
-        if e.kind == PendingRecord.KindPluginMount then IO.pure(0)
-        else
-          reinstallSink match
-            case Some(sink) =>
-              val ageH = "%.1f".format((now - e.createdAt) / 3600000.0)
-              audit
-                .info(
-                  s"event=ask-rehung requestId=${e.requestId} kind=${e.kind} " +
-                    s"rootSessionId=${e.rootSessionId} sourceSession=${e.sourceSession} " +
-                    s"sourceAgent=${e.sourceAgent} ageHours=$ageH reason=requester-alive source=ledger"
-                )
-                .handleErrorWith(_ => IO.unit) *>
-                (sink ! InteractionHubCommand.Request(rebuiltRequestFromEntry(e))).void
-                  .as(1)
-                  .handleErrorWith(err =>
-                    logger
-                      .warn(s"ledger pending ask rehang tell failed requestId=${e.requestId}: ${err.getMessage}")
-                      .as(0)
+      legacyRehung <- legacyKeep
+        .traverse { case (e, _) =>
+          if e.kind == PendingRecord.KindPluginMount then IO.pure(0)
+          else
+            reinstallSink match
+              case Some(sink) =>
+                val ageH = "%.1f".format((now - e.createdAt) / 3600000.0)
+                audit
+                  .info(
+                    s"event=ask-rehung requestId=${e.requestId} kind=${e.kind} " +
+                      s"rootSessionId=${e.rootSessionId} sourceSession=${e.sourceSession} " +
+                      s"sourceAgent=${e.sourceAgent} ageHours=$ageH reason=requester-alive source=ledger"
                   )
-            case None => IO.pure(0)
-      }.map(_.sum)
+                  .handleErrorWith(_ => IO.unit) *>
+                  (sink ! InteractionHubCommand.Request(rebuiltRequestFromEntry(e))).void
+                    .as(1)
+                    .handleErrorWith(err =>
+                      logger
+                        .warn(s"ledger pending ask rehang tell failed requestId=${e.requestId}: ${err.getMessage}")
+                        .as(0)
+                    )
+              case None => IO.pure(0)
+        }
+        .map(_.sum)
       // 清账只清已处置的；存活请求方条目（含 db 面首次重挂与 legacyKeep）留档以支撑多次重启。
       retained = (dbPlan.rehungEntries ++ legacyKeep.map(_._1)).foldLeft(List.empty[Entry]) { (acc, e) =>
         if acc.exists(_.requestId == e.requestId) then acc else acc :+ e

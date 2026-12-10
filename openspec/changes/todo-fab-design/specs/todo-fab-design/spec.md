@@ -1,13 +1,8 @@
-# 需求
+## ADDED Requirements
 
-## 唯一创建入口
+### Requirement: [TFD-REQ-001] Unified FAB creation entry with desktop/mobile geometry
+待办和自动任务各自可创建的列表页 SHALL 仅显示一个右下角 FAB；页头不重复显示“新建”。FAB SHALL 使用共享工厂与现有 `g2-fab` 设计令牌，桌面与手机端分别遵循既有创建流与 `--mpage-fab-clearance` 几何避让。
 
-待办和自动任务各自可创建的列表页仅显示一个右下角 FAB；页头不重复显示“新建”。FAB 使用共享工厂与现有 `g2-fab` 设计令牌。待办顶带胶囊是只读摘要入口，不创建。
-
-## 桌面与手机行为
-
-桌面待办沿用现有胶囊面板的首页、列表、详情视图；手机待办沿用 Apple 提醒事项首页/列表/详情栈。FAB 打开对应的创建态，提交后新条目出现在对应列表。自动任务 FAB 打开既有自动任务表单，保存后自动任务列表新增条目。
-
-## 几何与可访问性
-
-FAB 48px 圆形，aria-label 明确；手机锚定页面内容右下侧，避开底栏并为列表末行留完整按钮带净空，safe-area 由既有 `--mpage-fab-clearance` 单源几何处理。不得与其它浮动控件重叠；支持焦点可见和 reduced-motion。
+#### Scenario: [TFD-SCN-001] Single bottom-right FAB opens creation flow without overlapping list tail
+- **WHEN** user opens the todo or scheduled-task list view on desktop or mobile
+- **THEN** only one bottom-right FAB is shown without overlapping the last row and clicking it opens the creation flow

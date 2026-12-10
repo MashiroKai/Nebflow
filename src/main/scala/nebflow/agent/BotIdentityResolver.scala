@@ -2,9 +2,9 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.core.{BotRecord, BotStore, SessionStore}
 import nebflow.core.plugin.{PluginMcpManager, PluginRegistry, SessionPluginMounts}
 import nebflow.core.tools.ToolRegistry
+import nebflow.core.{BotRecord, BotStore, SessionStore}
 import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
 
 /**
@@ -179,24 +179,30 @@ object BotIdentityResolver:
     val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
     if clean.isEmpty then IO.pure(Nil)
     else
-      clean.traverse { name =>
-        PluginRegistry.resolve(name).map {
-          case Right(p) if p.trust.trusted => Some(p)
-          case _ => None
+      clean
+        .traverse { name =>
+          PluginRegistry.resolve(name).map {
+            case Right(p) if p.trust.trusted => Some(p)
+            case _ => None
+          }
         }
-      }.map(_.flatten)
+        .map(_.flatten)
 
   def buildBotPluginContextSection(pluginDefs: List[PluginRegistry.PluginDef]): String =
     if pluginDefs.isEmpty then ""
     else
       val entries = pluginDefs.map { p =>
-        val header = s"- ${p.name} (type: ${p.pluginType.wireName})${if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""}"
+        val header = s"- ${p.name} (type: ${p.pluginType.wireName})${
+            if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""
+          }"
         val details = List(
           p.useWhen.map(_.trim).filter(_.nonEmpty).map(u => s"  - Use when: $u"),
           Option.when(p.botCapabilities.nonEmpty)(s"  - Capabilities: ${p.botCapabilities.mkString(", ")}"),
           p.botPrompt.map(_.trim).filter(_.nonEmpty).map(pr => s"  - Instructions: $pr"),
           Option.when(p.skills.nonEmpty)(
-            s"  - Skills: ${p.skills.map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id).mkString("; ")}"
+            s"  - Skills: ${p.skills
+                .map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id)
+                .mkString("; ")}"
           ),
           Option.when(p.toolsExtension.nonEmpty || p.engineTools.nonEmpty)(
             s"  - Tools: ${(p.toolsExtension ++ p.engineTools).distinct.mkString(", ")}"

@@ -239,7 +239,9 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assertEquals(botNamesOf("proj-unbound"), Set.empty[String])
   }
 
-  test("PUT/PATCH /api/bots/:id and PUT /api/bots/:id/profile persist projectIds/intro/modelRef and sync runtime plugins") {
+  test(
+    "PUT/PATCH /api/bots/:id and PUT /api/bots/:id/profile persist projectIds/intro/modelRef and sync runtime plugins"
+  ) {
     val botStore = BotStore.default
     val bot = botStore.create(name = "ConfigBot", projectIds = List("proj-a")).unsafeRunSync().toOption.get
 

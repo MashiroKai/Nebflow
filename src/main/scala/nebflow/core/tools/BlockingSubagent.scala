@@ -15,6 +15,7 @@ import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 import java.nio.file.{Files, Path, Paths}
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
@@ -77,9 +78,7 @@ object BlockingSubagent:
     cleaned: Boolean
   )
 
-  /**
-   * 阻塞运行一次子会话。返回子会话最终文本（向后兼容接口，默认只读侦察）。
-   */
+  /** 阻塞运行一次子会话。返回子会话最终文本（向后兼容接口，默认只读侦察）。 */
   def run(
     prompt: String,
     description: String,
@@ -91,9 +90,7 @@ object BlockingSubagent:
       else SubagentMode.Readonly
     runInternal(prompt, description, ctx, defName, mode, SubagentIsolation.Workspace)
 
-  /**
-   * 带模式与隔离策略的阻塞子会话入口（SubagentTool 消费）。
-   */
+  /** 带模式与隔离策略的阻塞子会话入口（SubagentTool 消费）。 */
   def runWithOptions(
     prompt: String,
     description: String,
@@ -103,10 +100,10 @@ object BlockingSubagent:
   ): IO[Either[ToolError, String]] =
     val defName = mode match
       case SubagentMode.Readonly => nebflow.core.entity.BuiltinAgents.SubagentName
-      case SubagentMode.Worker   => nebflow.core.entity.BuiltinAgents.SubagentWorkerName
+      case SubagentMode.Worker => nebflow.core.entity.BuiltinAgents.SubagentWorkerName
     val effectiveIsolation = mode match
       case SubagentMode.Readonly => SubagentIsolation.Workspace
-      case SubagentMode.Worker   => isolation
+      case SubagentMode.Worker => isolation
     runInternal(prompt, description, ctx, defName, mode, effectiveIsolation)
 
   private def runInternal(
@@ -288,8 +285,7 @@ object BlockingSubagent:
         val branchName = s"subagent/$childId"
         Files.createDirectories(worktreePath.getParent)
         val addRes = runGit(rootPath, "worktree", "add", "-b", branchName, worktreePath.toString)
-        if addRes._1 != 0 then
-          Left(ToolError(s"Failed to create subagent worktree '$worktreePath': ${addRes._2.trim}"))
+        if addRes._1 != 0 then Left(ToolError(s"Failed to create subagent worktree '$worktreePath': ${addRes._2.trim}"))
         else Right((worktreePath.toString, branchName, baseSha))
   }
 
@@ -310,7 +306,15 @@ object BlockingSubagent:
         else IO.pure(false)
     yield result.map { text =>
       val wtInfo = WorktreeResult(path = worktreePath, branch = branchName, cleaned = cleaned)
-      formatHandBack(SubagentMode.Worker, SubagentIsolation.Worktree, durationMs, Some(wtInfo), statusShort, diffStat, text)
+      formatHandBack(
+        SubagentMode.Worker,
+        SubagentIsolation.Worktree,
+        durationMs,
+        Some(wtInfo),
+        statusShort,
+        diffStat,
+        text
+      )
     }
 
   private def cleanupWorktree(repoRoot: String, worktreePath: String, branchName: String): IO[Unit] =

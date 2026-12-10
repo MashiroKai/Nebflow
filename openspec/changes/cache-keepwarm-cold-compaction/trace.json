@@ -149,7 +149,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
-          "name": "M5 a failed send drops the plan instead of retrying forever"
+          "name": "M5 failed send enters timed session lockout and retries after cooldown"
         },
         {
           "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",

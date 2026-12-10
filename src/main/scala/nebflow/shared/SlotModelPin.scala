@@ -12,5 +12,8 @@ final case class SlotModelPin(
 )
 
 object SlotModelPin:
-  given Encoder[SlotModelPin] = Encoder.forProduct5("slot", "model", "runId", "pinnedAt", "running")(p => (p.slot, p.model, p.runId, p.pinnedAt, p.running))
+
+  given Encoder[SlotModelPin] = Encoder.forProduct5("slot", "model", "runId", "pinnedAt", "running")(p =>
+    (p.slot, p.model, p.runId, p.pinnedAt, p.running)
+  )
   given Decoder[SlotModelPin] = Decoder.forProduct5("slot", "model", "runId", "pinnedAt", "running")(SlotModelPin.apply)

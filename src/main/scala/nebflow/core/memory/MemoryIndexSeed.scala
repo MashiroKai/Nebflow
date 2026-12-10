@@ -22,8 +22,8 @@ object MemoryIndexSeed:
   /** 既有 15 条起始草稿（去除文件标题行）+ 双库与账本合流设计 §3 增补 4 条 = 19 条标准起始 case。 */
   val StarterCases: List[String] = List(
     // 15 条起始草稿（对齐 Memory.md.seed.zh-CN.md）
-    "- 日常闲聊且需核对画像 → profile-db kai.K1–K5",
-    "- 需要知道作者是谁或要我怎样 → profile-db kai.K1–K5",
+    "- 日常闲聊且需核对画像 → profile-db user.K1–K5",
+    "- 需要知道作者是谁或要我怎样 → profile-db user.K1–K5",
     "- 需要核对agent协作要求 → agent-requirements.A1–A5",
     "- 需要确认画像证据或置信度 → stand profile evidence 对应维度码",
     "- 需要找回当时的裁定原文 → stand recall 检索词「裁定 决定 原话」",
@@ -54,6 +54,7 @@ object MemoryIndexSeed:
     addedLines: List[String],
     content: String
   ):
+
     def toJson: Json = Json.obj(
       "targetPath" -> targetPath.asJson,
       "dryRun" -> dryRun.asJson,
@@ -71,6 +72,7 @@ object MemoryIndexSeed:
     caseLine: String,
     addedToIndex: Boolean
   ):
+
     def toJson: Json = Json.obj(
       "caseId" -> caseId.asJson,
       "targetPath" -> targetPath.asJson,
@@ -93,19 +95,18 @@ object MemoryIndexSeed:
   private def normalizeLine(line: String): String =
     line.trim.replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT)
 
-  /**
-   * 幂等初始化或补齐 `Memory.md`（保留所有既有自定义条目）。
-   */
+  /** 幂等初始化或补齐 `Memory.md`（保留所有既有自定义条目）。 */
   def initOrMerge(memoryMdPath: os.Path, dryRun: Boolean = false): Either[String, MergeResult] =
     mergeLines(memoryMdPath, StarterCases, dryRun)
 
-  /**
-   * 将指定 case 行列表幂等合入 `memoryMdPath`，合入前全量经 `MemoryDirectWriteGuard.validateIndex` 校验。
-   */
-  def mergeLines(memoryMdPath: os.Path, candidates: List[String], dryRun: Boolean = false): Either[String, MergeResult] =
+  /** 将指定 case 行列表幂等合入 `memoryMdPath`，合入前全量经 `MemoryDirectWriteGuard.validateIndex` 校验。 */
+  def mergeLines(
+    memoryMdPath: os.Path,
+    candidates: List[String],
+    dryRun: Boolean = false
+  ): Either[String, MergeResult] =
     val existingLines =
-      if os.isFile(memoryMdPath) then
-        os.read(memoryMdPath).linesIterator.map(_.trim).filter(_.nonEmpty).toList
+      if os.isFile(memoryMdPath) then os.read(memoryMdPath).linesIterator.map(_.trim).filter(_.nonEmpty).toList
       else Nil
 
     val existingNorm = existingLines.map(normalizeLine).toSet
@@ -120,8 +121,7 @@ object MemoryIndexSeed:
     val content = if merged.isEmpty then "" else merged.mkString("\n") + "\n"
 
     MemoryDirectWriteGuard.validateIndex(content).map { _ =>
-      if !dryRun && (toAdd.nonEmpty || !os.exists(memoryMdPath)) then
-        atomicWrite(memoryMdPath, content)
+      if !dryRun && (toAdd.nonEmpty || !os.exists(memoryMdPath)) then atomicWrite(memoryMdPath, content)
       MergeResult(
         targetPath = memoryMdPath.toString,
         dryRun = dryRun,
@@ -170,10 +170,8 @@ object MemoryIndexSeed:
               if !dryRun then
                 val ok = StructuredMemoryStore.updateProposedCaseStatus(dataRoot, caseId, "approved")
                 if !ok then Left(s"更新 proposed_case #$caseId 状态为 approved 失败")
-                else
-                  Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = false, line, mr.addedCount > 0))
-              else
-                Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = true, line, mr.addedCount > 0))
+                else Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = false, line, mr.addedCount > 0))
+              else Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = true, line, mr.addedCount > 0))
             }
 
   /** 拒绝指定 `proposed_cases` 条目：标记为 `rejected`，绝不写入 `Memory.md`。 */

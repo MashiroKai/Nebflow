@@ -51,7 +51,10 @@ class BotIdentityResolverSpec extends FunSuite:
     val botB = sampleBot.copy(id = "bot-b", projectIds = List("proj-beta"))
     val botEmpty = sampleBot.copy(id = "bot-empty", projectIds = Nil)
 
-    assertEquals(BotIdentityResolver.filterProjectsForBot(all, botA)(_.name).map(_.name), List("proj-alpha", "proj-beta"))
+    assertEquals(
+      BotIdentityResolver.filterProjectsForBot(all, botA)(_.name).map(_.name),
+      List("proj-alpha", "proj-beta")
+    )
     assertEquals(BotIdentityResolver.filterProjectsForBot(all, botB)(_.name).map(_.name), List("proj-beta"))
     assertEquals(BotIdentityResolver.filterProjectsForBot(all, botEmpty)(_.name), Nil)
   }
@@ -85,7 +88,9 @@ class BotIdentityResolverSpec extends FunSuite:
     finally os.remove.all(dir)
   }
 
-  test("buildBotAllowedToolSet always includes AskUserQuestion, WebSearch, WebFetch, Card even with empty plugins or no sessionId") {
+  test(
+    "buildBotAllowedToolSet always includes AskUserQuestion, WebSearch, WebFetch, Card even with empty plugins or no sessionId"
+  ) {
     val expectedMandatory = Set("AskUserQuestion", "WebSearch", "WebFetch", "Card")
     assertEquals(BotIdentityResolver.BotMandatoryTools, expectedMandatory)
 
@@ -99,7 +104,10 @@ class BotIdentityResolverSpec extends FunSuite:
         assert(tools.contains(req), s"expected mandatory tool '$req' in $tools")
       }
       Set("Pop", "Task", "Delegate", "Mail", "Project", "AgentControl").foreach { orch =>
-        assert(!tools.contains(orch), s"orchestration tool '$orch' must not leak into BotMandatoryTools/buildBotAllowedToolSet")
+        assert(
+          !tools.contains(orch),
+          s"orchestration tool '$orch' must not leak into BotMandatoryTools/buildBotAllowedToolSet"
+        )
       }
     }
 

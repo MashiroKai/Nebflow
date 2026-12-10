@@ -161,11 +161,13 @@ class FriendRemarkAccountSyncSpec extends CatsEffectSuite:
         assertEquals(putRes, Right(()))
         assertEquals(snap2.get("u2"), Some("新备注B"))
         assertEquals(stateAfterPut._1, Some("新备注B"))
-        assert(frames1.exists(j =>
-          j.hcursor.get[String]("event").toOption.contains("friend_remark_updated") &&
-            j.hcursor.get[String]("friendUserId").toOption.contains("u2") &&
-            j.hcursor.get[String]("remark").toOption.contains("新备注B")
-        ))
+        assert(
+          frames1.exists(j =>
+            j.hcursor.get[String]("event").toOption.contains("friend_remark_updated") &&
+              j.hcursor.get[String]("friendUserId").toOption.contains("u2") &&
+              j.hcursor.get[String]("remark").toOption.contains("新备注B")
+          )
+        )
         assertEquals(clearRes, Right(()))
         assertEquals(snap3.get("u2"), None)
         assertEquals(stateAfterClear._1, None)
@@ -226,12 +228,14 @@ class FriendRemarkAccountSyncSpec extends CatsEffectSuite:
         assertEquals(diskAfterSet, Map("u1" -> "跨端实时备注"))
         assertEquals(snapAfterStale, Map("u1" -> "跨端实时备注"), "陈旧 updatedAt 不得覆盖新值")
         assertEquals(snapAfterClear, Map.empty[String, String], "remark=null 必须清除本地备注")
-        assert(frames.exists(j =>
-          j.hcursor.get[String]("type").toOption.contains("friend_event") &&
-            j.hcursor.get[String]("event").toOption.contains("friend_remark_updated") &&
-            j.hcursor.get[String]("friendUserId").toOption.contains("u1") &&
-            j.hcursor.get[String]("remark").toOption.contains("跨端实时备注")
-        ))
+        assert(
+          frames.exists(j =>
+            j.hcursor.get[String]("type").toOption.contains("friend_event") &&
+              j.hcursor.get[String]("event").toOption.contains("friend_remark_updated") &&
+              j.hcursor.get[String]("friendUserId").toOption.contains("u1") &&
+              j.hcursor.get[String]("remark").toOption.contains("跨端实时备注")
+          )
+        )
     }
   }
 
@@ -305,7 +309,10 @@ class FriendRemarkAccountSyncSpec extends CatsEffectSuite:
       assertEquals(offRes, Right(()))
       assertEquals(offSnap.get("u2"), Some("离线期间备注"))
       assert(syncBefore.pending.contains("u2"))
-      assertEquals(rOnline.getOrElse(fail("listFriends failed")).friends.find(_.userId == "u2").flatMap(_.remark), Some("离线期间备注"))
+      assertEquals(
+        rOnline.getOrElse(fail("listFriends failed")).friends.find(_.userId == "u2").flatMap(_.remark),
+        Some("离线期间备注")
+      )
       assertEquals(mock.friendsState.get("u2")._1, Some("离线期间备注"), "重连后 pending 备注必须补推到上游")
       assert(!syncAfter.pending.contains("u2"))
     ).guarantee(IO.blocking(mock.stop()))

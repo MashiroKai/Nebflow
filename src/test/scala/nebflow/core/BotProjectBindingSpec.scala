@@ -138,10 +138,36 @@ class BotProjectBindingSpec extends CatsEffectSuite:
   }
 
   test("BotProjectBindingAudit detects missing, unmounted, archived, and not_mounted dangling bindings") {
-    val active = ProjectDef(id = Some("proj-11111111"), name = "ActiveProj", workspace = "/tmp/1", agentFile = "agent.md", createdAt = 1L)
-    val unmounted = ProjectDef(id = Some("proj-22222222"), name = "stand-kai", workspace = "/tmp/2", agentFile = "agent.md", createdAt = 2L, unmounted = Some(true))
-    val archived = ProjectDef(id = Some("proj-33333333"), name = "OldProj", workspace = "/tmp/3", agentFile = "agent.md", createdAt = 3L, archived = Some(true))
-    val notMounted = ProjectDef(id = Some("proj-44444444"), name = "ColdProj", workspace = "/tmp/4", agentFile = "agent.md", createdAt = 4L)
+    val active = ProjectDef(
+      id = Some("proj-11111111"),
+      name = "ActiveProj",
+      workspace = "/tmp/1",
+      agentFile = "agent.md",
+      createdAt = 1L
+    )
+    val unmounted = ProjectDef(
+      id = Some("proj-22222222"),
+      name = "stand-kai",
+      workspace = "/tmp/2",
+      agentFile = "agent.md",
+      createdAt = 2L,
+      unmounted = Some(true)
+    )
+    val archived = ProjectDef(
+      id = Some("proj-33333333"),
+      name = "OldProj",
+      workspace = "/tmp/3",
+      agentFile = "agent.md",
+      createdAt = 3L,
+      archived = Some(true)
+    )
+    val notMounted = ProjectDef(
+      id = Some("proj-44444444"),
+      name = "ColdProj",
+      workspace = "/tmp/4",
+      agentFile = "agent.md",
+      createdAt = 4L
+    )
 
     val bot1 = BotRecord(
       id = "bot-1",

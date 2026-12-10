@@ -1215,13 +1215,15 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
             Left(ToolError(s"Delegate: ensureWorkspace failed — $err"))
           case Right(ensured) =>
             scala.util.Try {
-              TaskLedgerStore.open().recordEvidenceSync(
-                tid,
-                branch = Some(ensured.sourceBranch),
-                worktree = Some(ensured.worktreePath),
-                commit = Some(ensured.baseSha),
-                delegateAddress = Some(s"delegate:$delegateId")
-              )
+              TaskLedgerStore
+                .open()
+                .recordEvidenceSync(
+                  tid,
+                  branch = Some(ensured.sourceBranch),
+                  worktree = Some(ensured.worktreePath),
+                  commit = Some(ensured.baseSha),
+                  delegateAddress = Some(s"delegate:$delegateId")
+                )
             }
             Right(Some(ensured))
     }
@@ -1348,7 +1350,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   ): IO[Either[ToolError, (String, String)]] =
     val childDepth = parentDepth + 1
     val agentName = agentDef.name
-    val subagentId = subagentIdOverride.getOrElse(s"delegate-$agentName-${java.util.UUID.randomUUID().toString.take(8)}")
+    val subagentId =
+      subagentIdOverride.getOrElse(s"delegate-$agentName-${java.util.UUID.randomUUID().toString.take(8)}")
     val childWsSend = routeWsSend(wsSend, parentSessionId, subagentId, delegateName = shortName)
     val resolvedRoot = if rootSessionId.nonEmpty then rootSessionId else parentSessionId.getOrElse(subagentId)
 

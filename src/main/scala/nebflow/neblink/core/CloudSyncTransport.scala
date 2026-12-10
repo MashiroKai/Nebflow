@@ -1,8 +1,8 @@
 package nebflow.neblink.core
 
 import cats.effect.IO
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 
 /**
  * 与 `neblink-server` 对齐的账号级配置与密钥服务端托管同步契约模型与传输抽象。
@@ -98,6 +98,7 @@ final case class CloudSyncPushResult(
 )
 
 trait CloudSyncTransport:
+
   def syncPull(
     since: Option[String] = None,
     family: Option[String] = None,

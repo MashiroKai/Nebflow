@@ -150,7 +150,7 @@ class PathUtilSpec extends FunSuite:
   test("resolvePath: POSIX absolute string resolves to itself, pwd-independent") {
     // Windows 上 `/tmp/x` 是当前盘符根相对形（Paths.get ⇒ `\tmp\x`），语义仍是
     // 「自解析、与 pwd 无关」——期望值按平台词表表达，断言强度不变。
-    val expected = norm("/tmp/nebflow-pathtest-anchor")
+    val expected = os.pwd.wrapped.getRoot.resolve("tmp/nebflow-pathtest-anchor").toString
     assertEquals(PathUtil.resolvePath("/tmp/nebflow-pathtest-anchor").toString, expected)
   }
 

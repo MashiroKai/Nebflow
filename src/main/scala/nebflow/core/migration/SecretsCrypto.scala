@@ -1,12 +1,12 @@
 package nebflow.core.migration
 
 import nebflow.core.migration.MigrationManifest.EncryptionMeta
+
 import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.{Arrays, Base64}
-import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.{GCMParameterSpec, PBEKeySpec, SecretKeySpec}
+import javax.crypto.{Cipher, SecretKeyFactory}
 
 /**
  * 迁移包凭据加密器（PBKDF2WithHmacSHA256 + AES-256-GCM，纯 JDK 实现，零第三方依赖）。

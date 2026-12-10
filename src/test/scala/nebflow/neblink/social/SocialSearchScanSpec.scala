@@ -47,8 +47,7 @@ class SocialSearchScanSpec extends munit.FunSuite:
       .search(
         List("conv-large"),
         "planning",
-        (_, after, limit) =>
-          IO.pure(Right(allMsgs.filter(_.id > after).take(limit)))
+        (_, after, limit) => IO.pure(Right(allMsgs.filter(_.id > after).take(limit)))
       )
       .unsafeRunSync()
     assertEquals(result.hits.map(_.message.id), List(2450L, 2500L))

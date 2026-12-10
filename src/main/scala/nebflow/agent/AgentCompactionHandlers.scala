@@ -434,7 +434,13 @@ private[agent] object AgentCompactionHandlers:
             )
           }
           _ <- failTargets.traverse_(_ ! AgentEvent.Failed(state.sessionId.getOrElse(""), agentError))
-        yield idle(agentDef, resources, depth, parentRef, state.copy(execution = state.execution.copy(owedCompletion = Nil)))
+        yield idle(
+          agentDef,
+          resources,
+          depth,
+          parentRef,
+          state.copy(execution = state.execution.copy(owedCompletion = Nil))
+        )
       end if
     end if
   end handleEmptyResponse
