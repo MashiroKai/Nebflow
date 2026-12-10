@@ -221,6 +221,23 @@ class DelegateBgIdleCapSpec extends CatsEffectSuite:
     assert(!BackoffSupervisor.bgIdleCapReached(Nil, now, cap))
   }
 
+  test("bgIdleCapReachedWithLiveness：进程存活（aliveOrUnknown=true）时即使无新输出也不误结案；全部已死且超窗 ⇒ true") {
+    val now = 10_000_000L
+    val cap = 60_000L
+    // 即使超窗且从未有输出，只要任务仍存活 ⇒ false（不提前强行结案）
+    assert(!BackoffSupervisor.bgIdleCapReachedWithLiveness(List((now - cap - 1L, None, true)), now, cap))
+    // 多任务中只要有一个仍存活 ⇒ false
+    assert(
+      !BackoffSupervisor.bgIdleCapReachedWithLiveness(
+        List((now - 5 * cap, None, false), (now - 5 * cap, Some(now - cap - 5L), true)),
+        now,
+        cap
+      )
+    )
+    // 全部非存活且超窗 ⇒ true
+    assert(BackoffSupervisor.bgIdleCapReachedWithLiveness(List((now - cap - 1L, None, false)), now, cap))
+  }
+
   // ══════════════════════════════════════════════════════════════════════
   // 红 → 绿（同一夹具：barrier 后挂一个永不结束的 bg 回合）
   // ══════════════════════════════════════════════════════════════════════
@@ -286,7 +303,55 @@ class DelegateBgIdleCapSpec extends CatsEffectSuite:
     end for
   }
 
-  test("R5-绿：idle 上限到点 ⇒ 放行回合收尾，父会话收到带 IDLE cap 诚实注记的终态") {
+  test("进程存活时无新 stdout 不误结案：alive 作业越过 bgIdleCapMs 仍保持等待（仅 2h 墙钟兜底）") {
+    val system = ActorSystem("bgidle-alive-exempt")
+    val tmp = os.temp.dir()
+    val childSid = "delegate-bgidle-alive"
+    val jobId = "job-bgidle-alive"
+    for
+      resources <- mkResources(system, tmp)
+      parent <- resources.sessionStore.createSession("Nebula-root", agentName = Some("Nebula"))
+      parentSid = parent.id
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid))
+      _ <- seedDeclaredReport(childSid, parentSid)
+      _ <- registerNeverEndingTask(childSid, jobId)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkRecordingCmd(parentEvents), "parent-rec-alive")
+      childEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      childRef <- system.spawn(mkStopOnStopProbe(childEvents), "bgidle-child-alive")
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = childRef,
+          childSpawnFn = (_, _) => IO.raiseError(new RuntimeException("respawn must not happen in this spec")),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "idle-cap alive exempt",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wait for a live silent job",
+          source = "delegate",
+          completionCapMs = 60_000L, // 墙钟总额远长于本测试窗
+          bgIdleCapMs = 500L // 已超过空闲窗，但进程仍存活
+        ),
+        "supervisor-bgidle-alive"
+      )
+      _ <- supervisor ! AgentEvent.Completed(childSid, List(assistantMsg("turn done; waiting for live silent job")))
+      _ <- IO.sleep(1500.millis) // 远超 bgIdleCapMs=500ms，但进程存活不应提前强行结案
+      mails <- terminalMail(parentSid)
+      childCmds <- childEvents.get
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      _ <- cleanupWaitingTask(childSid, jobId)
+      _ <- system.stopAll
+    yield
+      assertEquals(mails.size, 0, s"alive job without stdout must NOT be prematurely forced: $mails")
+      assert(!childCmds.exists(_.isInstanceOf[AgentCommand.Stop]), "the child must remain alive waiting for completion")
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("running"))
+    end for
+  }
+
+  test("R5-绿：进程已死且 idle 上限到点 ⇒ 放行回合收尾，父会话收到带 IDLE cap 诚实注记的终态") {
     val system = ActorSystem("bgidle-green")
     val tmp = os.temp.dir()
     val childSid = "delegate-bgidle-green"
@@ -322,6 +387,9 @@ class DelegateBgIdleCapSpec extends CatsEffectSuite:
       )
       started <- IO(System.currentTimeMillis())
       _ <- supervisor ! AgentEvent.Completed(childSid, List(assistantMsg("turn done; the job never ends")))
+      // 等 barrier hold 住后销毁底层 ShellSession（模拟进程已死但 BgTaskRegistry 行残留的僵尸态）
+      _ <- IO.sleep(150.millis)
+      _ <- ShellSession.destroySession(childSid).attempt.void
       // 交付面 = 父会话**持久邮箱**（delegate 轨 P2 邮箱化：不再 actor 直投）
       _ <- waitUntil(20.seconds)(terminalMail(parentSid).map(_.nonEmpty))
       released <- IO(System.currentTimeMillis() - started)

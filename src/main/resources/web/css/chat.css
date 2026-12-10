@@ -1690,7 +1690,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
    nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
 .nf-hide-main-non-report #chat .row.ai.thinking-row,
-.nf-hide-main-non-report #chat .row.tool { display: none; }
+.nf-hide-main-non-report #chat .row.tool,
+.nf-hide-main-non-report #chat .row.bgwait-group { display: none; }
 /* procleak 批（2026-12-01）修3 v2 —— 作者裁定「仅关闭态：单行流式时显示、
    结束后不显示」：live `.nf-workline` 单行（workline.js 2026-10-03 demo 设计）
    是流式状态行，开关关闭下保留显示（9e28cb5ca 的直子项门回退，33372c02e spec

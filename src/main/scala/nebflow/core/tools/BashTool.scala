@@ -762,6 +762,7 @@ Git safety:
               )
               .flatMap { shell =>
                 if cancelBg then
+                  BashTool.resetConsecutiveBgWait(sessionId, jobId)
                   shell.cancelBackgroundJob(jobId).flatMap { cancelled =>
                     if cancelled then
                       (BgTaskRegistry.unregisterReturning(jobId).void *>
@@ -788,39 +789,55 @@ Git safety:
                     if explicitTimeoutMs.exists(_ < minimumMs) then
                       s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
                     else ""
-                  (shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
-                    shell.getBackgroundResult(jobId).flatMap {
-                      case None =>
-                        shell.getBackgroundJobHealth(jobId).map {
-                          case Some(h) =>
-                            val stuckThreshold = Defaults.BgStuckThresholdSec * 1000L
-                            val isStuck = h.idleMs > stuckThreshold
-                            val idleInfo = if h.idleMs > 60000 then s" | idle ${h.idleMs / 1000}s" else ""
-                            val stuckWarning =
-                              if isStuck then
-                                s"\n⚠ No output for ${h.idleMs / 1000}s — process may be stuck. Use cancel_background_job: true to kill it."
-                              else ""
-                            Right(
-                              s"[Background job running] Job ID: $jobId\n  ${h.runningMs / 1000}s running | ${h.outputLineCount} lines output | alive: ${h.isAlive}$idleInfo$stuckWarning"
-                            )
-                          case None => Right(s"[Background job pending] Job ID: $jobId")
+                  BashTool
+                    .withActiveBgWait(sessionId, jobId) {
+                      shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
+                        shell.getBackgroundResult(jobId).flatMap {
+                          case None =>
+                            for
+                              health <- shell.getBackgroundJobHealth(jobId)
+                              bgOutOpt <- BgTaskOutputStore.read(jobId, 0L).handleErrorWith(_ => IO.pure(None))
+                              tailBlock = bgOutOpt.map(o => BashTool.formatBgWaitTail(o.output)).getOrElse("")
+                              consecutiveCount = BashTool.recordConsecutiveBgWait(sessionId, jobId)
+                              loopHint =
+                                if consecutiveCount >= 2 then
+                                  s"\n[Hint] 该后台任务仍在运行（已连续等待 ${consecutiveCount} 次），请直接结束本轮等待引擎自动回调唤醒，不要循环调用 bgwait。"
+                                else ""
+                            yield health match
+                              case Some(h) =>
+                                val stuckThreshold = Defaults.BgStuckThresholdSec * 1000L
+                                val isStuck = h.idleMs > stuckThreshold
+                                val idleInfo = if h.idleMs > 60000 then s" | idle ${h.idleMs / 1000}s" else ""
+                                val stuckWarning =
+                                  if isStuck then
+                                    s"\n⚠ No output for ${h.idleMs / 1000}s — process may be stuck. Use cancel_background_job: true to kill it."
+                                  else ""
+                                Right(
+                                  s"[Background job running] Job ID: $jobId\n  ${h.runningMs / 1000}s running | ${h.outputLineCount} lines output | alive: ${h.isAlive}$idleInfo$stuckWarning$tailBlock$loopHint"
+                                )
+                              case None =>
+                                Right(s"[Background job pending] Job ID: $jobId$tailBlock$loopHint")
+                          case Some(Left(e)) =>
+                            BashTool.resetConsecutiveBgWait(sessionId, jobId)
+                            val errMsg = e match
+                              case _: TimeoutException => "[Command timed out]"
+                              case _ => s"Error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+                            IO.pure(Right(s"[Background job failed] Job ID: $jobId\n$errMsg"))
+                          case Some(Right(result)) =>
+                            BashTool.resetConsecutiveBgWait(sessionId, jobId)
+                            BgTaskRegistry.markAwaited(jobId).attempt.void *>
+                              IO {
+                                val out = cleanOutput(sanitizeCardOutput(result.stdout))
+                                val cleanedErr = cleanOutput(result.stderr)
+                                val errLine = if cleanedErr.nonEmpty then s"\n[stderr]:\n$cleanedErr" else ""
+                                Right(s"[Background job completed] Job ID: $jobId\n$out$errLine")
+                              }
                         }
-                      case Some(Left(e)) =>
-                        val errMsg = e match
-                          case _: TimeoutException => "[Command timed out]"
-                          case _ => s"Error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
-                        IO.pure(Right(s"[Background job failed] Job ID: $jobId\n$errMsg"))
-                      case Some(Right(result)) =>
-                        BgTaskRegistry.markAwaited(jobId).attempt.void *>
-                          IO {
-                            val out = cleanOutput(sanitizeCardOutput(result.stdout))
-                            val cleanedErr = cleanOutput(result.stderr)
-                            val errLine = if cleanedErr.nonEmpty then s"\n[stderr]:\n$cleanedErr" else ""
-                            Right(s"[Background job completed] Job ID: $jobId\n$out$errLine")
-                          }
-                    }).map(_.map(out => if clampNote.isEmpty then out else s"$out\n${clampNote.trim}"))
+                    }
+                    .map(_.map(out => if clampNote.isEmpty then out else s"$out\n${clampNote.trim}"))
               }
           case None =>
+            BashTool.resetSessionConsecutiveBgWaits(sessionId)
             if command.isEmpty then IO.pure(Right("[Empty command]"))
             else
               val interactiveWarning = checkInteractive(command)
@@ -1534,6 +1551,73 @@ Git safety:
   /** Trim trailing whitespace from every line. */
   private def trimTrailingWhitespace(s: String): String =
     s.split("\n").map(_.replaceAll("[ \t]+$", "")).mkString("\n")
+
+  private[tools] val BgWaitTailMaxLines: Int = 20
+  private[tools] val BgWaitTailMaxChars: Int = 2000
+
+  /**
+   * 截取后台任务最近 15–20 行日志尾（安全字符上限 ≤ 2000 chars，截断标注，严禁泄露密钥）。
+   */
+  private[tools] def formatBgWaitTail(
+    raw: String,
+    maxLines: Int = BgWaitTailMaxLines,
+    maxChars: Int = BgWaitTailMaxChars
+  ): String =
+    if raw == null || raw.isEmpty then ""
+    else
+      val lines = raw.split("\r?\n", -1).toList
+      val trimmedLines = if lines.lastOption.contains("") then lines.dropRight(1) else lines
+      val sliced = trimmedLines.takeRight(maxLines)
+      val redacted = nebflow.shared.SecretKeys.redactText(cleanOutput(sliced.mkString("\n")))
+      if redacted.trim.isEmpty then ""
+      else
+        val lineTruncated = trimmedLines.length > maxLines
+        val (body, charTruncated) =
+          if redacted.length > maxChars then
+            val marker = "...[truncated]\n"
+            val keep = math.max(0, maxChars - marker.length)
+            (marker + redacted.takeRight(keep), true)
+          else (redacted, false)
+        val note =
+          if charTruncated then s"last ${sliced.length} lines, truncated to ≤${maxChars} chars"
+          else if lineTruncated then s"last ${sliced.length} lines"
+          else s"${sliced.length} lines"
+        s"\n[Recent output ($note)]:\n$body"
+
+  private val consecutiveBgWaits = new java.util.concurrent.ConcurrentHashMap[(String, String), java.lang.Integer]()
+
+  private[tools] def recordConsecutiveBgWait(sessionId: String, jobId: String): Int =
+    consecutiveBgWaits
+      .compute((sessionId, jobId), (_, cur) => if cur == null then Integer.valueOf(1) else Integer.valueOf(cur.intValue() + 1))
+      .intValue()
+
+  private[tools] def resetConsecutiveBgWait(sessionId: String, jobId: String): Unit =
+    consecutiveBgWaits.remove((sessionId, jobId))
+
+  private[tools] def resetSessionConsecutiveBgWaits(sessionId: String): Unit =
+    val it = consecutiveBgWaits.keySet().iterator()
+    while it.hasNext do
+      if it.next()._1 == sessionId then it.remove()
+
+  private val activeBgWaits = new java.util.concurrent.ConcurrentHashMap[String, Set[String]]()
+
+  private[tools] def withActiveBgWait[A](sessionId: String, jobId: String)(fa: IO[A]): IO[A] =
+    val acquire = IO {
+      activeBgWaits.compute(sessionId, (_, cur) => if cur == null then Set(jobId) else cur + jobId)
+    }
+    val release = IO {
+      activeBgWaits.computeIfPresent(
+        sessionId,
+        (_, cur) =>
+          val next = cur - jobId
+          if next.isEmpty then null else next
+      )
+      ()
+    }
+    acquire.bracket(_ => fa)(_ => release)
+
+  def activeBgWaitJobs(sessionId: String): Set[String] =
+    Option(activeBgWaits.get(sessionId)).getOrElse(Set.empty)
 
   /**
    * 节点完成闸批：本调用是否发生在 Project 节点会话（node- 前缀，NodeEngine

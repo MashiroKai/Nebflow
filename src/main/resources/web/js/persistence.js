@@ -33,6 +33,7 @@ import { syncFirstUserOnboarding } from './firstUserOnboarding.js';
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 import { delegateCardRowForTool } from './delegateCard.js';
+import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）：历史重放两腿与 live 腿同点渲染。
 import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 import { createDurationBadgeElement, createMsgFooterBadge, buildInjectedRow, bindCollapsibleToggle, renderAskUserHistory, buildCompactCardRow, sameAskCards, applyThinkingWindowCap } from './chat.js';
@@ -874,6 +875,7 @@ export function restoreFromStorage(opts = {}) {
       // #346 v2 stats: tool input rides the row for the turn header's
       // 读写 <K> 文件 count (same contract as chat.js renderTool).
       if (m.input) { try { row.dataset.nfInput = typeof m.input === 'string' ? m.input : JSON.stringify(m.input); } catch {} }
+      stampBgWaitRow(row, m.label, m.input);
       const card = document.createElement('div');
       card.className = 'tool-card ds-tool-card';
       // beta.56 ruling: tool-class bubbles carry NO footer (message-class
@@ -1162,6 +1164,7 @@ export function restoreFromStorage(opts = {}) {
       chat.appendChild(restoreSystemNoticeRow(m));
     }
   });
+  collapseConsecutiveBgWaits(chat);
   buildTurnSummariesForHistory(chat, { busyTail: !!opts.busyTail }); // #346 E4: re-derive turn headers from flat rows
   // #491 (2026-10-05 in-place ruling): rows replay in document order, so each
   // artifact already sits right after its Pop tool row — no post-pass.
@@ -1423,6 +1426,7 @@ function buildHistoryRow(m, i, ctx) {
       // #346 v2 stats: tool input rides the row for the turn header's
       // 读写 <K> 文件 count (same contract as chat.js renderTool).
       if (m.input) { try { row.dataset.nfInput = typeof m.input === 'string' ? m.input : JSON.stringify(m.input); } catch {} }
+      stampBgWaitRow(row, m.label, m.input);
       const card = document.createElement('div');
       card.className = 'tool-card ds-tool-card';
       // beta.56 ruling: tool-class bubbles carry NO footer (message-class
@@ -1823,6 +1827,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // quote-message 一期：fragment 已入 DOM ⇒ 引用块可点性统一收敛（挂载时目标行
   // 可能在本页靠后位置，创建顺序倒挂 ⇒ 此刻才有完整答案）。
   syncQuoteJumpStates(chat);
+  collapseConsecutiveBgWaits(chat);
   buildTurnSummariesForHistory(chat, { busyTail }); // #346 E4: re-derive turn headers from flat rows
   if (busyTail && chat.id === 'chat') startWorklineDots(activeView);
   // #491: doc-order replay keeps each artifact beside its Pop tool row — same
@@ -2087,6 +2092,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       }
     }
     syncQuoteJumpStates(container);
+    collapseConsecutiveBgWaits(container);
     buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;

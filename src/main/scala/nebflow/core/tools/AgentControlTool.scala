@@ -268,8 +268,14 @@ When to use:
    * lastActivityMs，而该戳曾被 BashTool 活动桥用进程 CPU 微动刷新 → stuck? 列恒
    * "no"（本次事故 2h56m 零可见性）。
    */
-  private def stuckAssessment(rec: AgentRecord, now: Long): Option[(Long, String)] =
-    if rec.status == AgentStatus.Processing then nebflow.core.processor.TaskStuckWatcher.assess(rec, now)
+  private def stuckAssessment(
+    rec: AgentRecord,
+    now: Long,
+    aliveBgWaitSessions: Set[String] = Set.empty
+  ): Option[(Long, String)] =
+    if rec.status == AgentStatus.Processing &&
+      !nebflow.core.processor.TaskStuckWatcher.waitingForBgWait(rec, aliveBgWaitSessions)
+    then nebflow.core.processor.TaskStuckWatcher.assess(rec, now)
     else None
 
   /**
@@ -550,6 +556,7 @@ When to use:
           }
           .toMap
       }
+      aliveBgWaitSessions <- nebflow.core.processor.TaskStuckWatcher.activeAliveBgWaitSessions(registry.values.toList)
       now = System.currentTimeMillis()
       rows = registry.values.toList
         .filter(rec => inScope(rec.sessionId))
@@ -560,7 +567,7 @@ When to use:
           // 2026-09-10 换轴：stuck? 由 assess 判定（agent 侧停滞 ∪ 工具相位超时），
           // 括号内数字取真正触发的停滞秒数（工具相位触发时即工具已运行时长）。
           val stuck =
-            stuckAssessment(rec, now) match
+            stuckAssessment(rec, now, aliveBgWaitSessions) match
               case Some((secs, _)) => s"⚠ ${fmtDuration(secs * 1000)}"
               case None => "no"
           // Block 3（§3.4）：LoopGuard 计数镜像——S1 连败 streak / S2 无进展轮数
@@ -824,10 +831,13 @@ When to use:
     val now = System.currentTimeMillis()
     registry.get(sessionId) match
       case Some(rec) =>
-        resources.subAgentTaskStore.findByTaskId(sessionId).map { taskOpt =>
+        (
+          resources.subAgentTaskStore.findByTaskId(sessionId),
+          nebflow.core.processor.TaskStuckWatcher.activeAliveBgWaitSessions(List(rec))
+        ).tupled.map { case (taskOpt, aliveBgWaitSessions) =>
           // 2026-09-10 换轴：stuck 详情带判据原因（哪条轴触发）；
           // toolPhase = 当前工具名 + 已持续时长（进程占死形态的第一手信息）。
-          val stuckLine = stuckAssessment(rec, now) match
+          val stuckLine = stuckAssessment(rec, now, aliveBgWaitSessions) match
             case Some((secs, reason)) => s"YES (${fmtDuration(secs * 1000)} — $reason)"
             case None => "no"
           // 冻结态诚实呈现批（2026-11-05，作者报障「它显示已冻结，但我没有冻结它、

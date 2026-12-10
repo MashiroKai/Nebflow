@@ -309,6 +309,41 @@ object BackoffSupervisor:
     }
 
   /**
+   * 结合任务/进程存活判定的空闲上限判据：只要任意等待作业仍存活（`Alive` / `Unknown`），
+   * 不得仅因长时间无 stdout 输出就提前强行结案；仅当全部作业均已非存活（`Dead`）且均超过
+   * `idleCapMs` 时才触发 IDLE cap（真正无限死挂仍由 2h 墙钟 `completionCapMs` 兜底）。
+   */
+  private[agent] def bgIdleCapReachedWithLiveness(
+    activities: List[(Long, Option[Long], Boolean)], // (startedAtMs, lastOutputAtMs, aliveOrUnknown)
+    nowMs: Long,
+    idleCapMs: Long
+  ): Boolean =
+    idleCapMs > 0L && activities.nonEmpty && activities.forall { case (startedAtMs, lastOutputAt, aliveOrUnknown) =>
+      !aliveOrUnknown && {
+        val lastActivity = math.max(startedAtMs, lastOutputAt.getOrElse(0L))
+        nowMs - lastActivity >= idleCapMs
+      }
+    }
+
+  private def probeWaitingActivities(
+    waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
+    now: Long
+  ): IO[List[(Long, Option[Long], Boolean)]] =
+    waiting.traverse { t =>
+      for
+        lastAt <- nebflow.core.tools.BgTaskOutputStore
+          .lastOutputAt(t.jobId)
+          .handleErrorWith(_ => IO.pure(Option.empty[Long]))
+        verdict <- nebflow.core.tools.BgTaskLiveness
+          .probe(t, now)
+          .handleErrorWith(_ => IO.pure(nebflow.core.tools.BgTaskLiveness.Unknown))
+        aliveOrUnknown = verdict match
+          case nebflow.core.tools.BgTaskLiveness.Dead(_) => false
+          case _ => true
+      yield (t.startedAtMs, lastAt, aliveOrUnknown)
+    }
+
+  /**
    * #2141 检查退避判据（纯函数，spec 判红锚；零 IO）：第 `checksDone` 次检查之后的
    * 相邻间隔 = 阶梯第 `min(checksDone, 末档)` 档（末档封顶重复）。Nil/全非正 =
    * None（检查腿关闭）。
@@ -572,22 +607,17 @@ object BackoffSupervisor:
           val wallAt = heldSinceMs + completionCapMs
           if bgIdleCapMs <= 0L then IO.pure(math.max(1L, wallAt - now))
           else
-            waiting
-              .traverse(t =>
-                nebflow.core.tools.BgTaskOutputStore
-                  .lastOutputAt(t.jobId)
-                  .handleErrorWith(_ => IO.pure(Option.empty[Long]))
-                  .map(at => (t.startedAtMs, at))
-              )
-              .map { activities =>
-                val idleAt = activities
-                  .map { case (startedAtMs, lastOutputAt) =>
-                    math.max(startedAtMs, lastOutputAt.getOrElse(0L)) + bgIdleCapMs
-                  }
-                  .minOption
-                  .getOrElse(wallAt)
-                math.max(1L, math.min(wallAt, idleAt) - now)
-              }
+            probeWaitingActivities(waiting, now).map { activities =>
+              val idleAt = activities
+                .map { case (startedAtMs, lastOutputAt, aliveOrUnknown) =>
+                  val baseIdleAt = math.max(startedAtMs, lastOutputAt.getOrElse(0L)) + bgIdleCapMs
+                  // 进程仍存活且已过 idle 窗时，推后到下一次 idle 窗再探活，避免 1ms 忙等循环
+                  if aliveOrUnknown && baseIdleAt <= now then now + bgIdleCapMs else baseIdleAt
+                }
+                .minOption
+                .getOrElse(wallAt)
+              math.max(1L, math.min(wallAt, idleAt) - now)
+            }
           end if
         end capWakeDelayMs
 
@@ -777,14 +807,8 @@ object BackoffSupervisor:
                     idleHit <-
                       if wallHit || bgIdleCapMs <= 0L then IO.pure(false)
                       else
-                        still
-                          .traverse(t =>
-                            nebflow.core.tools.BgTaskOutputStore
-                              .lastOutputAt(t.jobId)
-                              .handleErrorWith(_ => IO.pure(Option.empty[Long]))
-                              .map(at => (t.startedAtMs, at))
-                          )
-                          .map(activities => bgIdleCapReached(activities, now, bgIdleCapMs))
+                        probeWaitingActivities(still, now)
+                          .map(activities => bgIdleCapReachedWithLiveness(activities, now, bgIdleCapMs))
                     _ <-
                       if wallHit then
                         logger.warn(
@@ -1027,20 +1051,14 @@ object BackoffSupervisor:
                       // 走既有墙钟总额注记。两注记都是诚实面（任务/描述/jobId 全带）。
                       if bgIdleCapMs <= 0L then IO.pure(CompletionForce(completionCapNote(still)): CompletionDecision)
                       else
-                        still
-                          .traverse(t =>
-                            nebflow.core.tools.BgTaskOutputStore
-                              .lastOutputAt(t.jobId)
-                              .handleErrorWith(_ => IO.pure(None))
-                              .map(at => (t.startedAtMs, at))
-                          )
-                          .map { activities =>
-                            val now = System.currentTimeMillis()
-                            val note =
-                              if bgIdleCapReached(activities, now, bgIdleCapMs) then bgIdleCapNote(still, bgIdleCapMs)
-                              else completionCapNote(still)
-                            CompletionForce(note): CompletionDecision
-                          }
+                        val now = System.currentTimeMillis()
+                        probeWaitingActivities(still, now).map { activities =>
+                          val note =
+                            if bgIdleCapReachedWithLiveness(activities, now, bgIdleCapMs) then
+                              bgIdleCapNote(still, bgIdleCapMs)
+                            else completionCapNote(still)
+                          CompletionForce(note): CompletionDecision
+                        }
                   }
               else
                 // P2 death-watch 活性复检（10-30 合并闸卡死 3 小时病灶收口：
