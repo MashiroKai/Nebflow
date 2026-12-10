@@ -2263,7 +2263,10 @@ html[data-theme="dark"] .bubble.user .bot-mention-tag {
   box-shadow: var(--btn-shadow);
 }
 @media (hover: hover) {
-  .code-block-wrap:hover .code-copy-btn {
+  .code-block-wrap:hover .code-copy-btn,
+  .code-block-wrap:focus-within .code-copy-btn,
+  .md-table-block:hover .code-copy-btn,
+  .md-table-block:focus-within .code-copy-btn {
     opacity: 1;
   }
 }
