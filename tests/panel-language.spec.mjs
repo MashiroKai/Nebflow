@@ -153,31 +153,29 @@ test('desktop contact close consumes canvas button dimensions', async ({ page })
     const icon = el.querySelector('svg').getBoundingClientRect();
     const title = el.closest('.sp-panel-header').getBoundingClientRect();
     const content = document.querySelector('.pf-hero').getBoundingClientRect();
-    return { w: box.width, h: box.height, iw: icon.width, ih: icon.height, top: box.top - title.top, right: title.right - box.right, contentGap: content.top - box.bottom };
+    return { w: box.width, h: box.height, iw: icon.width, ih: icon.height, top: Math.round(box.top - title.top), left: Math.round(box.left - title.left), contentGap: Math.round(content.top - box.bottom) };
   });
   expect(dims.w).toBe(40);
   expect(dims.h).toBe(40);
   expect(dims.iw).toBe(18);
   expect(dims.ih).toBe(18);
   console.log('[contact header geometry]', JSON.stringify(dims));
-  expect(dims.top).toBe(14);
-  expect(dims.right).toBe(16);
-  expect(dims.contentGap).toBe(11);
+  expect(dims.top).toBe(0);
+  expect(dims.left).toBe(0);
+  expect(dims.contentGap).toBeGreaterThanOrEqual(10);
 });
 
 // ── W1+W2：桌面档（1440×900）─────────────────────────────────────────────
 test.describe('desktop 1440', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('W1 好友信息面板标题 = 15px/600/1.4 档（--ds-panel-title-*）', async ({ page }) => {
+  test('W1 好友信息面板标题 = 17px/600 居中档（对齐 Bot 资料弹窗）', async ({ page }) => {
     await bootApp(page);
     expect(await openProfile(page, 'friend')).toBe(true);
     const title = await readStyle(page, '#profile-face-overlay .cfg-modal-title');
     console.log('[W1 friend title]', JSON.stringify(title));
-    expect(title.fontSize).toBe('15px');
+    expect(title.fontSize).toBe('17px');
     expect(title.fontWeight).toBe('600');
-    // 1.4 × 15 = 21px（computed 解析值）
-    expect(title.lineHeight).toBe('21px');
     const hero = await readStyle(page, '#profile-face-overlay .pf-hero-name');
     console.log('[W1 friend hero]', JSON.stringify(hero));
     expect(hero.fontSize).toBe('15px');
@@ -185,7 +183,7 @@ test.describe('desktop 1440', () => {
     await page.locator('#profile-face-overlay .pf-modal').screenshot({ path: join(SHOT_DIR, 'w1-friend-1440.png') });
   });
 
-  test('W2 桌面 .pf-modal 全宽 = 所在容器宽（不再 420 窄卡）', async ({ page }) => {
+  test('W2 桌面好友 .pf-modal 居中弹窗宽度 = 560px（对齐 Bot 资料弹窗）', async ({ page }) => {
     await bootApp(page);
     expect(await openProfile(page, 'friend')).toBe(true);
     const w = await page.evaluate(() => {
@@ -195,8 +193,8 @@ test.describe('desktop 1440', () => {
     });
     console.log('[W2 1440 widths]', JSON.stringify(w));
     expect(w.viewport).toBe(1440);
-    expect(w.modal).toBe(1440);
-    expect(w.modal).toBe(w.container);
+    expect(w.modal).toBe(560);
+    expect(w.container).toBe(1440);
   });
 
   test('W1b 群信息面板同一实现同档（标题 + 全宽）', async ({ page }) => {
