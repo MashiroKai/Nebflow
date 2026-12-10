@@ -118,7 +118,7 @@ export function accountSyncSectionDOM(onRepaint) {
           h('button', { type: 'button', class: 'cfg-btn cfg-btn-primary', id: 'e2ee-btn-enable', disabled: syncBusy }, syncBusy ? '处理中…' : '开启并解锁'),
         ]),
         h('div', { class: 'nf-e2ee-actions' }, [
-          h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-toggle-reset' }, '忘记主密码？清空重设'),
+          h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm nf-e2ee-btn-danger-outline', id: 'e2ee-btn-toggle-reset' }, '忘记主密码？清空重设'),
         ])
       );
     } else {
@@ -156,7 +156,7 @@ export function accountSyncSectionDOM(onRepaint) {
       ]),
       h('div', { class: 'nf-e2ee-actions' }, [
         h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-disable', disabled: syncBusy }, '关闭同步'),
-        h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-toggle-reset', disabled: syncBusy }, '忘记主密码？清空重设'),
+        h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm nf-e2ee-btn-danger-outline', id: 'e2ee-btn-toggle-reset', disabled: syncBusy }, '忘记主密码？清空重设'),
       ])
     );
   } else {
@@ -172,7 +172,7 @@ export function accountSyncSectionDOM(onRepaint) {
         h('button', { type: 'button', class: 'cfg-btn cfg-btn-primary cfg-btn-sm', id: 'e2ee-btn-sync', disabled: syncBusy }, syncBusy ? '同步中…' : '立即同步'),
         h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-lock', disabled: syncBusy }, '锁定'),
         h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-disable', disabled: syncBusy }, '关闭同步'),
-        h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm', id: 'e2ee-btn-toggle-reset', disabled: syncBusy }, '清空重设'),
+        h('button', { type: 'button', class: 'cfg-btn cfg-btn-sm nf-e2ee-btn-danger-outline', id: 'e2ee-btn-toggle-reset', disabled: syncBusy }, '清空重设'),
       ])
     );
   }

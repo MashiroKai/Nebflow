@@ -223,6 +223,9 @@ async function fetchSecrets() {
     variableName: typeof s.variableName === 'string' ? s.variableName : '',
     description: typeof s.description === 'string' ? s.description : '',
     tags: Array.isArray(s.tags) ? s.tags.filter((t) => typeof t === 'string' && t) : [],
+    scope: s.scope === 'device' ? 'device' : 'account',
+    deviceId: typeof s.deviceId === 'string' ? s.deviceId : '',
+    deviceName: typeof s.deviceName === 'string' ? s.deviceName : '',
     // 可查询批: the consumption path comes from the list payload (the backend
     // renders it with the SAME helper `stand secrets` prints), so the panel
     // never has to guess the data root. It is a PATH — never a value.
