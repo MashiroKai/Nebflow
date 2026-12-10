@@ -195,12 +195,32 @@ export function swipeStateSignature() {
 
 let activeOpenRow = null;
 let docDismissBound = false;
+const swipeIdleListeners = new Set();
+
+export function isSwipeBusy() {
+  return Boolean(activeOpenRow && activeOpenRow.isConnected)
+    || Boolean(document.querySelector('.conv-swipe-item.is-swiping'));
+}
+
+export function onSwipeIdle(fn) {
+  if (typeof fn !== 'function') return () => {};
+  swipeIdleListeners.add(fn);
+  return () => swipeIdleListeners.delete(fn);
+}
+
+function notifySwipeIdleIfReady() {
+  if (isSwipeBusy()) return;
+  for (const fn of [...swipeIdleListeners]) {
+    try { fn(); } catch { /* ignore */ }
+  }
+}
 
 export function closeActiveSwipe(exceptRow = null) {
   if (activeOpenRow && activeOpenRow !== exceptRow) {
     const fn = activeOpenRow.__closeSwipe;
     if (typeof fn === 'function') fn(true);
     activeOpenRow = null;
+    notifySwipeIdleIfReady();
   }
 }
 
@@ -447,15 +467,29 @@ export function enhanceConvRowSwipe(row, opts) {
     applyOffset(-w, true);
   }
 
+  let curUnreadCount = unreadCount;
+  let curPinned = pinned;
+  let curTitle = title;
+
   function closeSwipe(animate = true) {
     setConfirmMode(false);
     row.classList.remove('is-swiping');
     applyOffset(0, animate);
     if (activeOpenRow === row) activeOpenRow = null;
+    notifySwipeIdleIfReady();
   }
 
   row.__closeSwipe = closeSwipe;
   row.__openSwipe = openSwipe;
+  row.__updateSwipeMeta = (next) => {
+    if (!next || typeof next !== 'object') return;
+    if ('unreadCount' in next) {
+      curUnreadCount = next.unreadCount || 0;
+      readBtn.textContent = curUnreadCount > 0 ? '标为已读' : '标为未读';
+    }
+    if ('pinned' in next) curPinned = Boolean(next.pinned);
+    if ('title' in next && typeof next.title === 'string') curTitle = next.title;
+  };
 
   // Button handlers
   readBtn.addEventListener('click', (e) => {
@@ -634,12 +668,16 @@ export function enhanceConvRowSwipe(row, opts) {
     } catch { /* ignore */ }
 
     if (!wasHorizontal) return;
-    suppressClickUntil = Date.now() + 80;
+    suppressClickUntil = Date.now() + 250;
+    const maxW = measureActionsWidth();
     if (e.type === 'pointercancel') {
-      closeSwipe(true);
+      if (currentOffset < -maxW * 0.38) {
+        openSwipe();
+      } else {
+        closeSwipe(true);
+      }
       return;
     }
-    const maxW = measureActionsWidth();
     const fastLeft = dx < -28 && dt < 240;
     const fastRight = dx > 28 && dt < 240;
     if (fastRight) {
@@ -670,19 +708,19 @@ export function enhanceConvRowSwipe(row, opts) {
         items.push({
           label: deleteLabel,
           danger: true,
-          onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+          onClick: () => showDeleteConfirmModal(deleteKind, curTitle, onDelete),
         });
         showPopupMenu(e.clientX, e.clientY, items);
         return;
       }
       if (onTogglePin) {
         items.push({
-          label: pinned ? '取消置顶' : '置顶',
+          label: curPinned ? '取消置顶' : '置顶',
           onClick: () => onTogglePin(),
         });
       }
       items.push({
-        label: unreadCount > 0 ? '标为已读' : '标为未读',
+        label: curUnreadCount > 0 ? '标为已读' : '标为未读',
         onClick: () => onToggleRead?.(),
       });
       if (onPopout) {
@@ -700,7 +738,7 @@ export function enhanceConvRowSwipe(row, opts) {
       items.push({
         label: deleteLabel,
         danger: true,
-        onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+        onClick: () => showDeleteConfirmModal(deleteKind, curTitle, onDelete),
       });
       showPopupMenu(e.clientX, e.clientY, items);
     });
