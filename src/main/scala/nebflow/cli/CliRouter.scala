@@ -354,7 +354,9 @@ object CliRouter:
       "messages",
       "plugins",
       "profile",
-      "change"
+      "change",
+      "bots",
+      "projects"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

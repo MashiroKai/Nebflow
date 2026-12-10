@@ -17,6 +17,7 @@ object LauncherRefresh:
 
   val CmdResource = "/launcher/stand.cmd"
   val Ps1Resource = "/launcher/stand.ps1"
+  val ShResource = "/launcher/stand"
 
   private val Utf8Bom: Array[Byte] = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
 
@@ -26,11 +27,12 @@ object LauncherRefresh:
   enum FileOutcome:
     case Absent
     case Unchanged
+    case Created
     case Updated(backup: os.Path)
 
-  final case class RefreshSummary(cmd: FileOutcome, ps1: FileOutcome)
+  final case class RefreshSummary(cmd: FileOutcome, ps1: FileOutcome, sh: FileOutcome = FileOutcome.Absent)
 
-  def loadTemplateBytes(resource: String, withBom: Boolean): Either[String, Array[Byte]] =
+  def loadTemplateBytes(resource: String, withBom: Boolean, crlf: Boolean = true): Either[String, Array[Byte]] =
     try
       val stream = getClass.getResourceAsStream(resource)
       if stream == null then Left(s"launcher template missing: $resource")
@@ -38,8 +40,9 @@ object LauncherRefresh:
         val raw =
           try new String(stream.readAllBytes(), StandardCharsets.UTF_8)
           finally stream.close()
-        val crlf = raw.replace("\r\n", "\n").replace("\n", "\r\n")
-        val body = crlf.getBytes(StandardCharsets.UTF_8)
+        val normalized = raw.replace("\r\n", "\n")
+        val text = if crlf then normalized.replace("\n", "\r\n") else normalized
+        val body = text.getBytes(StandardCharsets.UTF_8)
         Right(if withBom then Utf8Bom ++ body else body)
     catch case e: Throwable => Left(Option(e.getMessage).getOrElse(e.toString))
 
@@ -56,11 +59,19 @@ object LauncherRefresh:
     target: os.Path,
     resource: String,
     withBom: Boolean,
-    stamp: String
+    stamp: String,
+    crlf: Boolean = true,
+    createIfAbsent: Boolean = false
   ): Either[String, FileOutcome] =
-    if !os.exists(target) || !os.isFile(target) then Right(FileOutcome.Absent)
+    if !os.exists(target) || !os.isFile(target) then
+      if !createIfAbsent then Right(FileOutcome.Absent)
+      else
+        loadTemplateBytes(resource, withBom, crlf).map { expected =>
+          os.write.over(target, expected)
+          FileOutcome.Created
+        }
     else
-      loadTemplateBytes(resource, withBom).map { expected =>
+      loadTemplateBytes(resource, withBom, crlf).map { expected =>
         val current = os.read.bytes(target)
         if java.util.Arrays.equals(current, expected) then FileOutcome.Unchanged
         else
@@ -74,13 +85,22 @@ object LauncherRefresh:
     installDir: os.Path,
     now: Instant = Instant.now()
   ): Either[String, RefreshSummary] =
-    if !os.isDir(installDir) then Right(RefreshSummary(FileOutcome.Absent, FileOutcome.Absent))
+    if !os.isDir(installDir) then Right(RefreshSummary(FileOutcome.Absent, FileOutcome.Absent, FileOutcome.Absent))
     else
       val stamp = TsFmt.format(now)
+      val hasWinLauncher = os.isFile(installDir / "stand.cmd") || os.isFile(installDir / "stand.ps1")
       for
         cmd <- reconcileOne(installDir / "stand.cmd", CmdResource, withBom = false, stamp)
         ps1 <- reconcileOne(installDir / "stand.ps1", Ps1Resource, withBom = true, stamp)
-      yield RefreshSummary(cmd, ps1)
+        sh <- reconcileOne(
+          installDir / "stand",
+          ShResource,
+          withBom = false,
+          stamp,
+          crlf = false,
+          createIfAbsent = hasWinLauncher
+        )
+      yield RefreshSummary(cmd, ps1, sh)
 
   /** 仅在 Windows 且运行于已安装 jar 时尽力对账安装目录，不抛异常、不阻断启动。 */
   def reconcileRunningInstallDir(): Unit =
@@ -101,7 +121,8 @@ object LauncherRefresh:
               candidates += (parent / os.up / os.up)
         }
         candidates.foreach { dir =>
-          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") then reconcileInstallDir(dir)
+          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") || os.exists(dir / "stand") then
+            reconcileInstallDir(dir)
         }
       catch case _: Throwable => ()
 end LauncherRefresh

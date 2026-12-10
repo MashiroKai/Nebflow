@@ -98,7 +98,9 @@ object CommandRegistry:
       MessagesCommand,
       PluginsCommand,
       ProfileCommand,
-      ChangeCommand
+      ChangeCommand,
+      BotsCommand,
+      ProjectsCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
