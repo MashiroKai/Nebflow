@@ -452,6 +452,7 @@ export const CHECKS = [
   nodeCheck('round-corners', 'check-round-corners', ['static', 'frontend']),
   nodeCheck('dropdown-single-control', 'check-dropdown-single-control'),
   nodeCheck('select-unify', 'check-select-unify'),
+  nodeCheck('selector-standard', 'check-selector-standard', ['static', 'frontend']),
   nodeCheck('ui-kit', 'check-ui-kit', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),
   // dock 悬浮批（作者裁定 2026-11-21 10:41「手机端 dock 在其他页面都是悬浮效果，但主会话

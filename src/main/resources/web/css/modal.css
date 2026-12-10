@@ -846,52 +846,10 @@ body:not(.mobile-layer) #settings-modal #settings-content {
   color: var(--color-frame-text-bright);
 }
 .cal-pills { display: flex; gap: var(--ds-space-1h); }
-.cal-pill {
-  font-size: var(--ds-fs-meta);
-  padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-pill);
-  cursor: pointer;
-  font-family: inherit;
-}
 .cal-pill-listbox {
-  position: absolute;
-  z-index: 30;
   max-height: 180px;
-  overflow-y: auto;
-  min-width: 72px;
-  /* ── 次级浮层可读性（search-page-density 批 2026-11-21 作者令②）──────────
-     作者报障逐字：「月份下拉是半透明毛玻璃，下层日历数字透出来叠在一起完全
-     不可读」。层级没错（z30 压在日历之上），缺的是**不透明底色**：本面原取
-     `--glass-bg`（α .16，与唯一材质同一份半透底），浮层下半截压着日历数字 ⇒
-     两层半透叠加 = 数字穿透叠字。
-     处置 = 「提高不透明底色」这一支（作者给的两个选项之一）⇒ 底色取唯一材质
-     的**压不透档** `--nf-glass-bg-hover`。
-     🔴 底色声明**不在这里**：材质值归 css/glass.css（本文件在 glass.css 之前
-     加载，同特异度写在这里会被 `.nf-glass` 的底色覆盖 —— 2026-11-21 实证）。
-     本条只留几何；同族判据见 glass.css「次级浮层压不透档」块。 */
-  background: var(--nf-glass-bg-hover);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--ds-radius-button);
-  padding: var(--ds-space-1);
-  box-shadow:
-    0px 2px 8px rgba(0, 0, 0, 0.06),
-    0px 8px 24px rgba(0, 0, 0, 0.08);
+  min-width: 88px;
 }
-.cal-pill-option {
-  display: block;
-  width: 100%;
-  text-align: center;
-  background: transparent;
-  border: none;
-  padding: var(--ds-space-1) var(--ds-space-inline-x);
-  font-size: var(--ds-fs-hint);
-  font-family: inherit;
-  color: var(--color-frame-text);
-  border-radius: var(--ds-radius-chip);
-  cursor: pointer;
-}
-.cal-pill-option:hover,
-.cal-pill-option.active { background: var(--color-frame-hover); }
 .cal-weekdays {
   display: grid;
   grid-template-columns: repeat(7, 1fr);

@@ -151,6 +151,7 @@ import { key } from './branding.js';
 // 面板不再各自为政、不各自拉登录弹窗。
 import { notifyAuthRequired } from './friendsApi.js';
 import { createPlusIcon } from './components/createFab.js';
+import { createStandSelect } from './components/standSelect.js';
 import { nfIconHtml } from './iconButtons.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 
@@ -630,19 +631,12 @@ function projectScopeHtml(manifest, mountedProjects) {
   const { scope, projects } = pluginScope(manifest);
   if (scope === 'bot') return '';
   const name = manifest.name;
-  const assignedSet = new Set(projects.map(p => p.toLowerCase()));
   const choices = projectScopeChoices(projects, mountedProjects);
   const hintText = projects.length
     ? t('plugins.projectScopeHintScoped', { projects: projects.join(', ') })
     : t('plugins.projectScopeHintGeneral');
-  const chipsHtml = choices.length
-    ? choices.map(proj => {
-      const checked = assignedSet.has(proj.toLowerCase());
-      return `<label class="plugins-project-chip${checked ? ' checked' : ''}">
-        <input type="checkbox" data-project-checkbox value="${esc(proj)}"${checked ? ' checked' : ''}>
-        <span>${esc(proj)}</span>
-      </label>`;
-    }).join('')
+  const pickerHtml = choices.length
+    ? `<div class="plugins-project-picker-slot" data-project-choices="${encodeURIComponent(JSON.stringify(choices))}" data-selected-projects="${encodeURIComponent(JSON.stringify(projects))}"></div>`
     : `<span class="plugins-project-empty">${esc(t('plugins.projectScopeEmpty'))}</span>`;
 
   return `<div class="plugins-project-scope" data-plugin-projects="${esc(name)}" data-saved-projects="${esc(JSON.stringify(projects))}">
@@ -650,7 +644,7 @@ function projectScopeHtml(manifest, mountedProjects) {
       <span class="plugins-project-scope-label">${esc(t('plugins.projectScopeLabel'))}</span>
       <span class="plugins-project-scope-hint" data-project-scope-hint>${esc(hintText)}</span>
     </div>
-    <div class="plugins-project-chips">${chipsHtml}</div>
+    <div class="plugins-project-chips">${pickerHtml}</div>
     <div class="plugins-project-actions">
       <button type="button" class="cfg-btn plugins-project-clear" data-plugin-projects-clear="${esc(name)}"${projects.length ? '' : ' hidden'}>${esc(t('plugins.projectScopeClear'))}</button>
       <button type="button" class="cfg-btn cfg-btn-primary plugins-project-save" data-plugin-projects-save="${esc(name)}" disabled>${esc(t('plugins.projectScopeSave'))}</button>
@@ -1119,12 +1113,7 @@ function applyPluginCardState(card, manifest) {
     const savedJson = JSON.stringify(projects);
     if (scopeBox.getAttribute('data-saved-projects') !== savedJson) {
       scopeBox.setAttribute('data-saved-projects', savedJson);
-      const assignedSet = new Set(projects.map(p => p.toLowerCase()));
-      scopeBox.querySelectorAll('[data-project-checkbox]').forEach(cb => {
-        const checked = assignedSet.has(cb.value.toLowerCase());
-        cb.checked = checked;
-        cb.closest('.plugins-project-chip')?.classList.toggle('checked', checked);
-      });
+      scopeBox._projectPicker?.setValue(projects);
       const hintEl = scopeBox.querySelector('[data-project-scope-hint]');
       if (hintEl) {
         hintEl.textContent = projects.length
@@ -1595,9 +1584,28 @@ function bindCardEvents(card) {
     const pluginName = scopeBox.getAttribute('data-plugin-projects') || '';
     const saveBtn = scopeBox.querySelector('[data-plugin-projects-save]');
     const clearBtn = scopeBox.querySelector('[data-plugin-projects-clear]');
-    const selectedProjects = () => [...scopeBox.querySelectorAll('[data-project-checkbox]:checked')]
-      .map(cb => cb.value.trim())
-      .filter(Boolean);
+    const slot = scopeBox.querySelector('.plugins-project-picker-slot');
+    let picker = null;
+    if (slot) {
+      let choices = [];
+      let initial = [];
+      try { choices = JSON.parse(decodeURIComponent(slot.getAttribute('data-project-choices') || '') || '[]'); } catch { choices = []; }
+      try { initial = JSON.parse(decodeURIComponent(slot.getAttribute('data-selected-projects') || '') || '[]'); } catch { initial = []; }
+      picker = createStandSelect({
+        multiple: true,
+        clearable: true,
+        fullWidth: true,
+        placeholder: t('plugins.projectScopeLabel'),
+        ariaLabel: t('plugins.projectScopeLabel'),
+        className: 'plugins-project-picker',
+        options: choices.map(proj => ({ value: proj, label: proj })),
+        value: initial,
+        onChange: () => syncButtons(),
+      });
+      scopeBox._projectPicker = picker;
+      slot.replaceChildren(picker.el);
+    }
+    const selectedProjects = () => (picker ? picker.getValue() : []);
     const savedProjects = () => {
       try { return JSON.parse(scopeBox.getAttribute('data-saved-projects') || '[]'); }
       catch { return []; }
@@ -1610,13 +1618,6 @@ function bindCardEvents(card) {
     const syncButtons = () => {
       if (saveBtn) saveBtn.disabled = !isDirty();
     };
-    scopeBox.querySelectorAll('[data-project-checkbox]').forEach(cb => {
-      cb.addEventListener('change', (e) => {
-        e.stopPropagation();
-        cb.closest('.plugins-project-chip')?.classList.toggle('checked', cb.checked);
-        syncButtons();
-      });
-    });
     const commitProjects = async (nextProjects) => {
       if (saveBtn) {
         saveBtn.disabled = true;
