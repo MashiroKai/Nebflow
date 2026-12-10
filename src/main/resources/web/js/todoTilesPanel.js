@@ -326,7 +326,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             : (Number.isFinite(it.due) ? formatTimeShort(it.due) : '无截止时间');
           const tg = listTarget.mode !== 'tag' ? todoStore.tagById(it.tagId) : null;
           const fwdPill = it.forwardedToSessionId
-            ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(it.forwardedToLabel || 'Spider · 默认 Bot')}</span>`
+            ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(it.forwardedToLabel || 'Bot 会话')}</span>`
             : '';
           const fwdCls = it.forwardedToSessionId ? 'is-primary' : '';
           return `
@@ -341,7 +341,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
                 </div>
               </button>
               <div class="v2-actions">
-                <button type="button" class="v2-ico-btn ${fwdCls}" data-td="todo-forward" data-id="${esc(it.id)}" aria-label="转发给 Spider" title="转发给 Spider">${ICON_SEND}</button>
+                <button type="button" class="v2-ico-btn ${fwdCls}" data-td="todo-forward" data-id="${esc(it.id)}" aria-label="转发给当前 Bot" title="转发给当前 Bot">${ICON_SEND}</button>
                 <button type="button" class="v2-ico-btn is-danger" data-td="todo-delete" data-id="${esc(it.id)}" aria-label="删除" title="删除">${ICON_TRASH}</button>
               </div>
             </div>
@@ -383,7 +383,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       `).join('');
 
       const fwdPill = item.forwardedToSessionId
-        ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(item.forwardedToLabel || 'Spider · 默认 Bot')}</span>`
+        ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(item.forwardedToLabel || 'Bot 会话')}</span>`
         : '';
 
       bodyHtml = `
@@ -410,7 +410,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             <div class="v2-chip-row">${prioChips}</div>
           </div>
           <div class="td-detail-actions">
-            <button type="button" class="v2-btn-ghost" data-td="todo-forward" data-id="${esc(item.id)}">${ICON_SEND} 转发给 Spider</button>
+            <button type="button" class="v2-btn-ghost" data-td="todo-forward" data-id="${esc(item.id)}">${ICON_SEND} 转发给当前 Bot</button>
             ${fwdPill}
           </div>
           <div class="v2-form-foot">

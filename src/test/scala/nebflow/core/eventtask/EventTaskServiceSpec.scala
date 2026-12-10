@@ -204,6 +204,6 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       firedOpt <- svc.fireNow("ev-now")
       missingFire <- svc.fireNow("non-existent")
       _ = assertEquals(missingFire, None)
-      _ = assertEquals(firedOpt.flatMap(_.lastResultSummary), Some("已立即转发至 Spider（主会话）"))
+      _ = assertEquals(firedOpt.flatMap(_.lastResultSummary), Some("已立即转发至 Bot 会话"))
       _ = assertEquals(routed.size, 1)
     yield ()

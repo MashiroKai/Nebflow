@@ -129,15 +129,20 @@ private[gateway] object BotRoutes:
     val syncPlugins =
       if !pluginsUpdated then IO.unit
       else BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp)
+    val broadcastBotUpdated =
+      if wsHub == null then IO.unit
+      else
+        wsHub.broadcast(
+          Json.obj(
+            "type" -> "botUpdated".asJson,
+            "botId" -> bot.id.asJson,
+            "projectIds" -> bot.projectIds.asJson
+          )
+        )
     (sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
       syncModel *>
       syncPlugins *>
-      wsHub.broadcast(
-        Json.obj(
-          "type" -> "botUpdated".asJson,
-          "bot" -> bot.asJson
-        )
-      )).attempt.void
+      broadcastBotUpdated).attempt.void
 
   private def handleUpdateBot(ctx: RestApiCtx, store: BotStore, botId: String, req: Request[IO]): IO[Response[IO]] =
     req.as[Json].flatMap { body =>
@@ -497,9 +502,7 @@ private[gateway] object BotRoutes:
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(bytes) =>
                     store.writeBotAvatar(botId, bytes).flatMap {
-                      case Right(bot) =>
-                        ctx.wsHub.broadcast(Json.obj("type" -> "botUpdated".asJson, "bot" -> bot.asJson)).attempt.void *>
-                          Ok(Json.obj("bot" -> bot.asJson))
+                      case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
                       case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                     }
               }
@@ -509,9 +512,7 @@ private[gateway] object BotRoutes:
       case req @ DELETE -> Root / "bots" / botId / "avatar" =>
         withAuth(req) {
           store.clearBotAvatar(botId).flatMap {
-            case Right(bot) =>
-              ctx.wsHub.broadcast(Json.obj("type" -> "botUpdated".asJson, "bot" -> bot.asJson)).attempt.void *>
-                Ok(Json.obj("bot" -> bot.asJson))
+            case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
             case Left(err) => NotFound(Json.obj("error" -> err.asJson))
           }
         }

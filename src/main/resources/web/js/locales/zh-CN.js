@@ -81,9 +81,11 @@ export default {
   'project.openFlowMap': '打开「{name}」的 Flow Map',
   'project.idle': '空闲',
   'project.empty': '还没有项目',
-  'project.emptyHint': '通过 {agent} 创建 Project 后，这里会列出项目。',
-  'project.emptyCta': '让 {agent} 创建项目',
-  'project.emptyCtaHint': '点击后把指令预填到输入框，不会自动发送。',
+  'project.emptyHint': '在任意 Bot 对话中直接让它帮你创建项目，或点击右上角「+」新建。',
+  'project.emptyCta': '让 Bot 创建项目',
+  'project.emptyCtaBot': '让 {bot} 创建项目',
+  'project.emptyCtaHint': '点击后把指令预填到当前 Bot 对话输入框，不会自动发送。',
+  'project.emptyCtaNoBotHint': '请先选择一个 Bot 对话，或直接点击右上角「+」新建项目。',
   'project.emptyPrefill': '帮我创建一个项目',
   'project.loadFail': '项目列表加载失败',
   'project.notMounted': '未挂载',
@@ -877,12 +879,8 @@ export default {
   // GET /api/projects（与项目面板同源），文案仅浮层无匹配态与 ARIA 标签。
   'mention.title': '项目',
   'mention.noMatch': '无匹配项目',
-  'mention.kindBot': 'Bot',
-  'mention.kindFriend': '好友',
-  'mention.kindGroup': '群聊',
-  'mention.groupMembers': '{count} 人',
-  'botComplete.title': 'Bot · 好友 · 群聊',
-  'botComplete.noMatch': '无匹配 Bot、好友或群聊',
+  'botComplete.title': 'Bot',
+  'botComplete.noMatch': '无匹配 Bot',
   // `#` 待办引用补全（待办结构化批 2026-11-05）：文案只写状态事实，不写操作教学。
   'todoComplete.title': '待办',
   'todoComplete.noMatch': '无匹配待办',
@@ -896,10 +894,10 @@ export default {
   'modal.create': '创建',
   'modal.deleteSession': '删除会话',
   'modal.deleteConfirm': '删除',
-  // === 实体图标语义化 + 主 Agent 独立分区（20260824_entity-icons-visual-spec §6）===
+  // === 实体图标语义化 + Bot 独立分区（20260824_entity-icons-visual-spec §6）===
   // Nebula 退役批（作者令 2026-11-01）：未命名的根 agent 读通用称呼，机制名永不
   // 作为显示回落（读点 = js/rootName.js#rootGenericName）。
-  'agent.rootGeneric': '主 Agent',
+  'agent.rootGeneric': '默认 Bot',
   'agents.group.orchestrator': '编排者',
   'agents.group.standalone': '独立智能体',
   'agents.badge.orchestrator': '编排者',
@@ -1361,7 +1359,7 @@ export default {
   'settings.secretsNone': '尚无密钥',
   'settings.addProvider': '+ 添加服务商',
   // fallback 废除批（2026-11-06 20:36）：按会话类别单模型配置。
-  'settings.modelChainHint': '在输入框输入 /model 命令，按会话类别（主agent/kernel/dispatcher/node/subagent）配置各自的单个模型。',
+  'settings.modelChainHint': '在输入框输入 /model 命令，按会话类别（Bot/kernel/dispatcher/node/subagent）配置各自的单个模型。',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1522,18 +1520,6 @@ export default {
   'settings.updating': '正在更新…',
   'settings.updateStarted': '更新已启动，正在重启…',
   'settings.updateFailed': '更新失败',
-  'settings.updateRetry': '重试更新',
-  'settings.updateFailedAt': '卡在步骤',
-  'settings.updateElapsed': '已耗时',
-  'settings.updateStep.checking': '检查版本',
-  'settings.updateStep.downloading': '下载更新包',
-  'settings.updateStep.verifying': '校验完整性',
-  'settings.updateStep.staging': '写入与切换',
-  'settings.updateStep.warmup_cds': '预热加速缓存',
-  'settings.updateStep.restarting': '重启服务',
-  'settings.updateStep.verifying_health': '健康回读',
-  'settings.updateStep.done': '更新完成',
-  'settings.updateStep.failed': '更新失败',
   // 更新检查/更新执行键组（settings.checkUpdate/checking/upToDate/updateAvailable/
   // updateNow/updating/updateLater/updateError + update.phase.*/update.versions/
   // update.impact/update.receipt.*/update.reason.*/update.source.*）已随 auth-trim 批
@@ -2245,8 +2231,6 @@ export default {
   'bgws.moreTasks': '还有 {count} 个后台任务（主窗口面板查看）',
   // 手机端后台 agent 对话框简化批（2026-11-06）：⋯ 详情浮层的 meta 行标签。
   'bgagent.more': '任务详情',
-  'bgagent.expand': '展开窗口',
-  'bgagent.restore': '还原窗口',
   'bgagent.detail.source': '来源',
   'bgagent.detail.created': '创建',
   'bgagent.detail.worktree': '工作树',
@@ -2461,33 +2445,6 @@ export default {
   'ref.typeTask': '任务',
   'ref.typeElement': '页面元素',
   'ref.typeFriendMessage': '好友消息',
-  'ref.typeGroupMessage': '群消息',
-  'ref.typeDeviceMessage': '设备消息',
-  'forwardPicker.title': '选择聊天',
-  'forwardPicker.cancel': '取消',
-  'forwardPicker.searchPlaceholder': '搜索',
-  'forwardPicker.empty': '没有匹配的聊天',
-  'forwardPicker.groupRecent': '最近聊天',
-  'forwardPicker.groupBot': 'Bot',
-  'forwardPicker.groupFriend': '好友',
-  'forwardPicker.groupGroup': '群聊',
-  'forwardPicker.groupDevice': '设备',
-  'forwardPicker.confirmTitle': '发送给',
-  'forwardPicker.notePlaceholder': '给对方留言（可选）',
-  'forwardPicker.send': '发送',
-  'forwardPicker.sending': '发送中...',
-  'forwardPicker.defaultBotPrompt': '请查看转发的消息',
-  'forwardPicker.sentSuccess': '已转发给 {name}',
-  'forwardPicker.sentFailed': '转发失败：{error}',
-  'forwardPicker.jumpToTarget': '前往查看',
-  'forwardPicker.kindBot': 'Bot',
-  'forwardPicker.kindSpider': 'Spider',
-  'forwardPicker.kindTemp': '临时对话',
-  'forwardPicker.kindFriend': '好友',
-  'forwardPicker.kindGroup': '群聊',
-  'forwardPicker.kindDevice': '设备',
-  'forwardPicker.attachmentImage': '[图片]',
-  'forwardPicker.attachmentFile': '[文件] {name}',
   'ref.fromFriend': '来自 {name}',
   'ref.selectElement': '选择元素',
   'ref.exitSelect': '退出选择',
@@ -2957,7 +2914,7 @@ export default {
   'search.placeholder': '输入关键词…',
   'search.scopeCurrent': '当前会话',
   'search.scopeAll': '全部会话',
-  'search.scopeMain': '默认 Bot',
+  'search.scopeMain': 'Bot 会话',
   // === 消息/联系人页展开式搜索（悬浮钮统一+搜索批 2026-10-31 作者令 16:03）===
   'mhsearch.aria': '搜索',
   'mhsearch.placeholder': '搜索聊天记录',
@@ -3107,19 +3064,6 @@ export default {
   'termPreview.retry': '重试',
   'termPreview.close': '关闭',
   'termPreview.openSource': '打开原文',
-  'termPreview.empty': '暂无定义',
-  'termSearch.title': '词条索引',
-  'termSearch.placeholder': '搜索词条名、别名或定义…',
-  'termSearch.projectAll': '全部项目',
-  'termSearch.topicPlaceholder': '主题标签（如 term-index）',
-  'termSearch.includeSummaries': '包含文档提要',
-  'termSearch.empty': '未找到匹配词条',
-  'termSearch.offline': '词条索引库暂不可用（离线或未重建）',
-  'termSearch.error': '词条检索失败，请重试',
-  'termSearch.refsTitle': '引用位置',
-  'termSearch.refsEmpty': '暂无引用记录',
-  'termSearch.aliases': '别名',
-  'termSearch.back': '返回列表',
   // 词条引用批 batch 2（hover 气泡 + 返回原文档钮）
   'wiki.termSource': '来源：',
   'wiki.termJumpHint': '点击跳转',
@@ -3244,7 +3188,6 @@ export default {
   // 登录态的两条 activity bar 悬停文案（2026-09-16 登录入口批）：renderAvatar
   // 此前把它们写成中文字面量，会把 i18n 的 activity.login 覆盖掉。
   'activity.profile': '个人主页',
-  'activity.openOfficialSite': '打开官网',
   'activity.pairing': '配对中…',
   'activity.usage': '用量看板',
   'activity.agents': '智能体',
@@ -3510,15 +3453,15 @@ export default {
   'content.agent.general.name': 'general',
   'content.agent.general.desc': '通用执行 agent——能力由分配的 plugins 决定',
   'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': '极简内核（Delegate 内核）：主 Agent 经 Delegate 派发的一次性任务执行者——六件基础工具（Read/Write/Edit/Glob/Grep/Bash，均支持 device= 远端）+ AskUserQuestion，共七件；无项目上下文、无记忆、不派发子代理。用于「不属任何项目 ∧ 需实际执行动作 ∧ 单次」的任务。工具面为机制固定（AgentCore.KernelFixedTools = BaseTools + AskUserQuestion；本文件 tools/skills 声明因 ConvergedAgentNames 含 kernel 而整体失效）。',
+  'content.agent.kernel.desc': '极简内核（Delegate 内核）：Bot 经 Delegate 派发的一次性任务执行者——六件基础工具（Read/Write/Edit/Glob/Grep/Bash，均支持 device= 远端）+ AskUserQuestion，共七件；无项目上下文、无记忆、不派发子代理。用于「不属任何项目 ∧ 需实际执行动作 ∧ 单次」的任务。工具面为机制固定（AgentCore.KernelFixedTools = BaseTools + AskUserQuestion；本文件 tools/skills 声明因 ConvergedAgentNames 含 kernel 而整体失效）。',
   'content.plugin.visual-report.name': 'visual-report',
-  'content.plugin.visual-report.desc': '可视化汇报与人读化报告包——节点获得用专业工具（matplotlib/graphviz/plotly）出图、把人读化报告写成给人读的一屏结论、落盘交付并给绝对路径的能力（展示与打开归主 Agent，不调用 Pop）。适用于画图表、画架构图、画流程图、数据可视化、出图配图、做可视化汇报、写给人看的汇报、交付文档、验收报告、调研报告、复盘报告、写给项目负责人的总结、报告太长要压缩、过程件与交付件分开等任务。内含 skill：visual-report（图表/架构图/流程图生成规范：配色、排版、标注、布局审美、单文档 ≤3 图预算；人读交付体例：四段骨架、体量预算；md 规则：图片嵌入、可跳转目录、LaTeX 公式）。不适用于插件封装（另配 nebflow-plugin-creator）；HTML 卡片样式另配 design-cards。组件面：无 mcp.json、无工具扩展。',
+  'content.plugin.visual-report.desc': '可视化汇报与人读化报告包——节点获得用专业工具（matplotlib/graphviz/plotly）出图、把人读化报告写成给人读的一屏结论、落盘交付并给绝对路径的能力（展示与打开归Bot，不调用 Pop）。适用于画图表、画架构图、画流程图、数据可视化、出图配图、做可视化汇报、写给人看的汇报、交付文档、验收报告、调研报告、复盘报告、写给项目负责人的总结、报告太长要压缩、过程件与交付件分开等任务。内含 skill：visual-report（图表/架构图/流程图生成规范：配色、排版、标注、布局审美、单文档 ≤3 图预算；人读交付体例：四段骨架、体量预算；md 规则：图片嵌入、可跳转目录、LaTeX 公式）。不适用于插件封装（另配 nebflow-plugin-creator）；HTML 卡片样式另配 design-cards。组件面：无 mcp.json、无工具扩展。',
   'content.plugin.slideblocks.name': 'slideblocks',
   'content.plugin.slideblocks.desc': 'SlideBlocks 演示制作包——节点获得用 Slidev 从零制作/改进完整 PPT 演示（slides、deck、幻灯片）的全流程纪律。适用于做 PPT、写演示、出幻灯片、制作 slides、改进已有 deck、按 Slidev 重做演示等任务。内含 skill：slideblocks（Blocks/Decks/Recipes 全流程、执行锁、交付校验）。不适用于 HTML 卡片与社交图设计（另配 design-cards 插件）。组件面：无 mcp.json、无工具扩展。',
   'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
   'content.plugin.nebflow-plugin-creator.desc': '插件封装器包——节点获得把能力需求封装为合规插件包的全流程执行能力（三输入分析→包生成→机械自检→落盘即生效的交付自检）。适用于把已有 skill 或能力封装成插件、做一个能 Y 的新插件、写 plugin.json 与 SKILL.md、插件描述质量体检、跑包校验脚本等任务。内含 skills：plugin-packaging（三输入→生成→自检→交付的封装主流程，含同名冲突与 digest 漂移等六分叉处置、交付前自检与来源/digest 报告口径）、description-quality（manifest 五段式描述规范：模板、好坏范例、M1-M15 判定口径与核心词表圈定法）。验证与质量审查任务另配 qa 插件。无 mcp.json、无工具扩展。',
   'content.project.general.name': 'general',
-  'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; 主 Agent 派发，节点执行。',
+  'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; Bot 派发，节点执行。',
 
   // === Bundled-content localization — default-set SKILL descriptions
   // (skillsi18n batch, 2026-09-15; pure data, zero code change) ===
@@ -3534,7 +3477,7 @@ export default {
   'content.skill.nebflow-plugin-creator/description-quality.desc': '{brand} 插件 manifest 描述规范的操作手册——description 五段式唯一描述源口径、触发词核心词表圈定法（全命中判定）、M1-M15 判定口径与四例好坏对照；适用于撰写或体检 plugin.json description 时逐条对照执行。',
   'content.skill.nebflow-plugin-creator/plugin-packaging.desc': '把能力需求封装为合规 {brand} 插件包的执行手册——三输入形态判定（既有 skill 迁移 / MCP server 配置 / 口头能力描述）→生成→机械自检→交付全流程，含六分叉处置与「落盘即生效」的交付口径；适用于节点被分配「封装插件 / 做插件」类任务时按本手册执行。',
   'content.skill.slideblocks/slideblocks.desc': '用 SlideBlocks 自主制作或改进完整、精良的 Slidev 演示——输入可以是一条很短的请求，也可以是 PDF、Word、网页、Markdown、表格、图片、品牌素材、PowerPoint 源 deck 等混合材料。适用于：用户想做一份演示；想迁移到 Slidev；想重新设计、扩充或改进演示；需要为报告、路演、评审、授课、发布、决策或演讲做一份完整 deck；想要 SlideBlocks 的 Blocks、Decks 或 Recipes；或直接给材料说「做成 PPT」。不适用于：要求的最终交付物是任何 PPT/PPTX 或 Office 文件、通用 Office 编辑、或非 Slidev 的演示运行时。',
-  'content.skill.visual-report/visual-report.desc': '可视化汇报工具。用专业工具（matplotlib/graphviz/plotly 等）生成 SVG 图表，落盘后在交付文本里给绝对路径（展示权归主 Agent，节点不调用 Pop）。当需要制作图表、架构图、流程图、数据可视化、可视化报告时使用。',
+  'content.skill.visual-report/visual-report.desc': '可视化汇报工具。用专业工具（matplotlib/graphviz/plotly 等）生成 SVG 图表，落盘后在交付文本里给绝对路径（展示权归Bot，节点不调用 Pop）。当需要制作图表、架构图、流程图、数据可视化、可视化报告时使用。',
 
   // === Social interface cards (socpanel batch, 2026-09-19) — pure append ===
   // Definition/data lives in js/socialChannels.js (one array drives order,
@@ -3949,9 +3892,6 @@ export default {
   'profile.deviceSeenHours': '{n} 小时前',
   'profile.deviceSeenDays': '{n} 天前',
   'profile.deviceNone': '账号服务暂未返回设备清单。',
-  'profile.deviceSwitch': '切换',
-  'profile.deviceSwitchTo': '切换到 {name}',
-  'profile.deviceUnavailable': '不可直达',
   'profile.deviceSignOutQueued': '已向该设备发出退出请求；对端上是否生效以该设备自身登录态为准。',
   'profile.deviceSignOutFailed': '退出请求未送达，该设备登录态未改变。',
   'profile.deviceSignOutRemoteUnsupported': '该设备的凭据在其本机保存，本机无法代为退出；请到那台设备上退出登录。',
@@ -3990,24 +3930,5 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
-  // 首批外部用户引导（A-P2）
-  'onboarding.title': '快速开始',
-  'onboarding.subtitle': '完成以下准备，即可顺畅使用控制台。可随时关闭，不再打扰。',
-  'onboarding.progress': '{done}/{total}',
-  'onboarding.close': '关闭引导',
-  'onboarding.dismiss': '跳过，不再提示',
-  'onboarding.doneBadge': '已完成',
-  'onboarding.stepModelTitle': '配置一个可用模型',
-  'onboarding.stepModelDesc': '添加模型服务商与 API Key，开启智能对话。',
-  'onboarding.stepModelAction': '去配置模型',
-  'onboarding.stepModelManage': '查看模型设置',
-  'onboarding.stepChatTitle': '开始对话或创建 Bot',
-  'onboarding.stepChatDesc': '直接向默认助手提问，或新建专属 Bot。',
-  'onboarding.stepChatStart': '开始对话',
-  'onboarding.stepChatCreateBot': '创建首个 Bot',
-  'onboarding.stepExploreTitle': '设备切换与官网入口',
-  'onboarding.stepExploreDesc': '在个人资料中切换在线设备，或随时返回官网管理账号。',
-  'onboarding.stepExploreDevices': '查看设备切换',
-  'onboarding.stepExploreSite': '回到官网',
 };
 

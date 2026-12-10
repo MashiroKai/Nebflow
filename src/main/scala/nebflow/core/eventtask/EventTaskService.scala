@@ -41,7 +41,7 @@ class EventTaskService(
     store.findById(id).flatMap {
       case None => IO.pure(None)
       case Some(task) =>
-        val summary = "已立即转发至 Spider（主会话）"
+        val summary = "已立即转发至 Bot 会话"
         for
           sid <- resolveSession(task.targetSessionId)
           updatedOpt <- store.updateById(id)(cur =>
@@ -210,9 +210,9 @@ class EventTaskService(
     val nextStreak = streakOpt.getOrElse(t.idleStreak)
     val nextReview = t.reviewFlag || crossed
     val fireSummary = t.kind match
-      case EventTaskKind.Scheduled => Some("定时到了已转发至 Spider（主会话）")
-      case EventTaskKind.Conditional => Some("条件满足已转发至 Spider（主会话）")
-      case EventTaskKind.Heartbeat => Some("心跳触发已转发至 Spider（主会话）")
+      case EventTaskKind.Scheduled => Some("定时到了已转发至 Bot 会话")
+      case EventTaskKind.Conditional => Some("条件满足已转发至 Bot 会话")
+      case EventTaskKind.Heartbeat => Some("心跳触发已转发至 Bot 会话")
     t.triggerSpec match
       case s: EventTriggerSpec.Scheduled =>
         s.repeat.filter(nextPeriodMs(_).isDefined) match

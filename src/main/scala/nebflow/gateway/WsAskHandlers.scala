@@ -655,7 +655,7 @@ private[nebflow] object WsAskHandlers:
           svc.registry.byId(sid).flatMap {
             case None => askError(wsSend, sid, "askReply: no file binding for this session")
             case Some(_) =>
-              val prefixed = s"主会话回问：${content.trim}"
+              val prefixed = s"Bot 回问：${content.trim}"
               val metadata = io.circe.JsonObject(
                 "askSession" -> sid.asJson,
                 "leg" -> "main-reply".asJson

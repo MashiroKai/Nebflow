@@ -103,6 +103,9 @@ private[gateway] object WsTasksWorkspaceHandlers:
     // v2.1 §A.5（2026-10-09 实施批）：可选 `device` = 项目放哪台设备（缺省 self =
     // 现状零变化；对端设备 = 远端创建腿，G.13 半态回滚序，见 ProjectCreateService）。
     val pcDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val pcBotId = hc.downField("botId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val pcBotIds = hc.downField("botIds").as[List[String]].toOption.getOrElse(Nil).map(_.trim).filter(_.nonEmpty)
+    val explicitBotIds = (pcBotId.toList ++ pcBotIds).distinct
     val pcWs = PathUtil.expandTilde(pcWorkspaceRaw)
     if pcSessionId.nonEmpty && pcWs.nonEmpty then
       (for
@@ -133,7 +136,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
             // upline-root semantics the tool face has.
             rootSessionId = Some(root),
             sessionId = Some(pcSessionId),
-            wsSend = Some(projectCreateBroadcast)
+            wsSend = Some(projectCreateBroadcast),
+            botIds = explicitBotIds
           ),
           device = pcDevice
         )
@@ -1857,7 +1861,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
                 Json.obj(
                   "type" -> "error".asJson,
                   "msgType" -> "forwardTodoToSpider".asJson,
-                  "message" -> "No active Spider session".asJson
+                  "message" -> "No active Bot session".asJson
                 )
               )
             else
@@ -1883,11 +1887,15 @@ private[gateway] object WsTasksWorkspaceHandlers:
                 correlationId = Some(s"human-todo:${todo.id}:$now")
               )
               for
+                targetLabel <- nebflow.agent.BotIdentityResolver
+                  .resolveForSession(Some(targetSid), sessionStore)
+                  .map(_.map(_.name).getOrElse("Bot 会话"))
+                  .handleError(_ => "Bot 会话")
                 _ <- InjectionChannel
                   .deliver(sessionStore, projectCreateBroadcast, targetSid, row, extra = extra)
                   .handleError(_ => ())
                 _ <- ensureAgent(targetSid)(actor => IO(actor ! event)).handleError(_ => ())
-                updatedOpt <- sharedResources.humanTodoStore.markForwarded(todo.id, targetSid, "Spider · 主会话", now)
+                updatedOpt <- sharedResources.humanTodoStore.markForwarded(todo.id, targetSid, targetLabel, now)
                 _ <- updatedOpt
                   .traverse_(u => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> u.asJson)))
               yield ()
@@ -2147,7 +2155,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
             cur.copy(
               lastFiredAt = Some(now),
               lastTriggeredAt = Some(now),
-              lastResultSummary = Some("已立即转发至 Spider（主会话）"),
+              lastResultSummary = Some("已立即转发至 Bot 会话"),
               updatedAt = now,
               revision = cur.revision + 1
             )

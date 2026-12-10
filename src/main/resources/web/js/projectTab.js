@@ -1,11 +1,10 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
-import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
+import { mountBranchMerge } from './branchMerge.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
-import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -38,7 +37,6 @@ import { ensureFlowCss } from './flowCss.js';
 import { esc, authHeaders } from './flowHelpers.js';
 import { onMinuteTick, statusIcon } from './utils.js';
 import { t } from './i18n.js';
-import { rootNameParams } from './rootName.js';
 import { contentText } from './contentI18n.js';
 import { fetchProjectsRaw, getCachedProjectsRaw, invalidateProjectsCache, unmountProject, fetchProjectInflight } from './nodeData.js';
 // 🔴 flowmaptab-retire（#1228 两裁② 停用清单面 1）：per-project Flow Map 就地视图停用，
@@ -49,7 +47,7 @@ import { openAgentFile } from './agentFileViewer.js';
 import { playFlip, prefersReducedMotion, snapshotRects } from './listFlip.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { withFocusKey } from './focusTrap.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 
 // 两段动画取值（🔴 逐字对齐取证报告 §F「统一取值」表，零新造）：
 // 入场本体 220ms / 退场本体 280ms / 一次性强调环 900ms / 邻卡 FLIP 240ms /
@@ -67,13 +65,21 @@ function openProjectTab() {
   const pane = getTabPane('projects');
   if (!pane) return;
   ensureFlowCss();
+  // 视图状态复位为列表：projects 标签页是「项目列表 ⇄ delegate-chain 就地视图」双态页，
+  // 列表渲染进 .team-scroll；若当前在就地视图（nav-bar + 视图体），先清掉再建滚动体，
+  // 避免列表渲染进旧视图滚动体、或 nav-bar 残留在列表上方。
+  pane.dataset.projectsView = 'list';
   if (pane.querySelector('.flowmap-nav-bar')) pane.innerHTML = '';
-  const scroll = ensureScroll(pane); // mounts the unified delivery panel + "+" FAB at one single point
+  const scroll = ensureScroll(pane); // mounts the "+" FAB at one single point (returns with any DOM rebuild)
   resetProjectsRetry(); // 用户动作打开面板 = 新一轮序列，重试预算重置
   renderProjectsInto(scroll);
 }
 
-/** 滚动体（统一交付面板 + 卡片列表容器）+ 屏幕阅读器状态行。 */
+/** 滚动体（卡片列表容器）+ 屏幕阅读器状态行。
+ *  状态行（§F-3 可访问性）：`aria-live="polite"` 挂在**独立的状态行**上，
+ *  🔴 不挂 `.team-scroll` 本体（全量/定点渲染会让逐卡文本被反复播报）。
+ *  容器 `tabindex="-1"`：退场时若焦点在卡内且无下一张卡，焦点移交给容器
+ *  （§F-3③；无 tabindex 的元素 focus() 是 no-op）。 */
 function ensureScroll(pane) {
   let scroll = pane.querySelector('.team-scroll');
   if (!scroll) {
@@ -88,13 +94,9 @@ function ensureScroll(pane) {
     scroll.tabIndex = -1;
     pane.appendChild(scroll);
   }
-  let topHost = scroll.querySelector('.cq-top-host');
-  if (!topHost) {
-    topHost = document.createElement('div');
-    topHost.className = 'cq-top-host';
-    scroll.prepend(topHost);
-    mountProjectDeliveryPanel(pane, { host: topHost });
-  }
+  // 🔴 可达性硬约束：本行必须在 `return scroll;` **之前**。落在 `return` 之后时
+  // `git merge-file` 试算 rc=0 零冲突、`checkJs` 不红，但挂载语句不可达 ⇒ 钮永不
+  // 出现且**零报警**（本批唯一的静默失败形态）。
   attachProjectsCreateFab(pane); // 「+」钮：同款单点挂载（DOM 重建后随之回归；幂等）
   return scroll;
 }
@@ -631,6 +633,7 @@ function openProjectsCreateDialog(trigger) {
       workspace: pickedPath,
       description: raw,
       ...(device ? { device: device.id } : {}),
+      ...(state.activeBotId ? { botId: state.activeBotId } : {}),
     });
   };
 
@@ -715,8 +718,6 @@ function projectsSignature(projects) {
 }
 
 function applyProjectsList(scroll, projects) {
-  const pane = scroll.closest('.canvas-tab-pane');
-  setDeliveryProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
   if (!projects || projects.length === 0) {
     if (scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'empty';
@@ -754,11 +755,7 @@ async function renderProjectsInto(scroll) {
     applyProjectsList(scroll, cached.projects);
   } else if (!scroll.querySelector('.project-card')) {
     scroll.dataset.projectsState = 'loading';
-    clearPlaceholders(scroll);
-    const loadingEl = document.createElement('div');
-    loadingEl.className = 'flowmap-loading';
-    loadingEl.textContent = t('project.loading');
-    scroll.appendChild(loadingEl);
+    scroll.innerHTML = `<div class="flowmap-loading">${esc(t('project.loading'))}</div>`;
   }
   let projects;
   try {
@@ -768,11 +765,10 @@ async function renderProjectsInto(scroll) {
     if (stale()) return;
     if (!scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'error';
-      clearPlaceholders(scroll);
-      const errEl = document.createElement('div');
-      errEl.className = 'team-empty';
-      errEl.innerHTML = `<div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div><div class="hint">${esc(e?.message || '')}</div>`;
-      scroll.appendChild(errEl);
+      scroll.innerHTML = `<div class="team-empty">
+      <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div>
+      <div class="hint">${esc(e?.message || '')}</div>
+    </div>`;
       scheduleProjectsRetry(scroll);
     }
     return;
@@ -804,10 +800,10 @@ function cardByName(scroll, name) {
   return projectCards(scroll).find((el) => el.dataset.project === name) || null;
 }
 
-/** 清掉 loading / empty / error 占位件（保留 .project-card 与顶层 .cq-top-host）。 */
+/** 清掉 loading / empty / error 占位件。 */
 function clearPlaceholders(scroll) {
   for (const el of [...scroll.children]) {
-    if (!el.classList.contains('project-card') && !el.classList.contains('cq-top-host')) el.remove();
+    if (!el.classList.contains('project-card')) el.remove();
   }
 }
 
@@ -866,9 +862,7 @@ function prevStableCard(card) {
 function insertProjectCard(scroll, p, anchor) {
   const before = snapshotRects(projectCards(scroll));
   const card = createProjectCard(p);
-  const topHost = scroll.querySelector('.cq-top-host');
   if (anchor && anchor.isConnected) anchor.after(card);
-  else if (topHost) topHost.after(card);
   else scroll.prepend(card);
   playFlip(before, { duration: PROJECT_FLIP_MS, easing: PROJECT_FLIP_EASE });
   playCardEnter(card);
@@ -878,9 +872,7 @@ function insertProjectCard(scroll, p, anchor) {
 /** 定点搬动一张卡（顺序漂移修复）：身份/实例不变，位置变化由 FLIP 过渡。 */
 function moveProjectCard(scroll, card, anchor) {
   const before = snapshotRects(projectCards(scroll));
-  const topHost = scroll.querySelector('.cq-top-host');
   if (anchor && anchor.isConnected) anchor.after(card);
-  else if (topHost) topHost.after(card);
   else scroll.prepend(card);
   playFlip(before, { duration: PROJECT_FLIP_MS, easing: PROJECT_FLIP_EASE });
 }
@@ -944,19 +936,35 @@ function afterCardsChanged(scroll) {
  *  既有两行文案不动，其下 1 枚 CTA + 1 行披露注（点击只预填、不发送）。
  *  材质不在此写——按现行单源 `.glass-control`（sapphire.css:147 基类 + `button.glass-control`
  *  四态）；样式在 flowCss.js 限布局/排版。 */
+function activeBotTargetInfo() {
+  const scope = typeof uiBridge.getActiveSessionBotScope === 'function'
+    ? uiBridge.getActiveSessionBotScope()
+    : null;
+  const botId = scope?.isResidentBot ? scope.botId : (state.activeBotId || null);
+  if (!botId) return { hasBot: false, botId: null, botName: '' };
+  const active = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s.id === state.activeSessionId)
+    : null;
+  const botName = (typeof uiBridge.getBotDisplayNameForSession === 'function' && active)
+    ? uiBridge.getBotDisplayNameForSession(active)
+    : '';
+  return { hasBot: true, botId, botName: botName || '' };
+}
+
 function renderEmptyState(scroll) {
   scroll.dataset.projectsState = 'empty';
   scroll.dataset.projectCount = '0';
-  clearPlaceholders(scroll);
-  for (const card of projectCards(scroll)) card.remove();
-  const emptyEl = document.createElement('div');
-  emptyEl.className = 'team-empty';
-  emptyEl.innerHTML = `
+  const { hasBot, botName } = activeBotTargetInfo();
+  const ctaText = hasBot && botName
+    ? t('project.emptyCtaBot', { bot: botName })
+    : t('project.emptyCta');
+  const ctaHint = hasBot ? t('project.emptyCtaHint') : t('project.emptyCtaNoBotHint');
+  scroll.innerHTML = `<div class="team-empty">
       <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.empty'))}</div>
-      <div class="hint">${esc(t('project.emptyHint', rootNameParams()))}</div>
-      <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(t('project.emptyCta', rootNameParams()))}</button>
-      <div class="hint team-empty-cta-note">${esc(t('project.emptyCtaHint'))}</div>`;
-  scroll.appendChild(emptyEl);
+      <div class="hint">${esc(t('project.emptyHint'))}</div>
+      <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(ctaText)}</button>
+      <div class="hint team-empty-cta-note">${esc(ctaHint)}</div>
+    </div>`;
   bindEmptyCta(scroll);
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(scroll));
 }
@@ -1153,13 +1161,7 @@ function projectCardHtml(p) {
         <div class="project-field" title="${esc(p.workspace)}">
           <span class="project-field-label">${esc(t('project.workspace'))}</span>
           <span class="project-field-value mono">${esc(p.workspace)}</span>
-          ${hideOpenWorkspace ? '' : `<div class="project-open-split" data-open-split="${esc(p.workspace || '')}">
-            <button type="button" class="project-open-primary" data-open-direct="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}">
-              <span class="project-open-primary-icon" aria-hidden="true"><i data-lucide="folder-open"></i></span>
-              <span class="project-open-primary-label">内置</span>
-            </button>
-            <button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>
-          </div>`}
+          ${hideOpenWorkspace ? '' : `<button class="project-open-btn" data-open-workspace="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}" aria-haspopup="menu" aria-expanded="false"><i data-lucide="folder-open"></i><span aria-hidden="true">⌄</span></button>`}
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.agentFileLabel'))}</span>
@@ -1167,16 +1169,9 @@ function projectCardHtml(p) {
         </div>
         <div class="project-field">
           <span class="project-field-label">归属 Bot</span>
-          <span class="project-field-value project-bot-badges">${(() => {
-            const assignedBots = Array.isArray(p.bots) && p.bots.length
-              ? p.bots.map((b) => ({ id: b && b.id ? String(b.id) : '', name: b && b.name ? String(b.name) : '' })).filter((b) => b.id || b.name)
-              : (Array.isArray(p.botIds) && p.botIds.length
-                ? p.botIds.map((id, idx) => ({ id: String(id || ''), name: Array.isArray(p.botNames) ? String(p.botNames[idx] || '') : '' }))
-                : (Array.isArray(p.botNames) ? p.botNames.map((bn) => ({ id: '', name: String(bn || '') })) : []));
-            return assignedBots.length
-              ? assignedBots.map((b) => botIdentityPillHtml({ botId: b.id, fallbackName: b.name, size: 16, titlePrefix: '归属 Bot: ' })).join('')
-              : '<span class="is-empty">未分配 Bot</span>';
-          })()}</span>
+          <span class="project-field-value project-bot-badges">${Array.isArray(p.botNames) && p.botNames.length
+            ? p.botNames.map((bn) => `<span class="project-bot-badge">${esc(bn)}</span>`).join('')
+            : '<span class="is-empty">未分配 Bot</span>'}</span>
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.runningAgents'))}</span>
@@ -1198,8 +1193,7 @@ function createProjectCard(p) {
   const card = wrap.firstElementChild;
   if (!card) return null;
   bindProjectCard(card);
-  hydrateBotIdentityPills(card);
-  updateProjectOpenSplit(card.querySelector('.project-open-split'));
+  if (selectedProjectApp !== 'builtin') updateProjectOpenIcon(card.querySelector('.project-open-btn'));
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(card));
   return card;
 }
@@ -1276,51 +1270,9 @@ function playCardEnter(card) {
   }, reduced ? PROJECT_NEW_EMPHASIS_REDUCED_MS : PROJECT_NEW_EMPHASIS_MS);
 }
 
-const PROJECT_OPEN_STORAGE_KEY = 'stand.projectOpenApp';
-const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置', customPath: '' };
-
-function loadSelectedProjectApp() {
-  try {
-    const raw = localStorage.getItem(PROJECT_OPEN_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_OPEN_APP };
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.id === 'string' && parsed.id) {
-      return {
-        id: parsed.id,
-        label: typeof parsed.label === 'string' && parsed.label ? parsed.label : parsed.id,
-        customPath: typeof parsed.customPath === 'string' ? parsed.customPath : '',
-      };
-    }
-  } catch (_) {}
-  return { ...DEFAULT_OPEN_APP };
-}
-
-function saveSelectedProjectApp(sel) {
-  selectedProjectApp = sel.id;
-  selectedProjectLabel = sel.label;
-  selectedCustomPath = sel.customPath || '';
-  try {
-    localStorage.setItem(PROJECT_OPEN_STORAGE_KEY, JSON.stringify({
-      id: selectedProjectApp,
-      label: selectedProjectLabel,
-      customPath: selectedCustomPath,
-    }));
-  } catch (_) {}
-}
-
-const initialOpenApp = loadSelectedProjectApp();
-let selectedProjectApp = initialOpenApp.id;
-let selectedProjectLabel = initialOpenApp.label;
-let selectedCustomPath = initialOpenApp.customPath;
+let selectedProjectApp = 'builtin';
 let selectedProjectIcon = '';
 const projectIconCache = new Map();
-
-function shortEditorLabel(rawPath) {
-  const parts = String(rawPath || '').trim().split(/[\\/]/).filter(Boolean);
-  const base = parts[parts.length - 1] || '自定义';
-  return base.replace(/\.(exe|cmd|bat|com|app)$/i, '') || base;
-}
-
 async function projectAppIcon(app) {
   if (!app.icon) return '';
   if (!projectIconCache.has(app.icon)) {
@@ -1330,219 +1282,108 @@ async function projectAppIcon(app) {
   }
   return projectIconCache.get(app.icon);
 }
-
-function updateProjectOpenSplit(split) {
-  if (!split) return;
-  const primary = split.querySelector('.project-open-primary');
-  if (!primary) return;
-  const iconSlot = primary.querySelector('.project-open-primary-icon');
-  const labelSlot = primary.querySelector('.project-open-primary-label');
-  const displayLabel = selectedProjectApp === 'builtin'
-    ? '内置'
-    : (selectedProjectLabel || (selectedProjectApp === 'custom' ? shortEditorLabel(selectedCustomPath) : selectedProjectApp));
-  if (labelSlot) labelSlot.textContent = displayLabel;
-  primary.title = `使用 ${displayLabel} 打开工作区`;
-  primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
-  if (!iconSlot) return;
-  iconSlot.innerHTML = '';
+function updateProjectOpenIcon(button) {
+  const existing = button.querySelector('.project-open-current-icon, svg, i[data-lucide]');
   if (selectedProjectApp === 'builtin') {
-    const icon = document.createElement('i');
-    icon.dataset.lucide = 'folder-open';
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
-  } else if (selectedProjectIcon) {
-    const image = document.createElement('img');
-    image.className = 'project-open-current-icon';
-    image.alt = '';
-    image.src = selectedProjectIcon;
-    image.onerror = () => image.remove();
-    iconSlot.append(image);
+    if (!existing || existing.classList.contains('project-open-current-icon')) {
+      existing?.remove();
+      const icon = document.createElement('i'); icon.dataset.lucide = 'folder-open';
+      button.prepend(icon);
+      import('./utils.js').then(({ createIconsIn }) => createIconsIn(button));
+    }
   } else {
-    const iconName = selectedProjectApp === 'terminal'
-      ? 'terminal'
-      : (selectedProjectApp === 'file-manager' ? 'folder-open' : 'code-2');
-    const icon = document.createElement('i');
-    icon.dataset.lucide = iconName;
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
+    existing?.remove();
+    if (selectedProjectIcon) {
+      const image = document.createElement('img'); image.className = 'project-open-current-icon';
+      image.alt = ''; image.src = selectedProjectIcon; image.onerror = () => image.remove();
+      button.prepend(image);
+    }
   }
 }
-
-function updateAllProjectOpenSplits() {
-  document.querySelectorAll('.project-open-split').forEach(updateProjectOpenSplit);
-}
-
-async function openWorkspaceWithSelection(name, path, sel) {
-  if (!path) return;
-  if (sel.id === 'builtin') {
-    const { openExplorerAt } = await import('./explorer.js');
-    openExplorerAt(path);
-    return;
-  }
-  const payload = sel.id === 'custom'
-    ? { path, app: 'custom', customPath: sel.customPath || '' }
-    : { path, app: sel.id };
-  const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
-    method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Open failed');
-}
-
 let closeProjectOpenMenu = () => {};
-async function showProjectOpenMenu(caretBtn, name) {
+async function showProjectOpenMenu(button, name) {
   closeProjectOpenMenu();
-  const path = caretBtn.getAttribute('data-open-menu') || '';
+  const path = button.getAttribute('data-open-workspace') || '';
   if (!path) return;
+  // 本钮只在**本机项目**卡上存在（跨设备项目整枚不渲染，见 projectCardHtml），
+  // 因此这里恒走本机腿：可以问系统级应用清单；器菜单里的「内置」= explorer 本机根。
   let apps = [];
   try {
     const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
     if (response.ok) apps = (await response.json()).apps || [];
   } catch (_) { /* Built-in remains available offline. */ }
   const menu = document.createElement('div');
-  menu.className = 'project-open-menu';
+  menu.className = 'project-open-menu nf-glass';
   menu.setAttribute('role', 'menu');
-  const options = [{ id: 'builtin', label: '内置', customPath: '' }, ...apps.map(a => ({ ...a, customPath: '' }))];
-  if (selectedProjectApp === 'custom' && selectedCustomPath) {
-    options.push({
-      id: 'custom',
-      label: selectedProjectLabel || shortEditorLabel(selectedCustomPath),
-      customPath: selectedCustomPath,
-    });
-  }
+  const options = [{ id: 'builtin', label: '内置' }, ...apps];
   await Promise.all(apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
   for (const app of options) {
-    const isChecked = app.id === selectedProjectApp && (app.id !== 'custom' || app.customPath === selectedCustomPath);
     const item = document.createElement('button');
     item.type = 'button';
     item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String(isChecked));
-    item.dataset.appId = app.id;
-    item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
+    item.setAttribute('aria-checked', String(app.id === selectedProjectApp));
+    item.innerHTML = `<span class="project-open-app-icon"></span><span>${esc(app.label)}</span><span aria-hidden="true">${app.id === selectedProjectApp ? '✓' : ''}</span>`;
     if (app.iconUrl) {
       const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
       image.onerror = () => image.remove(); item.firstElementChild.append(image);
-    } else {
-      const iconName = app.id === 'builtin' || app.id === 'file-manager'
-        ? 'folder-open'
-        : (app.id === 'terminal' ? 'terminal' : 'code-2');
-      item.firstElementChild.innerHTML = `<i data-lucide="${iconName}"></i>`;
+    } else if (app.id === 'builtin') {
+      item.firstElementChild.innerHTML = '<i data-lucide="folder-open"></i>';
       import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
     }
     item.addEventListener('click', async () => {
       closeProjectOpenMenu();
       try {
-        await openWorkspaceWithSelection(name, path, app);
+        if (app.id === 'builtin') {
+          const { openExplorerAt } = await import('./explorer.js');
+          openExplorerAt(path);
+        } else {
+          const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
+            method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, app: app.id })
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Open failed');
+        }
+        selectedProjectApp = app.id;
         selectedProjectIcon = app.iconUrl || '';
-        saveSelectedProjectApp({
-          id: app.id,
-          label: app.id === 'custom' ? shortEditorLabel(app.customPath) : app.label,
-          customPath: app.customPath || '',
-        });
-        updateAllProjectOpenSplits();
+        document.querySelectorAll('.project-open-btn').forEach(updateProjectOpenIcon);
       } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
     });
     menu.append(item);
   }
-
-  const sep = document.createElement('div');
-  sep.className = 'project-open-menu-sep';
-  sep.setAttribute('role', 'separator');
-  menu.append(sep);
-
-  const otherBtn = document.createElement('button');
-  otherBtn.type = 'button';
-  otherBtn.className = 'project-open-other-btn';
-  otherBtn.setAttribute('role', 'menuitem');
-  otherBtn.dataset.openCustomEditor = '1';
-  otherBtn.innerHTML = '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>';
-  import('./utils.js').then(({ createIconsIn }) => createIconsIn(otherBtn));
-
-  const customBox = document.createElement('form');
-  customBox.className = 'project-custom-editor-box';
-  customBox.hidden = true;
-  customBox.innerHTML = `
-    <div class="project-custom-editor-hint">输入本机编辑器可执行文件路径</div>
-    <div class="project-custom-editor-row">
-      <input type="text" class="project-custom-editor-input" placeholder="例如 C:\\Program Files\\...\\Code.exe" value="${esc(selectedCustomPath || '')}" />
-      <button type="submit" class="project-custom-editor-submit">打开</button>
-    </div>
-    <div class="project-custom-editor-error" hidden></div>
-  `;
-  customBox.addEventListener('click', (ev) => ev.stopPropagation());
-  otherBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    customBox.hidden = !customBox.hidden;
-    if (!customBox.hidden) {
-      const input = customBox.querySelector('.project-custom-editor-input');
-      input?.focus();
-      input?.select();
-    }
-  });
-  customBox.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const input = customBox.querySelector('.project-custom-editor-input');
-    const errEl = customBox.querySelector('.project-custom-editor-error');
-    const submitBtn = customBox.querySelector('.project-custom-editor-submit');
-    const customPath = (input?.value || '').trim();
-    if (!customPath) {
-      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; errEl.hidden = false; }
-      return;
-    }
-    if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
-    if (submitBtn) submitBtn.disabled = true;
-    try {
-      await openWorkspaceWithSelection(name, path, { id: 'custom', customPath });
-      selectedProjectIcon = '';
-      saveSelectedProjectApp({
-        id: 'custom',
-        label: shortEditorLabel(customPath),
-        customPath,
-      });
-      updateAllProjectOpenSplits();
-      closeProjectOpenMenu();
-    } catch (error) {
-      if (errEl) {
-        errEl.textContent = error.message || t('project.openWorkspaceFail');
-        errEl.hidden = false;
-      }
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  });
-
-  menu.append(otherBtn, customBox);
-  closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
+  closeProjectOpenMenu = openDropdownMenu(button, menu);
 }
 
 /** 单卡事件绑定（随卡生命周期，一次）。
  *  title 的点击**总是**绑定，命中与否由 `data-open-flowmap` 在场判定——定点刷新下
  *  卡的「无节点」态会随后到达的摘要改变，按属性选择器择时绑定会漏/重。 */
 function bindProjectCard(card) {
+  // hide-workspace-sections 批（作者令 2026-11-21「先隐藏」）：卡内「▶ 工作区」折叠
+  // 区块整块不挂载 ⇒ UI 零入口。条件渲染开关见 featureFlags.js
+  // PANEL_HIDE_WORKSPACE_SECTIONS（改 false 即回，组件与端点一行未删）。
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
+  mountBranchMerge(card, card.dataset.project);
+  import('./changeQueuePanel.js')
+    .then(({ mountChangeQueueSummary, openChangeQueuePanel }) => {
+      const name = card.dataset.project || '';
+      const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));
+      if (!name || !pane) return;
+      mountChangeQueueSummary(card, name, (cqOpts) => {
+        openChangeQueuePanel(pane, name, {
+          ...cqOpts,
+          onBack: () => {
+            pane.dataset.projectsView = 'list';
+            renderProjectsInto(ensureScroll(pane));
+          },
+        });
+      });
+    })
+    .catch(() => {});
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     openAgentFile(e.currentTarget?.getAttribute('data-open-agent') || '');
   });
-  card.querySelector('[data-open-direct]')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const btn = e.currentTarget;
-    const path = btn?.getAttribute('data-open-direct') || '';
-    const name = card.dataset.project || '';
-    try {
-      await openWorkspaceWithSelection(name, path, {
-        id: selectedProjectApp,
-        label: selectedProjectLabel,
-        customPath: selectedCustomPath,
-      });
-    } catch (error) {
-      window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error');
-    }
-  });
-  card.querySelector('[data-open-menu]')?.addEventListener('click', (e) => {
+  card.querySelector('[data-open-workspace]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     showProjectOpenMenu(e.currentTarget, card.dataset.project || '');
   });
@@ -1553,14 +1394,25 @@ function bindProjectCard(card) {
     e.stopPropagation();
     startDescriptionEdit(card);
   });
-  // Git 候选/证据入口：收敛到统一交付面板的 Git 面板（共用同一申请对象，零手工切视图）。
+  // gitviz-mvp 批（作者 2026-11-19 14:06）：卡头「Git 可视化」钮 ⇒ 卡片翻转进次级面板。
+  // 复用既有就地视图机制（pane.dataset.projectsView），不新造第二套壳；返回钮回列表。
+  // 懒加载 gitVizView.js（与 delegateChainView 同范式：视图不进首屏包）。
+  // 入口开关 = featureFlags.js `gitvizSealed()`（2026-12-05 解封 ⇒ 钮在、点击腿挂上）。
+  // 回滚到封存态时钮本身不渲染 ⇒ 本绑定无宿主元素、自然不挂（`?.` 短路）。
   card.querySelector('[data-gitviz-project]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));
     const name = card.dataset.project || '';
     if (!pane || !name) return;
     import('./gitVizView.js')
-      .then(({ openGitViz }) => openGitViz(pane, name, { fromCard: card }))
+      .then(({ openGitViz }) => openGitViz(pane, name, {
+        fromCard: card,
+        onBack: () => {
+          pane.dataset.projectsView = 'list';
+          delete pane.dataset.gitVizProject;
+          renderProjectsInto(ensureScroll(pane));
+        },
+      }))
       .catch(() => {});
   });
   // unmount-console 面板批 2026-11-02：「取消加载」钮 —— 确认卡（含在飞计数）→
@@ -1730,9 +1582,19 @@ export function rerenderProjectsTab() {
   projectsRenderTimer = setTimeout(() => {
     const pane = getTabPane('projects');
     if (!pane) return;
-    if (pane.querySelector('.delegate-chain-view')) {
+    // delegate-chain 视图分流（S10/S11 · #1228 换源接线批）：按 pane 记忆的模式
+    // 重渲链视图（数据面 = stub 读取口现读；不闪回列表）。
+    if (pane.dataset.projectsView === 'delegate-chain') {
       import('./delegateChainView.js')
         .then(({ rerenderDelegateChainPane }) => rerenderDelegateChainPane(pane))
+        .catch(() => {});
+      return;
+    }
+    if (pane.dataset.projectsView === 'list') document.querySelectorAll('.project-branch-merge').forEach((section) => section.querySelectorAll('.project-branch-merge-list').forEach((list) => { if (list.childElementCount) list.dispatchEvent(new Event('branch-merge-refresh')); }));
+    // git-viz 就地视图（gitviz-mvp 批）：按 pane 记忆的项目名重渲三区，不闪回列表。
+    if (pane.dataset.projectsView === 'git-viz') {
+      import('./gitVizView.js')
+        .then(({ rerenderGitVizPane }) => rerenderGitVizPane(pane))
         .catch(() => {});
       return;
     }
@@ -1747,8 +1609,17 @@ window.addEventListener('canvas-tab-restore', (/** @type {CustomEvent} */ e) => 
   if (e.detail?.id === 'projects') openProjectTab();
 });
 
+// WS 事件驱动：列表视图的项目卡片（运行数/摘要）防抖刷新。delegate-chain 就地视图
+// 不动列表 DOM（其数据面 = stub 读取口，刷新走 rerenderProjectsTab 的视图分流）。
+// 本批起这里的「重拉」不再全量替换 DOM：`renderProjectsInto` 只做名单差集 + 定点增删
+// （同名单 = 零 DOM 变更，仅摘要槽定点刷新），故事件驱动的刷新不会吃掉任何动画。
+/** 就地视图判定（gitviz-mvp 批 2026-11-19）：`projectsView` 非 `list` = 就地视图。
+ *  既有两种：`delegate-chain`（委托链，delegateChainView.js）与本批新增 `git-viz`
+ *  （Git 可视化，gitVizView.js）。两者对列表面的语义完全一致——列表 DOM 不归它们管、
+ *  列表 FAB 不驻留、节点事件不触发列表重拉 ⇒ 判据统一收口到本函数，避免逐点列举漂移
+ *  （原四处 `=== 'delegate-chain'` 判据由本函数承接，语义不变、面变宽）。 */
 function inPlaceView(pane) {
-  return Boolean(pane && pane.querySelector('.delegate-chain-view'));
+  return !!pane && pane.dataset.projectsView !== 'list' && !!pane.dataset.projectsView;
 }
 
 import { onMessage, onReconnect, sendWs } from './ws.js';
@@ -1805,6 +1676,9 @@ function normalizeProjectRow(msg) {
     // 去主机化批：`local` 逐帧透传（后端 ProjectStore.isLocalDevice 单点判据；
     // 缺键 = 老帧 ⇒ null = 本机，跨设备项目据此不渲染「在文件浏览器中打开」）。
     local: typeof row.local === 'boolean' ? row.local : null,
+    botIds: Array.isArray(row.botIds) ? row.botIds.filter((x) => typeof x === 'string' && x) : [],
+    botNames: Array.isArray(row.botNames) ? row.botNames.filter((x) => typeof x === 'string' && x) : [],
+    bots: Array.isArray(row.bots) ? row.bots : [],
   };
 }
 
@@ -1903,6 +1777,7 @@ onMessage('projectArchived', (msg) => { invalidateProjectsCache(); onProjectArch
 onMessage('projectUnmounted', (msg) => { invalidateProjectsCache(); onProjectUnmountedFrame(msg); });
 onMessage('projectRemounted', (msg) => { invalidateProjectsCache(); onProjectRemountedFrame(msg); });
 onMessage('projectDescriptionUpdated', (msg) => { invalidateProjectsCache(); onProjectDescriptionUpdatedFrame(msg); });
+onMessage('botUpdated', () => { invalidateProjectsCache(); rerenderProjectsTab(); });
 
 // ── 兜底 C：低频重拉（裁定 (c) 同批）──────────────────────────────────────────
 // 为什么必须有：进程外改动（有人直接编辑/删除 `~/.nebflow/projects/<name>/project.json`，

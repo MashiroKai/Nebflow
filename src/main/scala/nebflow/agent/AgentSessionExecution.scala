@@ -1970,7 +1970,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           then Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "bot"))
           else None,
         sandbox = sandboxPolicy,
-        parentAllowedTools = Some(allowedTools)
+        parentAllowedTools = Some(allowedTools),
+        botId = botRecordOpt.map(_.id)
       )
       _ <- sessionIdOpt.filter(resources.protectedExecutions.contains).traverse_ { sid =>
         val execution = resources.protectedExecutions(sid)

@@ -1044,7 +1044,7 @@ function forwardItem(id, targetSessionId) {
   const it = items.find((x) => x.id === id);
   if (!it) return;
   it.forwardedToSessionId = targetSessionId || currentSessionId() || 'active';
-  it.forwardedToLabel = 'Spider · 默认 Bot';
+  it.forwardedToLabel = 'Bot 会话';
   it.forwardedAt = Date.now();
   if (!fixtureMode) {
     const frame = { type: FRAME.forward, id: it.id };
@@ -1115,7 +1115,7 @@ function fireEventTaskNow(id) {
   const t = eventTasks.find((x) => x.id === id);
   if (t) {
     t.lastFiredAt = Date.now();
-    t.lastResultSummary = '已立即转发至 Spider（默认 Bot）';
+    t.lastResultSummary = '已立即转发至 Bot 会话';
     emit();
   }
   if (!fixtureMode) sendWs({ type: FRAME.fireEventNow, id });
