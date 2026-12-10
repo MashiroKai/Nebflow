@@ -78,6 +78,16 @@ test('judge leaves unmerged worktrees alone and counts them as judged', () => {
   assert.equal(result.judged, 1);
 });
 
+test('judge handles primary checkout on dev/main while feat/base is un-checked-out', () => {
+  const records = parseWorktrees([
+    'worktree /repo', 'HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'branch refs/heads/dev/main', '',
+    'worktree /repo/.stand/worktrees/landed', 'HEAD bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'branch refs/heads/feat/landed', ''].join('\n'));
+  const result = judge(records, [{ name: 'feat/base', sha: 'a'.repeat(40) }], () => true);
+  assert.equal(result.violations.length, 1);
+  assert.equal(result.violations[0].branch, 'feat/landed');
+  assert.equal(result.judged, 0);
+});
+
 test('judge never turns "nothing to judge" into a violation, nor the reverse', () => {
   const onlyPrimary = parseWorktrees('worktree /repo\nHEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbranch refs/heads/feat/base\n');
   const empty = judge(onlyPrimary, [{ name: 'feat/base', sha: 'a'.repeat(40) }], () => true);

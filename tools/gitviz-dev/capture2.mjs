@@ -95,7 +95,7 @@ await grab();
 await mp.evaluate(() => document.querySelector('.gitviz-ask-dock .gitviz-corner--inline')?.click());
 await mp.waitForTimeout(260);
 await mp.evaluate(() => {
-  // 跳过 HEAD 行（首行是 feat/base 本身，选它 = 自己合自己）
+  // 跳过 HEAD 行（首行是当前主分支如 dev/main，选它 = 自己合自己）
   const rows = [...document.querySelectorAll('.gitviz-ref-row')];
   const pick = rows.filter((r) => !r.querySelector('.gitviz-ref-chip.is-head') && r.querySelector('input[type=checkbox]')).slice(0, 2);
   pick.forEach((r) => r.querySelector('input[type=checkbox]').click());

@@ -32,7 +32,7 @@ TTL_DAYS = 7
 MAX_IN_USE_WORKTREES = 10
 DEFAULT_STALE_DAYS = 7
 DEFAULT_DRIFT_COMMITS = 30
-FIXED_BRANCHES = frozenset({'main', 'feat/base', 'develop'})
+FIXED_BRANCHES = frozenset({'main', 'feat/base', 'develop', 'dev/main'})
 VALID_REGISTRY_STATES = frozenset({
     'active',
     'ready_to_merge',
