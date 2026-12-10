@@ -174,14 +174,31 @@ export function restoreFocusKey(root, key) {
  * @param {() => T} mutate 重渲动作
  * @returns {T} mutate 的返回值（接线点不改变原函数契约）
  */
+function isKeyboardFocusActive(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  const modality = document.documentElement?.dataset?.nfModality;
+  if (modality === 'pointer') return false;
+  if (modality === 'keyboard') return true;
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
 export function withFocusKey(root, mutate) {
   if (!root) return mutate();
-  const key = captureFocusKey(root);
+  const activeEl = document.activeElement;
+  const shouldRestore = activeEl instanceof HTMLElement
+    && activeEl !== document.body
+    && root.contains(activeEl)
+    && isKeyboardFocusActive(activeEl);
+  const key = shouldRestore ? captureFocusKey(root) : null;
   const out = mutate();
   if (!key) return out;
   const hit = locateFocusKey(root, key);
   if (hit) {
-    hit.focus({ preventScroll: true });
+    if (document.activeElement !== hit) hit.focus({ preventScroll: true });
     return out;
   }
   requestAnimationFrame(() => { restoreFocusKey(root, key); });

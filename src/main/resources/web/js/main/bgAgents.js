@@ -96,6 +96,8 @@ export function bgScopeRootForBucket(delegateSid) {
   return '';
 }
 
+const lastBgAgentsDispatch = new Map();
+
 export function updateBgAgentIndicator(targetSid, opts) {
   // Update the indicator of the view that DISPLAYS the session owning these
   // sub-agents — not blindly activeView. Sub-agent events are routed through
@@ -152,7 +154,11 @@ export function updateBgAgentIndicator(targetSid, opts) {
     if (dropdown && !(opts && opts.keepDropdownOpen)) dropdown.classList.add('hidden');
   }
   if (view === activeView) renderBgAgentDropdown();
-  window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+  const prev = lastBgAgentsDispatch.get(sid);
+  if (!prev || prev.count !== count || prev.total !== model.total) {
+    lastBgAgentsDispatch.set(sid, { count, total: model.total });
+    window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+  }
 }
 
 /**

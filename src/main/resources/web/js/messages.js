@@ -21,6 +21,7 @@ import {
   isBotSessionArchived, archiveBotSession, unarchiveBotSession,
   isConvPinnedLocal, setConvPinnedLocal, replaceConvPinnedLocal,
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
+  isSwipeBusy, onSwipeIdle,
 } from './components/convSwipeActions.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
@@ -1140,7 +1141,26 @@ function seedConversationsFromStore() {
   return true;
 }
 
+let pendingListRender = false;
+let swipeIdleBound = false;
+
+function ensureSwipeIdleListener() {
+  if (swipeIdleBound) return;
+  swipeIdleBound = true;
+  onSwipeIdle(() => {
+    if (!pendingListRender) return;
+    pendingListRender = false;
+    renderListIfChanged();
+  });
+}
+
 function renderList() {
+  ensureSwipeIdleListener();
+  if (isSwipeBusy()) {
+    pendingListRender = true;
+    return;
+  }
+  pendingListRender = false;
   if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
     if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
   }
@@ -1312,6 +1332,8 @@ function botSessionRow(s, opts = {}) {
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
   row.dataset.focusKey = `sess:${s.id}`;
+  row.dataset.archived = archived ? '1' : '0';
+  row.__session = s;
   if (isPinned) row.dataset.pinned = '1';
 
   const bots = getCachedBots();
@@ -1370,7 +1392,7 @@ function botSessionRow(s, opts = {}) {
   }
   main.appendChild(bottom);
 
-  const open = () => openSessionInMainWindow(s);
+  const open = () => openSessionInMainWindow(row.__session || s);
   row.addEventListener('click', open);
   row.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -1390,33 +1412,43 @@ function botSessionRow(s, opts = {}) {
     hideLabel: t('messages.archive'),
     restoreLabel: t('messages.restore'),
     title: titleText,
-    onTogglePin: archived ? null : () => toggleSessionPin(s),
-    onPopout: archived ? null : () => openPopoutWindow({
-      sessId: s.id,
-      botId: botMatch ? botMatch.id : (s.botId || ''),
-    }),
+    onTogglePin: archived ? null : () => toggleSessionPin(row.__session || s),
+    onPopout: archived ? null : () => {
+      const cur = row.__session || s;
+      const curBots = getCachedBots();
+      const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
+      openPopoutWindow({
+        sessId: cur.id,
+        botId: curBot ? curBot.id : (cur.botId || ''),
+      });
+    },
     onToggleRead: archived ? null : () => {
-      setBotSessionUnreadCount(s.id, unread > 0 ? 0 : 1);
+      const cur = row.__session || s;
+      const curUnread = getBotSessionUnreadCount(cur.id);
+      setBotSessionUnreadCount(cur.id, curUnread > 0 ? 0 : 1);
       renderList();
       updateBadge();
     },
     onHide: () => {
-      archiveBotSession(s.id);
+      archiveBotSession((row.__session || s).id);
       renderList();
     },
     onRestore: () => {
-      unarchiveBotSession(s.id);
+      unarchiveBotSession((row.__session || s).id);
       renderList();
     },
     onDelete: async () => {
-      if (s.sessionKind === 'bot' || botMatch) {
-        await clearBotSessionHistory(s);
+      const cur = row.__session || s;
+      const curBots = getCachedBots();
+      const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
+      if (cur.sessionKind === 'bot' || curBot) {
+        await clearBotSessionHistory(cur);
       } else {
-        await deleteTempSession(s.id);
+        await deleteTempSession(cur.id);
       }
       clearManualUnread(sessKey);
-      unarchiveBotSession(s.id);
-      clearDraft(draftKeyForSession(s.id));
+      unarchiveBotSession(cur.id);
+      clearDraft(draftKeyForSession(cur.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
       updateBadge();
@@ -1471,6 +1503,145 @@ function renderArchiveHeader() {
   return header;
 }
 
+function syncRowTopMeta(top, timeClass, timeStr, isPinned) {
+  if (!top) return;
+  let timeEl = top.querySelector('.fm-conv-time');
+  let pinEl = top.querySelector('.fm-pin-indicator');
+  if (timeStr) {
+    if (timeEl) {
+      if (timeEl.textContent !== timeStr) timeEl.textContent = timeStr;
+    } else {
+      timeEl = el('span', timeClass, timeStr);
+      top.insertBefore(timeEl, pinEl || null);
+    }
+  } else if (timeEl) {
+    timeEl.remove();
+  }
+  if (isPinned) {
+    if (pinEl) {
+      pinEl.classList.toggle('is-push', !timeStr);
+    } else {
+      pinEl = el('span', `fm-pin-indicator${timeStr ? '' : ' is-push'}`);
+      pinEl.setAttribute('aria-label', '已置顶');
+      pinEl.title = '已置顶';
+      pinEl.innerHTML = '<i data-lucide="pin"></i>';
+      top.appendChild(pinEl);
+    }
+  } else if (pinEl) {
+    pinEl.remove();
+  }
+}
+
+function syncRowUnreadBadge(bottom, unread, showBadge) {
+  if (!bottom) return;
+  let badge = bottom.querySelector('.fm-row-badge');
+  if (showBadge) {
+    const text = unread > 99 ? '99+' : String(unread);
+    const aria = t('messages.ariaUnread', { n: unread });
+    if (badge) {
+      if (badge.textContent !== text) badge.textContent = text;
+      if (badge.getAttribute('aria-label') !== aria) badge.setAttribute('aria-label', aria);
+    } else {
+      badge = el('span', 'fm-row-badge', text);
+      badge.setAttribute('aria-label', aria);
+      bottom.appendChild(badge);
+    }
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+function updateBotSessionRowInPlace(row, s) {
+  row.__session = s;
+  const isPinned = sessionPinned(s);
+  row.classList.toggle('is-pinned', isPinned);
+  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.dataset.sessionKind = s.sessionKind || 'temp';
+  if (isPinned) row.dataset.pinned = '1';
+  else delete row.dataset.pinned;
+
+  const bots = getCachedBots();
+  const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
+  const st = botStatusPresentation(s.id);
+  const statusChip = row.querySelector('.bot-conv-status');
+  if (statusChip) {
+    statusChip.className = `bot-conv-status ${st.bubbleCls} ${st.stateCls}`;
+    statusChip.dataset.statusState = st.snap.state;
+    statusChip.dataset.bubbleState = st.bubbleCls;
+    statusChip.title = st.title;
+    const statusTextEl = statusChip.querySelector('.bot-status-text');
+    if (statusTextEl && statusTextEl.textContent !== st.label) statusTextEl.textContent = st.label;
+  }
+
+  const titleText = (botMatch && botMatch.name) || s.name || '新对话';
+  const nameEl = row.querySelector('.bot-conv-name');
+  if (nameEl && nameEl.textContent !== titleText) nameEl.textContent = titleText;
+
+  const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
+  syncRowTopMeta(row.querySelector('.bot-conv-top'), 'fm-conv-time bot-conv-time', ts ? fmtTime(ts) : '', isPinned);
+
+  const subEl = row.querySelector('.bot-conv-sub');
+  if (subEl) {
+    renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  }
+
+  const unread = getBotSessionUnreadCount(s.id);
+  syncRowUnreadBadge(row.querySelector('.bot-conv-bottom'), unread, unread > 0);
+  if (typeof row.__updateSwipeMeta === 'function') {
+    row.__updateSwipeMeta({ unreadCount: unread, pinned: isPinned, title: titleText });
+  }
+}
+
+function updateConvRowInPlace(row, conv) {
+  row.__conv = conv;
+  const isGroup = conv.kind === 'group';
+  const isDevice = conv.kind === 'device';
+  const isPinned = convPinned(conv);
+  row.classList.toggle('is-pinned', isPinned);
+  row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
+  if (isPinned) row.dataset.pinned = '1';
+  else delete row.dataset.pinned;
+
+  const rowName = isDevice ? deviceLabel(conv.device) : (isGroup ? groupTitleOf(conv) : personLabel(conv.friend));
+  const nameEl = row.querySelector('.fm-row-name');
+  if (nameEl) {
+    if (nameEl.textContent !== rowName) nameEl.textContent = rowName;
+    if (isDevice) {
+      const rowDesc = deviceDescText(conv.device);
+      if (rowDesc) nameEl.title = rowDesc;
+      else nameEl.removeAttribute('title');
+    }
+  }
+
+  const timeStr = fmtTime(conv.lastMessage?.createdAt);
+  syncRowTopMeta(row.querySelector('.fm-conv-top'), 'fm-conv-time', timeStr, isPinned);
+
+  const sumEl = row.querySelector('.fm-conv-summary');
+  if (sumEl) {
+    renderSummaryContent(sumEl, visibleDraftForKey(convDraftKey(conv)), summaryOf(conv));
+  }
+
+  const unread = effectiveConvUnread(conv);
+  syncRowUnreadBadge(row.querySelector('.fm-conv-bottom'), unread, unread > 0 && !convMuted(conv));
+  if (typeof row.__updateSwipeMeta === 'function') {
+    row.__updateSwipeMeta({ unreadCount: unread, pinned: isPinned, title: rowName });
+  }
+}
+
+function reconcileListChildren(box, desiredNodes) {
+  const keep = new Set(desiredNodes);
+  for (const child of [...box.children]) {
+    if (!keep.has(child)) child.remove();
+  }
+  for (let i = 0; i < desiredNodes.length; i++) {
+    const target = desiredNodes[i];
+    const current = box.children[i];
+    if (current !== target) {
+      box.insertBefore(target, current || null);
+    }
+  }
+}
+
 /** 列表重建本体（重渲保焦包装见 renderList）。 */
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
@@ -1478,12 +1649,12 @@ function renderListInner() {
   const prevScrollTop = box.scrollTop;
   bindSwipeListContainer(box);
   syncArchiveViewHostClasses();
-  box.innerHTML = '';
   updateBadge();
   const sig = rosterSignature(conversations);
   const botTempSessions = getBotAndTempSessions();
 
   if (!loggedIn()) {
+    box.innerHTML = '';
     // 三态分离（报障批 2026-12-06）：`authExpired`（鉴权被判失效：status 端点
     // 自己吃 401/403）= 与「从来没有登录」**不同的事实**，必须不同文案 + 可点重登。
     // 修前两条分支都印 `messages.loginRequired`（「登录 stand 账号后使用消息与
@@ -1493,6 +1664,7 @@ function renderListInner() {
     return;
   }
   if (convListError) {
+    box.innerHTML = '';
     if (convListError === 'auth') {
       // 列表腿自身 401/403 = 会话已失效（同一事实，同一文案面）。
       mountAuthNotice(box, 'expired', 'fm-list-auth');
@@ -1513,17 +1685,33 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
+  const existingByKey = new Map();
+  for (const child of [...box.children]) {
+    if (child instanceof HTMLElement && child.dataset.focusKey) {
+      existingByKey.set(child.dataset.focusKey, child);
+    }
+  }
   if (archiveViewOpen) {
     const archivedBotTemp = botTempSessions
       .filter((s) => s && isBotSessionArchived(s.id))
       .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
       .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
     if (archivedBotTemp.length === 0) {
+      box.innerHTML = '';
       box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
     } else {
+      const desiredNodes = [];
       for (const entry of archivedBotTemp) {
-        box.appendChild(botSessionRow(entry.item, { archived: true }));
+        const key = `sess:${entry.item.id}`;
+        const existing = existingByKey.get(key);
+        if (existing && existing.dataset.archived === '1') {
+          updateBotSessionRowInPlace(existing, entry.item);
+          desiredNodes.push(existing);
+        } else {
+          desiredNodes.push(botSessionRow(entry.item, { archived: true }));
+        }
       }
+      reconcileListChildren(box, desiredNodes);
     }
     createIconsIn(box);
     if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
@@ -1543,6 +1731,7 @@ function renderListInner() {
     return !isBotSessionArchived(s.id);
   });
   if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
+    box.innerHTML = '';
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));
     renderedListSig = sig;
     return;
@@ -1551,9 +1740,29 @@ function renderListInner() {
     isConvPinned: convPinned,
     isSessionPinned: sessionPinned,
   });
+  const desiredNodes = [];
   for (const entry of mixed) {
-    box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
+    if (entry.kind === 'conv') {
+      const key = `conv:${entry.item.conversationId}`;
+      const existing = existingByKey.get(key);
+      if (existing) {
+        updateConvRowInPlace(existing, entry.item);
+        desiredNodes.push(existing);
+      } else {
+        desiredNodes.push(convRow(entry.item));
+      }
+    } else {
+      const key = `sess:${entry.item.id}`;
+      const existing = existingByKey.get(key);
+      if (existing && existing.dataset.archived !== '1') {
+        updateBotSessionRowInPlace(existing, entry.item);
+        desiredNodes.push(existing);
+      } else {
+        desiredNodes.push(botSessionRow(entry.item));
+      }
+    }
   }
+  reconcileListChildren(box, desiredNodes);
   renderUnreadJumpEntry(box);
   createIconsIn(box);
   if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
@@ -1571,6 +1780,7 @@ function convRow(conv) {
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
   row.dataset.conversationId = conv.conversationId;
+  row.__conv = conv;
   if (isPinned) row.dataset.pinned = '1';
   // B3-2 生产者：会话行的跨重渲稳定 key（保焦协议第二级）。行是可聚焦选项
   // （role=option + tabindex=0），但重渲后是**另一个节点**，只有 key 找得回来。
@@ -1661,14 +1871,16 @@ function convRow(conv) {
       pinned: isPinned,
       deleteKind: conv.kind || 'direct',
       title: rowName,
-      onTogglePin: () => toggleConvPin(conv),
+      onTogglePin: () => toggleConvPin(row.__conv || conv),
       onPopout: () => openPopoutWindow({ convId: conv.conversationId }),
       onToggleRead: () => {
-        if (unread > 0) {
+        const cur = row.__conv || conv;
+        const curUnread = effectiveConvUnread(cur);
+        if (curUnread > 0) {
           clearManualUnread(convKey);
-          conv.unreadCount = 0;
-          if (conv.lastMessage && conv.lastMessage.id) {
-            api.markConversationRead(conv.conversationId, conv.lastMessage.id).catch(() => {});
+          cur.unreadCount = 0;
+          if (cur.lastMessage && cur.lastMessage.id) {
+            api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
           }
         } else {
           setManualUnread(convKey, true);
@@ -1681,14 +1893,15 @@ function convRow(conv) {
         renderList();
       },
       onDelete: () => {
-        const lastTs = toEpochMs(conv.lastMessage?.createdAt) || 0;
+        const cur = row.__conv || conv;
+        const lastTs = toEpochMs(cur.lastMessage?.createdAt) || 0;
         setClearedBeforeTs(convKey, Math.max(Date.now(), lastTs));
         clearManualUnread(convKey);
         unhideConv(convKey);
-        clearDraft(convDraftKey(conv));
-        conv.unreadCount = 0;
-        if (conv.lastMessage && conv.lastMessage.id) {
-          api.markConversationRead(conv.conversationId, conv.lastMessage.id).catch(() => {});
+        clearDraft(convDraftKey(cur));
+        cur.unreadCount = 0;
+        if (cur.lastMessage && cur.lastMessage.id) {
+          api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
         }
         if (isDevice) {
           const did = (conv.device && conv.device.deviceId) || String(conv.conversationId).replace(/^dev:/, '');
@@ -7502,7 +7715,7 @@ export function initMessages() {
   window.addEventListener('bot-cache-updated', () => { if (!initialListSyncPending) renderListIfChanged(); });
   window.addEventListener(EVENTS.BOT_UNREAD_CHANGED, () => {
     updateBadge();
-    renderList();
+    renderListIfChanged();
   });
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener('fm-conv-pinned-changed', (ev) => {
@@ -7562,9 +7775,9 @@ export function initMessages() {
   });
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
-  window.addEventListener(EVENTS.SESSION_BUSY, () => renderList());
+  window.addEventListener(EVENTS.SESSION_BUSY, () => renderListIfChanged());
   window.addEventListener(EVENTS.SESSION_CHANGE, () => renderListIfChanged());
-  window.addEventListener('nf:bg-agents-updated', () => renderList());
+  window.addEventListener('nf:bg-agents-updated', () => renderListIfChanged());
   window.addEventListener('nf:pending-asks-changed', () => renderListIfChanged());
   window.addEventListener('nf:session-runtime-updated', () => renderListIfChanged());
   window.addEventListener('session-compacting', () => renderListIfChanged());

@@ -265,6 +265,8 @@ export async function takeoverRetake() {
   if (resp.ok && json && json.ok) {
     // 所有权已回：reload 重新进入（抢位竞态下回执同样安全——owner 确已回本会话）。
     state.consoleSuperseded = false;
+    setRetakeLoading(false);
+    hide();
     reloadOnce();
     return;
   }
@@ -299,6 +301,8 @@ onMessage('takeoverResult', (msg) => {
   if (msg && msg.ok) {
     // 所有权已回：reload 重新进入（抢位竞态下迟到回执同样安全——owner 确已回本会话）。
     state.consoleSuperseded = false;
+    setRetakeLoading(false);
+    hide();
     reloadOnce();
   } else {
     retakeFailed(t('takeover.retakeFailed'));
