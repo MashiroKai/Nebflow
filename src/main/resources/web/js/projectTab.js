@@ -1,5 +1,6 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
 import { mountBranchMerge } from './branchMerge.js';
+import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
@@ -66,21 +67,13 @@ function openProjectTab() {
   const pane = getTabPane('projects');
   if (!pane) return;
   ensureFlowCss();
-  // 视图状态复位为列表：projects 标签页是「项目列表 ⇄ delegate-chain 就地视图」双态页，
-  // 列表渲染进 .team-scroll；若当前在就地视图（nav-bar + 视图体），先清掉再建滚动体，
-  // 避免列表渲染进旧视图滚动体、或 nav-bar 残留在列表上方。
-  pane.dataset.projectsView = 'list';
   if (pane.querySelector('.flowmap-nav-bar')) pane.innerHTML = '';
-  const scroll = ensureScroll(pane); // mounts the "+" FAB at one single point (returns with any DOM rebuild)
+  const scroll = ensureScroll(pane); // mounts the unified delivery panel + "+" FAB at one single point
   resetProjectsRetry(); // 用户动作打开面板 = 新一轮序列，重试预算重置
   renderProjectsInto(scroll);
 }
 
-/** 滚动体（卡片列表容器）+ 屏幕阅读器状态行。
- *  状态行（§F-3 可访问性）：`aria-live="polite"` 挂在**独立的状态行**上，
- *  🔴 不挂 `.team-scroll` 本体（全量/定点渲染会让逐卡文本被反复播报）。
- *  容器 `tabindex="-1"`：退场时若焦点在卡内且无下一张卡，焦点移交给容器
- *  （§F-3③；无 tabindex 的元素 focus() 是 no-op）。 */
+/** 滚动体（统一交付面板 + 卡片列表容器）+ 屏幕阅读器状态行。 */
 function ensureScroll(pane) {
   let scroll = pane.querySelector('.team-scroll');
   if (!scroll) {
@@ -95,9 +88,13 @@ function ensureScroll(pane) {
     scroll.tabIndex = -1;
     pane.appendChild(scroll);
   }
-  // 🔴 可达性硬约束：本行必须在 `return scroll;` **之前**。落在 `return` 之后时
-  // `git merge-file` 试算 rc=0 零冲突、`checkJs` 不红，但挂载语句不可达 ⇒ 钮永不
-  // 出现且**零报警**（本批唯一的静默失败形态）。
+  let topHost = scroll.querySelector('.cq-top-host');
+  if (!topHost) {
+    topHost = document.createElement('div');
+    topHost.className = 'cq-top-host';
+    scroll.prepend(topHost);
+    mountProjectDeliveryPanel(pane, { host: topHost });
+  }
   attachProjectsCreateFab(pane); // 「+」钮：同款单点挂载（DOM 重建后随之回归；幂等）
   return scroll;
 }
@@ -718,6 +715,8 @@ function projectsSignature(projects) {
 }
 
 function applyProjectsList(scroll, projects) {
+  const pane = scroll.closest('.canvas-tab-pane');
+  setDeliveryProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
   if (!projects || projects.length === 0) {
     if (scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'empty';
@@ -755,7 +754,11 @@ async function renderProjectsInto(scroll) {
     applyProjectsList(scroll, cached.projects);
   } else if (!scroll.querySelector('.project-card')) {
     scroll.dataset.projectsState = 'loading';
-    scroll.innerHTML = `<div class="flowmap-loading">${esc(t('project.loading'))}</div>`;
+    clearPlaceholders(scroll);
+    const loadingEl = document.createElement('div');
+    loadingEl.className = 'flowmap-loading';
+    loadingEl.textContent = t('project.loading');
+    scroll.appendChild(loadingEl);
   }
   let projects;
   try {
@@ -765,10 +768,11 @@ async function renderProjectsInto(scroll) {
     if (stale()) return;
     if (!scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'error';
-      scroll.innerHTML = `<div class="team-empty">
-      <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div>
-      <div class="hint">${esc(e?.message || '')}</div>
-    </div>`;
+      clearPlaceholders(scroll);
+      const errEl = document.createElement('div');
+      errEl.className = 'team-empty';
+      errEl.innerHTML = `<div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div><div class="hint">${esc(e?.message || '')}</div>`;
+      scroll.appendChild(errEl);
       scheduleProjectsRetry(scroll);
     }
     return;
@@ -800,10 +804,10 @@ function cardByName(scroll, name) {
   return projectCards(scroll).find((el) => el.dataset.project === name) || null;
 }
 
-/** 清掉 loading / empty / error 占位件。 */
+/** 清掉 loading / empty / error 占位件（保留 .project-card 与顶层 .cq-top-host）。 */
 function clearPlaceholders(scroll) {
   for (const el of [...scroll.children]) {
-    if (!el.classList.contains('project-card')) el.remove();
+    if (!el.classList.contains('project-card') && !el.classList.contains('cq-top-host')) el.remove();
   }
 }
 
@@ -862,7 +866,9 @@ function prevStableCard(card) {
 function insertProjectCard(scroll, p, anchor) {
   const before = snapshotRects(projectCards(scroll));
   const card = createProjectCard(p);
+  const topHost = scroll.querySelector('.cq-top-host');
   if (anchor && anchor.isConnected) anchor.after(card);
+  else if (topHost) topHost.after(card);
   else scroll.prepend(card);
   playFlip(before, { duration: PROJECT_FLIP_MS, easing: PROJECT_FLIP_EASE });
   playCardEnter(card);
@@ -872,7 +878,9 @@ function insertProjectCard(scroll, p, anchor) {
 /** 定点搬动一张卡（顺序漂移修复）：身份/实例不变，位置变化由 FLIP 过渡。 */
 function moveProjectCard(scroll, card, anchor) {
   const before = snapshotRects(projectCards(scroll));
+  const topHost = scroll.querySelector('.cq-top-host');
   if (anchor && anchor.isConnected) anchor.after(card);
+  else if (topHost) topHost.after(card);
   else scroll.prepend(card);
   playFlip(before, { duration: PROJECT_FLIP_MS, easing: PROJECT_FLIP_EASE });
 }
@@ -939,12 +947,16 @@ function afterCardsChanged(scroll) {
 function renderEmptyState(scroll) {
   scroll.dataset.projectsState = 'empty';
   scroll.dataset.projectCount = '0';
-  scroll.innerHTML = `<div class="team-empty">
+  clearPlaceholders(scroll);
+  for (const card of projectCards(scroll)) card.remove();
+  const emptyEl = document.createElement('div');
+  emptyEl.className = 'team-empty';
+  emptyEl.innerHTML = `
       <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.empty'))}</div>
       <div class="hint">${esc(t('project.emptyHint', rootNameParams()))}</div>
       <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(t('project.emptyCta', rootNameParams()))}</button>
-      <div class="hint team-empty-cta-note">${esc(t('project.emptyCtaHint'))}</div>
-    </div>`;
+      <div class="hint team-empty-cta-note">${esc(t('project.emptyCtaHint'))}</div>`;
+  scroll.appendChild(emptyEl);
   bindEmptyCta(scroll);
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(scroll));
 }
@@ -1338,27 +1350,8 @@ async function showProjectOpenMenu(button, name) {
  *  title 的点击**总是**绑定，命中与否由 `data-open-flowmap` 在场判定——定点刷新下
  *  卡的「无节点」态会随后到达的摘要改变，按属性选择器择时绑定会漏/重。 */
 function bindProjectCard(card) {
-  // hide-workspace-sections 批（作者令 2026-11-21「先隐藏」）：卡内「▶ 工作区」折叠
-  // 区块整块不挂载 ⇒ UI 零入口。条件渲染开关见 featureFlags.js
-  // PANEL_HIDE_WORKSPACE_SECTIONS（改 false 即回，组件与端点一行未删）。
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
   mountBranchMerge(card, card.dataset.project);
-  import('./changeQueuePanel.js')
-    .then(({ mountChangeQueueSummary, openChangeQueuePanel }) => {
-      const name = card.dataset.project || '';
-      const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));
-      if (!name || !pane) return;
-      mountChangeQueueSummary(card, name, (cqOpts) => {
-        openChangeQueuePanel(pane, name, {
-          ...cqOpts,
-          onBack: () => {
-            pane.dataset.projectsView = 'list';
-            renderProjectsInto(ensureScroll(pane));
-          },
-        });
-      });
-    })
-    .catch(() => {});
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     openAgentFile(e.currentTarget?.getAttribute('data-open-agent') || '');
@@ -1374,25 +1367,14 @@ function bindProjectCard(card) {
     e.stopPropagation();
     startDescriptionEdit(card);
   });
-  // gitviz-mvp 批（作者 2026-11-19 14:06）：卡头「Git 可视化」钮 ⇒ 卡片翻转进次级面板。
-  // 复用既有就地视图机制（pane.dataset.projectsView），不新造第二套壳；返回钮回列表。
-  // 懒加载 gitVizView.js（与 delegateChainView 同范式：视图不进首屏包）。
-  // 入口开关 = featureFlags.js `gitvizSealed()`（2026-12-05 解封 ⇒ 钮在、点击腿挂上）。
-  // 回滚到封存态时钮本身不渲染 ⇒ 本绑定无宿主元素、自然不挂（`?.` 短路）。
+  // Git 候选/证据入口：收敛到统一交付面板的 Git 面板（共用同一申请对象，零手工切视图）。
   card.querySelector('[data-gitviz-project]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));
     const name = card.dataset.project || '';
     if (!pane || !name) return;
     import('./gitVizView.js')
-      .then(({ openGitViz }) => openGitViz(pane, name, {
-        fromCard: card,
-        onBack: () => {
-          pane.dataset.projectsView = 'list';
-          delete pane.dataset.gitVizProject;
-          renderProjectsInto(ensureScroll(pane));
-        },
-      }))
+      .then(({ openGitViz }) => openGitViz(pane, name, { fromCard: card }))
       .catch(() => {});
   });
   // unmount-console 面板批 2026-11-02：「取消加载」钮 —— 确认卡（含在飞计数）→
@@ -1562,22 +1544,17 @@ export function rerenderProjectsTab() {
   projectsRenderTimer = setTimeout(() => {
     const pane = getTabPane('projects');
     if (!pane) return;
-    // delegate-chain 视图分流（S10/S11 · #1228 换源接线批）：按 pane 记忆的模式
-    // 重渲链视图（数据面 = stub 读取口现读；不闪回列表）。
-    if (pane.dataset.projectsView === 'delegate-chain') {
+    if (pane.querySelector('.delegate-chain-view')) {
       import('./delegateChainView.js')
         .then(({ rerenderDelegateChainPane }) => rerenderDelegateChainPane(pane))
         .catch(() => {});
       return;
     }
-    if (pane.dataset.projectsView === 'list') document.querySelectorAll('.project-branch-merge').forEach((section) => section.querySelectorAll('.project-branch-merge-list').forEach((list) => { if (list.childElementCount) list.dispatchEvent(new Event('branch-merge-refresh')); }));
-    // git-viz 就地视图（gitviz-mvp 批）：按 pane 记忆的项目名重渲三区，不闪回列表。
-    if (pane.dataset.projectsView === 'git-viz') {
-      import('./gitVizView.js')
-        .then(({ rerenderGitVizPane }) => rerenderGitVizPane(pane))
-        .catch(() => {});
-      return;
-    }
+    document.querySelectorAll('.project-branch-merge').forEach((section) => {
+      section.querySelectorAll('.project-branch-merge-list').forEach((list) => {
+        if (list.childElementCount) list.dispatchEvent(new Event('branch-merge-refresh'));
+      });
+    });
     renderProjectsInto(ensureScroll(pane));
   }, 200);
 }
@@ -1589,17 +1566,8 @@ window.addEventListener('canvas-tab-restore', (/** @type {CustomEvent} */ e) => 
   if (e.detail?.id === 'projects') openProjectTab();
 });
 
-// WS 事件驱动：列表视图的项目卡片（运行数/摘要）防抖刷新。delegate-chain 就地视图
-// 不动列表 DOM（其数据面 = stub 读取口，刷新走 rerenderProjectsTab 的视图分流）。
-// 本批起这里的「重拉」不再全量替换 DOM：`renderProjectsInto` 只做名单差集 + 定点增删
-// （同名单 = 零 DOM 变更，仅摘要槽定点刷新），故事件驱动的刷新不会吃掉任何动画。
-/** 就地视图判定（gitviz-mvp 批 2026-11-19）：`projectsView` 非 `list` = 就地视图。
- *  既有两种：`delegate-chain`（委托链，delegateChainView.js）与本批新增 `git-viz`
- *  （Git 可视化，gitVizView.js）。两者对列表面的语义完全一致——列表 DOM 不归它们管、
- *  列表 FAB 不驻留、节点事件不触发列表重拉 ⇒ 判据统一收口到本函数，避免逐点列举漂移
- *  （原四处 `=== 'delegate-chain'` 判据由本函数承接，语义不变、面变宽）。 */
 function inPlaceView(pane) {
-  return !!pane && pane.dataset.projectsView !== 'list' && !!pane.dataset.projectsView;
+  return Boolean(pane && pane.querySelector('.delegate-chain-view'));
 }
 
 import { onMessage, onReconnect, sendWs } from './ws.js';
