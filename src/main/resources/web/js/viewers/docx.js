@@ -3,7 +3,7 @@
 
 import { escapeHtml } from './shared.js';
 import { reMint } from '../nfTicket.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
 
 /** DOCX viewer — fetch binary, convert to HTML via mammoth.js
@@ -42,32 +42,53 @@ async function viewDocx(pane, { absPath, fileName, objectUrl }) {
   try {
     let arrayBuffer;
     try {
-      // M2 账本接缝（imgdoor #542 推广批）：票据腿经 nfViewerUrl——账本命中 = blob
-      // URL 直开（第二次打开零取数），未命中走既有票据链并入账 `nf:<absPath>`。
-      arrayBuffer = await fetchBytes(await nfViewerUrl({ absPath, objectUrl, pane }));
+      // 直接取 Blob（needUrl: false）并在本端读出 ArrayBuffer，
+      // 规避 `blob:` URL 在 CSP `connect-src` / WebKit 下 fetch 报 `Load failed`。
+      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+      arrayBuffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
     } catch (err) {
       if (retried || !absPath || objectUrl) throw err;
       retried = true;
       arrayBuffer = await fetchBytes(await reMint(absPath));
     }
-    // Load mammoth lazily.
-    // mammoth.min.js is a UMD bundle: if Monaco's AMD loader (window.define)
-    // is active, the UMD wrapper registers there instead of setting window.mammoth.
-    // Fetch as text and eval via new Function with define/module/exports shadowed
-    // so the UMD wrapper falls through to the window global branch.
+    // Load mammoth lazily via a hidden same-origin iframe <script> tag:
+    // 1. CSP script-src 'self' forbids new Function / unsafe-eval;
+    // 2. Isolating in a clean window prevents Monaco's async AMD loader (window.define)
+    //    from intercepting the UMD bundle or racing on globalThis.define.
     if (typeof window.mammoth === 'undefined') {
-      try {
-        const scriptResp = await fetch('vendor/mammoth.min.js');
-        const code = await scriptResp.text();
-        // Shadow AMD/CommonJS globals so UMD sets window.mammoth
-        const exec = new Function('define', 'module', 'exports', code);
-        exec(undefined, undefined, undefined);
-      } catch (e) {
-        throw new Error('Failed to load mammoth.js: ' + e.message);
-      }
-      if (typeof window.mammoth === 'undefined') {
-        throw new Error('mammoth.js loaded but global not initialized');
-      }
+      await new Promise((resolve, reject) => {
+        const loaderFrame = document.createElement('iframe');
+        loaderFrame.style.cssText = 'position:fixed;left:-9999px;width:0;height:0;border:0;visibility:hidden;';
+        loaderFrame.setAttribute('aria-hidden', 'true');
+        loaderFrame.srcdoc = '<!doctype html><html><head><script src="/vendor/mammoth.min.js"><' + '/script></head><body></body></html>';
+        loaderFrame.onload = () => {
+          const fw = /** @type {any} */ (loaderFrame.contentWindow);
+          const lib = fw && fw.mammoth;
+          const FrameUint8 = fw && fw.Uint8Array;
+          if (lib) {
+            const origConvert = lib.convertToHtml.bind(lib);
+            /** @type {any} */ (window).mammoth = {
+              ...lib,
+              convertToHtml: (input, opts) => {
+                if (input && input.arrayBuffer && FrameUint8) {
+                  const copy = new FrameUint8(new Uint8Array(input.arrayBuffer)).buffer;
+                  return origConvert({ ...input, arrayBuffer: copy }, opts);
+                }
+                return origConvert(input, opts);
+              },
+            };
+            resolve(undefined);
+          } else {
+            loaderFrame.remove();
+            reject(new Error('mammoth.js loaded but global not initialized'));
+          }
+        };
+        loaderFrame.onerror = () => {
+          loaderFrame.remove();
+          reject(new Error('Failed to load mammoth.js'));
+        };
+        document.body.appendChild(loaderFrame);
+      });
     }
     const result = await window.mammoth.convertToHtml(
       { arrayBuffer },

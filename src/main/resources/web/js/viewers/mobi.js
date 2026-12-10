@@ -23,7 +23,7 @@ import { escapeHtml, parseZipEntries } from './shared.js';
 import { mountReader } from './readerChrome.js';
 import { renderEpubBuffer, resetBookBlobUrls, sanitizeInlineStyles } from './epub.js';
 import { reMint } from '../nfTicket.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { t } from '../i18n.js';
 
 /** 单书解压文本闸（字节；PalmDOC 头 textLength 预判 + 实际字节双检）。 */
@@ -328,7 +328,8 @@ async function viewMobi(pane, ctx) {
   let buffer;
   try {
     try {
-      buffer = await fetchBytes(await nfViewerUrl({ absPath, objectUrl, pane, size }));
+      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+      buffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
     } catch (err) {
       if (retried || !absPath || objectUrl) throw err;
       retried = true;

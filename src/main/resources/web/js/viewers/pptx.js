@@ -46,7 +46,7 @@
 
 import { escapeHtml, formatSize, ZIP_BUDGET } from './shared.js';
 import { mintTickets, ticketUrl } from '../nfTicket.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
 import pdfViewer from './pdf.js';
 
@@ -201,8 +201,9 @@ function stageShellHtml() {
  *  canvas-pptx-convert 批：首行升级为作者令原话「此环境无预览能力」——终态降级
  *  必须显式说人话＋给下载，不许裸失败。 */
 function renderDownloadFallback(pane, { absPath, fileName, size, objectUrl }, reason) {
+  pane.classList.add('scrollable', 'canvas-viewer-safe-top');
   pane.innerHTML = `
-    <div class="canvas-md-viewer" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--ds-space-3);color:var(--color-text-muted);">
+    <div class="canvas-md-viewer" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;box-sizing:border-box;gap:var(--ds-space-3);color:var(--color-text-muted);">
       <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.4">
         <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
       </svg>
@@ -443,18 +444,22 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl }, 
 
   let buf;
   try {
-    // M2 账本接缝（imgdoor #542 推广批）：票据腿经 nfViewerUrl——账本命中 = blob URL
-    // 直开（第二次打开零取数），未命中走既有票据链并入账。下载锚腿（renderDownloadFallback）
-    // 保持票据 URL 原样（下载语义不经账本）。
-    // #815 收口批：onProgress 透传（nfViewerUrl → nfViewerSource → fetchBlobWithProgress），
-    // 大件取数全程有进度读数，不再黑盒等待。
-    const url = await nfViewerUrl({ absPath, objectUrl, pane, onProgress });
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
+    // 直接取 Blob（needUrl: false）并在本端读出独立 ArrayBuffer 副本，
+    // 规避 `blob:` URL 在 CSP `connect-src` / WebKit 下 fetch 报 `Load failed`；
+    // objectUrl 腿（附件预览）走 fetch(src.url)。
+    const src = await nfViewerSource({ absPath, objectUrl, pane, onProgress, needUrl: false });
+    if (src.blob) {
+      buf = await src.blob.arrayBuffer();
+    } else if (src.url) {
+      const resp = await fetch(src.url);
+      if (!resp.ok) {
+        const detail = await resp.text().catch(() => '');
+        throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
+      }
+      buf = await resp.arrayBuffer();
+    } else {
+      throw new Error('No source URL or blob available');
     }
-    buf = await resp.arrayBuffer();
   } catch (e) {
     if (!pane.isConnected) return;
     diag.gateDecision = 'fetch-failed';
