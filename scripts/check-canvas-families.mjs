@@ -103,6 +103,8 @@ const FAMILIES = [
   { family: 'takeover-keyboard', to: 'shared-glass-round' },
   { family: 'takeover-finish', to: 'shared-glass-round' },
   { family: 'bot-fab-btn', to: 'companion' },
+  { family: 'nf-pptx-slides-fab', to: 'shared-glass-round' },
+  { family: 'nf-office-toolbox-fab', to: 'shared-glass-round' },
 ];
 
 // ── 态层**未覆盖**族（本批实测：既不在三份共享态层文件的状态选择器里、族内也
@@ -209,7 +211,7 @@ const listMatch = /const REGISTERED_FAMILIES = \[([\s\S]*?)\];/.exec(gateSrc);
 if (!listMatch) { console.error('check-canvas-families: 取不到 check-canvas-buttons.mjs 的族名单'); process.exit(2); }
 const gateFamilies = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 const mine = FAMILIES.map((f) => f.family);
-if (gateFamilies.length !== 34) failures.push(`族名单不是 34 个（实测 ${gateFamilies.length}）`);
+if (gateFamilies.length !== 36) failures.push(`族名单不是 36 个（实测 ${gateFamilies.length}）`);
 for (const f of gateFamilies) if (!mine.includes(f)) failures.push(`族 ${f} 在本台账里没有归宿`);
 for (const f of mine) if (!gateFamilies.includes(f)) failures.push(`本台账多出未登记族 ${f}`);
 if (new Set(mine).size !== mine.length) failures.push('本台账存在重复族名');

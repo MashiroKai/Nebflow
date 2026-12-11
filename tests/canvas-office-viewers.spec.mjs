@@ -348,7 +348,7 @@ console.log('\n== ① pptx：renderer 资产腿＋渲染出片（mock 档：vend
   await h.ctx.close();
 }
 
-console.log('\n== ①-C pptx 翻页（pane 滚动换页：滚动自由度 + 产物帧随动 + 面板区截图变化） ==');
+console.log('\n== ①-C pptx 单页翻页（Prev/Next + 页码 + 键盘翻页 + Contain 适配 + 无左下角 .canvas-zoom-bar） ==');
 {
   const h = await boot(browser);
   await openPath(h.page, PPTX_FIXTURE);
@@ -360,23 +360,22 @@ console.log('\n== ①-C pptx 翻页（pane 滚动换页：滚动自由度 + 产�
     const f = document.querySelector('.canvas-tab-pane.active iframe[sandbox=""]');
     return !!f && f.getBoundingClientRect().height > 100;
   }, { timeout: 10000 });
+  const zoomBarCount = await h.page.locator('.canvas-tab-pane.active .canvas-zoom-bar').count();
+  ok('无左下角 .canvas-zoom-bar 遮挡按钮', zoomBarCount === 0, `zoomBarCount=${zoomBarCount}`);
   const paneEl = h.page.locator('.canvas-tab-pane.active');
+  const pageText1 = await h.page.locator('.canvas-tab-pane.active .nf-pptx-page-info').textContent();
+  ok('初始页码为 1 / N', /^\s*1\s*\/\s*\d+\s*$/.test(pageText1 || ''), `pageText=${pageText1}`);
   const shotA = await paneEl.screenshot();
-  // 翻页 = pane 自滚（.canvas-tab-pane.scrollable 是滚动容器，split.css:1012）滚到底＝末页
-  const scrollInfo = await h.page.evaluate(() => {
-    const pane = document.querySelector('.canvas-tab-pane.active');
-    const before = pane.scrollTop;
-    pane.scrollTop = pane.scrollHeight;
-    return { before, after: pane.scrollTop, scrollHeight: pane.scrollHeight };
-  });
-  ok('翻页自由度在（pane 可滚，内容高于视口）', scrollInfo.scrollHeight > 600 && scrollInfo.after > 0, JSON.stringify(scrollInfo));
-  const frameTop = await h.page.evaluate(() => {
-    const f = document.querySelector('.canvas-tab-pane.active iframe[sandbox=""]');
-    return Math.round(f.getBoundingClientRect().top);
-  });
-  ok('滚动后产物帧随动（首屏已滚出视口）', frameTop < 0, `frameTop=${frameTop}`);
+  await h.page.locator('.canvas-tab-pane.active .nf-pptx-next').click();
+  await h.page.waitForTimeout(150);
+  const pageText2 = await h.page.locator('.canvas-tab-pane.active .nf-pptx-page-info').textContent();
+  ok('点击下一页后页码变为 2 / N', /^\s*2\s*\/\s*\d+\s*$/.test(pageText2 || ''), `pageText=${pageText2}`);
   const shotB = await paneEl.screenshot();
-  ok('翻页换内容（滚动前后面板区截图不同）', !shotA.equals(shotB), `bytesA=${shotA.length}`);
+  ok('翻页换内容（翻页前后面板区截图不同）', !shotA.equals(shotB), `bytesA=${shotA.length}`);
+  await h.page.keyboard.press('ArrowLeft');
+  await h.page.waitForTimeout(150);
+  const pageText3 = await h.page.locator('.canvas-tab-pane.active .nf-pptx-page-info').textContent();
+  ok('键盘 ArrowLeft 回到第 1 页', /^\s*1\s*\/\s*\d+\s*$/.test(pageText3 || ''), `pageText=${pageText3}`);
   await shot(h.page, 'mock-pptx-paged.png');
   if (h.errors.length) console.log(`  [warn] pageerror: ${h.errors.join(' | ').slice(0, 200)}`);
   await h.ctx.close();

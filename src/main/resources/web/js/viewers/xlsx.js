@@ -6,6 +6,8 @@ import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNoti
 import { reMint } from '../nfTicket.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
+import { tryOnlyOfficeEditor, disposeOnlyOffice, openOnlyOfficeSetupGuide, getOnlyOfficeStatus } from './onlyoffice.js';
+import { mountOfficeToolbox } from './officeToolbox.js';
 
 /** XLSX viewer — fetch binary, parse with SheetJS, render first sheet as table
  *
@@ -16,9 +18,39 @@ import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
  *  canvas-office-render-fix 批（2026-10-06）：取件失败的自愈与 image.js/video.js
  *  **同构**（T3/T4 纪律）——票据腿取件失败 ⇒ 恰好一次 reMint 重取票＋重试；第二败
  *  即定局，落既有错误面板。blob 腿无可刷新的凭据 ⇒ 不重试（image.js 同守卫）。 */
-async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
+async function viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview = false }) {
+  disposeOnlyOffice(pane);
   pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading spreadsheet...</div>`;
   revokePaneBlobUrls(pane);
+  let ooStatus = null;
+  if (absPath && !objectUrl && !readOnly) {
+    if (!forcePreview) {
+      const attachOnlyOfficeToolbox = (ooRes) => {
+        const tb = mountOfficeToolbox(pane, {
+          fileType: 'xlsx',
+          mode: 'onlyoffice',
+          ooStatus: ooRes.status,
+          hasOnlyOfficeSupport: true,
+          onlyoffice: {
+            isDirty: ooRes.controller?.isDirty?.() || false,
+            onSave: () => ooRes.controller?.triggerSave?.(),
+            onSwitchToPreview: () => void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true }),
+            onReconnect: () => void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false }),
+          },
+        });
+        ooRes.controller?.setToolbox?.(tb);
+      };
+      const oo = await tryOnlyOfficeEditor(pane, { absPath, fileName, size, objectUrl, readOnly, onRemount: attachOnlyOfficeToolbox });
+      if (!pane.isConnected) return;
+      if (oo.mounted) {
+        attachOnlyOfficeToolbox(oo);
+        return;
+      }
+      ooStatus = oo.status || null;
+    } else {
+      ooStatus = await getOnlyOfficeStatus(false);
+    }
+  }
   let fallback = false;
   if (absPath && !objectUrl) {
     try {
@@ -87,12 +119,30 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
         <div class="xlsx-sheet-content">${html}</div>
       </div>`;
     pane.classList.add('scrollable', 'canvas-viewer-safe-top');
+    mountOfficeToolbox(pane, {
+      fileType: 'xlsx',
+      mode: 'preview',
+      ooStatus,
+      hasOnlyOfficeSupport: Boolean(absPath && !objectUrl && !readOnly),
+      onSwitchToOnlyOffice: () => {
+        if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false });
+      },
+      onReloadPreview: () => {
+        if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true });
+      },
+    });
     if (fallback) {
       publishCanvasNotice({
         kind: 'viewer-fallback',
         tone: 'info',
         title: 'PDF preview unavailable; showing simplified spreadsheet view.',
         paneEl: pane,
+        actions: ooStatus ? [{
+          label: '启用 OnlyOffice 编辑',
+          onClick: () => openOnlyOfficeSetupGuide(ooStatus, () => {
+            if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly });
+          }),
+        }] : undefined,
       });
     }
     // Wire sheet tabs
@@ -123,4 +173,5 @@ export default {
   binary: true,
   priority: 0,
   render: viewXlsx,
+  dispose: disposeOnlyOffice,
 };

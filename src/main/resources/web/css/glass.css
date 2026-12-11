@@ -692,6 +692,8 @@ html[data-theme="light"] {
 .takeover-pan,
 .takeover-keyboard,
 .takeover-finish,
+.nf-pptx-slides-fab,
+.nf-office-toolbox-fab,
 :is(.ask-fab, .ask-fab-base),
 #canvas-head-close,
 .proj-create-fab,
@@ -764,6 +766,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-pan:hover,
   .takeover-keyboard:hover,
   .takeover-finish:hover,
+  .nf-pptx-slides-fab:hover,
+  .nf-office-toolbox-fab:hover,
   :is(.ask-fab, .ask-fab-base):hover,
   #canvas-head-close:hover,
   .proj-create-fab:hover,
@@ -789,6 +793,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:active,
 .takeover-keyboard:active,
 .takeover-finish:active,
+.nf-pptx-slides-fab:active,
+.nf-office-toolbox-fab:active,
 :is(.ask-fab, .ask-fab-base):active,
 #canvas-head-close:active,
 .proj-create-fab:active,
@@ -806,7 +812,9 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
    primary 字；#deck-fab 已并入 .stand-fab-pill-btn[aria-pressed="true"]） */
 .canvas-ref-select.active,
 .takeover-pan.active,
-.takeover-keyboard.active {
+.takeover-keyboard.active,
+.nf-pptx-slides-fab.active,
+.nf-office-toolbox-fab.active {
   color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
   background: var(--nf-glass-input-bg);
@@ -821,6 +829,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:disabled,
 .takeover-keyboard:disabled,
 .takeover-finish:disabled,
+.nf-pptx-slides-fab:disabled,
+.nf-office-toolbox-fab:disabled,
 :is(.ask-fab, .ask-fab-base):disabled,
 #canvas-head-close:disabled,
 .proj-create-fab:disabled,
@@ -841,6 +851,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-pan:disabled:hover,
   .takeover-keyboard:disabled:hover,
   .takeover-finish:disabled:hover,
+  .nf-pptx-slides-fab:disabled:hover,
+  .nf-office-toolbox-fab:disabled:hover,
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #canvas-head-close:disabled:hover,
   .proj-create-fab:disabled:hover,
@@ -864,6 +876,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:focus-visible,
 .takeover-keyboard:focus-visible,
 .takeover-finish:focus-visible,
+.nf-pptx-slides-fab:focus-visible,
+.nf-office-toolbox-fab:focus-visible,
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #canvas-head-close:focus-visible,
 .proj-create-fab:focus-visible,
@@ -1103,7 +1117,9 @@ body.mobile-layer .stand-fab-pill-btn {
 .canvas-button.takeover-zoom,
 .canvas-button.takeover-pan,
 .canvas-button.takeover-keyboard,
-.canvas-button.takeover-finish {
+.canvas-button.takeover-finish,
+.canvas-button.nf-pptx-slides-fab,
+.canvas-button.nf-office-toolbox-fab {
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);
 }
