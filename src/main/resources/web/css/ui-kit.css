@@ -123,6 +123,7 @@ body.mobile-layer .ui-pill-group--compact {
 }
 
 .ui-pill-btn,
+.ui-pill-group > .ui-pill-btn,
 .ui-pill-group > .ui-btn {
   position: relative;
   overflow: visible;
