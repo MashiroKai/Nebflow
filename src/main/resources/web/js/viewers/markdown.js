@@ -1607,6 +1607,12 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
+  try {
+    pane.dispatchEvent(new CustomEvent('nf-md-rendered', {
+      bubbles: true,
+      detail: { pane, mdHost },
+    }));
+  } catch { /* noop */ }
   // 关闭/重渲染时立即释放上一代远端 pointer Blob，严格零落盘且无旧 hash URL 复用。
   const oldPointerUrls = /** @type {any} */ (pane)._remotePointerObjectUrls;
   if (oldPointerUrls) for (const url of oldPointerUrls) URL.revokeObjectURL(url);

@@ -193,8 +193,17 @@ function ensureAnchor() {
   return btn;
 }
 
+/** Optional unified selection toolbar handler registered by canvasNotes.js. */
+let externalToolbarHandler = null;
+export function setSelectionToolbarHandler(handler) {
+  externalToolbarHandler = handler || null;
+}
+
 function hideAnchor() {
   if (anchorEl) anchorEl.hidden = true;
+  if (externalToolbarHandler && typeof externalToolbarHandler.hide === 'function') {
+    externalToolbarHandler.hide();
+  }
   currentSelection = null;
 }
 
@@ -259,6 +268,12 @@ function canvasSafeBounds(paneEl) {
 
 function placeAnchor(sel) {
   if (!sel || !sel.rect) { hideAnchor(); return; }
+  if (externalToolbarHandler && typeof externalToolbarHandler.show === 'function') {
+    if (anchorEl) anchorEl.hidden = true;
+    externalToolbarHandler.show(sel, canvasSafeBounds(sel.paneEl));
+    currentSelection = sel;
+    return;
+  }
   const btn = ensureAnchor();
   btn.hidden = false;
   const w = btn.offsetWidth || 40;
@@ -292,7 +307,7 @@ function placeAnchor(sel) {
 function isIgnoredTarget(node) {
   const el = node && node.nodeType === 1 ? /** @type {Element} */ (node) : node?.parentElement;
   if (!el) return true;
-  if (el.closest('input, textarea, select, [contenteditable="true"], .ask-dock, .note-dock, .document-term-card, .canvas-selection-ask-btn')) {
+  if (el.closest('input, textarea, select, [contenteditable="true"], .ask-dock, .note-dock, .document-term-card, .canvas-selection-ask-btn, .cn-sel-toolbar, .cn-note-composer, .cn-notes-popover')) {
     return true;
   }
   return false;
@@ -636,4 +651,31 @@ export function initCanvasSelectionAsk() {
     hideAnchor();
   });
   window.addEventListener('message', handleIframeMessage);
+}
+
+export { canvasSafeBounds };
+
+export async function explainSelection(sel) {
+  if (sel && sel.text) currentSelection = sel;
+  await onAnchorClick();
+}
+
+export async function createTermFromSelection(sel) {
+  const target = sel || currentSelection || readDomSelection() || pdfSnapshot;
+  if (!target || !String(target.text || '').trim()) return false;
+  const virtualAnchor = createVirtualAnchor(target.rect || { left: 120, top: 120, right: 200, bottom: 140, width: 80, height: 20 });
+  const title = previewTitle(target.text);
+  const followUp = () => openFollowUp(target);
+  const followUpLabel = tt('追问', 'Ask follow-up');
+  await showTermTipCustom(virtualAnchor, {
+    title,
+    content: tt('正在收录词条…', 'Adding glossary term…'),
+    followUp,
+    followUpLabel,
+  });
+  await autoCreateTermIfEligible(
+    { sel: target, virtualAnchor, title, followUp, followUpLabel },
+    ''
+  );
+  return true;
 }

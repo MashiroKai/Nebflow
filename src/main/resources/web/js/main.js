@@ -5097,6 +5097,7 @@ onMessage('authoritativeFileReverted', (msg) => {
 // --- /ask command ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
 import { canvasSelectionExplainFrame, initCanvasSelectionAsk } from './canvasSelectionAsk.js';
+import { initCanvasNotes } from './canvasNotes.js';
 // 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。
 onMessage('selectionExplain', (msg) => { selectionExplainFrame('selectionExplain', msg); canvasSelectionExplainFrame('selectionExplain', msg); });
 onMessage('selectionExplainError', (msg) => { selectionExplainFrame('selectionExplainError', msg); canvasSelectionExplainFrame('selectionExplainError', msg); });
@@ -5809,6 +5810,7 @@ import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
 import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initCanvasSelectionAsk(); // Canvas 文档划词 / 多选 Ask + 解释后自动创建词条
+initCanvasNotes(); // Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
 initColResizers({
   onToggleSidebar: toggleSideBar,
