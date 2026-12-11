@@ -96,9 +96,7 @@
 /* 毛玻璃的 hover 档（只提不透，不改形态/不改模糊——形态只有一种） */
 @media (hover: hover) {
   .nf-glass:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    background: var(--nf-glass-input-bg);
+  background: var(--nf-glass-input-bg);
   }
 }
 
@@ -959,7 +957,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .ui-close-btn.ui-close-btn:hover {
     background: transparent;
     border-color: transparent;
-    border-radius: var(--ds-radius-pill);
     color: var(--ds-text);
     transform: scale(1.12);
   }

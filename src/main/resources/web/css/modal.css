@@ -1434,11 +1434,11 @@ body.canvas-open .nebflow-toast-stack {
 }
 .mp-role-head-toggle {
   cursor: pointer;
+  border-radius: var(--ds-radius-chip);
   user-select: none;
 }
 .mp-role-head-toggle:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--color-frame-hover); }
+  background: var(--color-frame-hover); }
 .mp-role-name {
   font: 600 var(--ds-fs-body) -apple-system, sans-serif;
   color: var(--color-text);

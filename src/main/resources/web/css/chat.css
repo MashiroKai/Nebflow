@@ -4537,9 +4537,7 @@ body.mobile-layer #notification-banner .notif-item {
 }
 @media (hover: hover) {
   .error-restart-btn:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    background: rgb(var(--amber) / 0.12);
+  background: rgb(var(--amber) / 0.12);
   }
 }
 
@@ -4560,9 +4558,7 @@ body.mobile-layer #notification-banner .notif-item {
 }
 @media (hover: hover) {
   .error-wait-btn:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    background: var(--color-frame-hover, rgba(128, 128, 128, 0.12));
+  background: var(--color-frame-hover, rgba(128, 128, 128, 0.12));
     color: var(--color-text);
   }
 }
@@ -4707,8 +4703,7 @@ body.mobile-layer #notification-banner .notif-item {
 .wsp-row:last-child { border-bottom: none; }
 .wsp-row.wsp-dir:hover,
 .wsp-row.wsp-file:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--color-frame-hover); }
+  background: var(--color-frame-hover); }
 .wsp-row.wsp-file.is-selected {
   border-radius: var(--ds-radius-chip);
   background: rgb(var(--sapphire) / 0.14);
@@ -4969,8 +4964,6 @@ body.mobile-layer #notification-banner .notif-item {
 }
 .wsp-clear .st-ic { color: var(--status-error-icon); }
 .wsp-clear:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
   background: rgba(220, 60, 60, 0.08) !important;
   border-color: rgba(220, 60, 60, 0.5) !important;
   box-shadow:

@@ -44,6 +44,7 @@
 }
 .nf-fc-row {
   display: flex;
+  border-radius: var(--ds-radius-chip);
   align-items: center;
   gap: var(--ds-space-2);
   padding: var(--ds-space-1h) var(--ds-space-2);
@@ -53,8 +54,6 @@
   min-width: 0;
 }
 .nf-fc-row:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
   background: var(--ds-row-hover);
 }
 .nf-fc-row::marker,
@@ -708,14 +707,12 @@ span.nf-rcpt-note { cursor: default; }
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); color: var(--ds-warn-icon); background: var(--nf-dv-warn-bg); border-color: var(--nf-dv-warn-border); }
 @media (hover: hover) { .nf-ar-retry:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--nf-dv-warn-bg-strong); } }
+  background: var(--nf-dv-warn-bg-strong); } }
 .nf-ar-dismiss {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); color: var(--color-text-muted); background: transparent; border-color: var(--color-border); }
 @media (hover: hover) { .nf-ar-dismiss:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); color: var(--color-text); background: var(--color-surface); } }
+  color: var(--color-text); background: var(--color-surface); } }
 
 /* ══ 共享差异组件（js/diffView/，2026-11-19 迁移批）═════════════════════════
    作者裁定 2026-11-18「手机diff 按推荐」：两个差异面（delegate diff =

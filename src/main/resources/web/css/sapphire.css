@@ -654,10 +654,7 @@
    （token 未新造，只是语义从「常态」降为「链路不可用」）；
    cursor: not-allowed ⇒ 与「禁用」同相，但语义是**链路不可用**（真复现读数见本批
    报告 §③：MockWS onclose 真断开后取 computed style，非「改 CSS 声称」）。 */
-:is(#dropbox-send-btn, .cfg-btn.fm-send-btn, button.fm-verify-send, button.fm-send-chip).disconnected,
-:is(#dropbox-send-btn, .cfg-btn.fm-send-btn, button.fm-verify-send, button.fm-send-chip).disconnected:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
+:is(#dropbox-send-btn, .cfg-btn.fm-send-btn, button.fm-verify-send, button.fm-send-chip).disconnected {
   background: var(--glass-send-bg-active);
   border-color: var(--glass-send-border-active);
   color: var(--color-text-muted);
@@ -803,8 +800,7 @@ button.glass-control.fm-login-btn:disabled {
    gap，几何/材质全部来自本文件 ⇒ 面板键与面板侧四枚 `.fm-login-btn` 逐值同形。
    注：2026-09-16 11:55 回退后本族**入口**已不在活动条槽位，而在面板侧
    `.fm-login-btn` —— 故此处「同形」的对照面 = 主键块，不再含活动条方键。） */
-.login-modal-btn.login-modal-btn-secondary,
-.login-modal-btn.login-modal-btn-secondary:hover {
+.login-modal-btn.login-modal-btn-secondary {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   background: var(--glass-control-bg);
@@ -814,8 +810,7 @@ button.glass-control.fm-login-btn:disabled {
 }
 @media (hover: hover) {
   .login-modal-btn.login-modal-btn-secondary:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--glass-control-bg-hover); }
+  background: var(--glass-control-bg-hover); }
 }
 
 .login-modal-btn.login-modal-btn-secondary:active {
@@ -1234,9 +1229,7 @@ button.glass-control.fm-login-btn:disabled {
 @media (hover: hover) {
   /* 同幽灵族口径（扁平化批 2026-11-05）：hover/active 双主题同构，不再按主题分叉。 */
   .fm-attach-btn:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    color: var(--btn-ghost-ink-hover);
+  color: var(--btn-ghost-ink-hover);
     border-color: var(--btn-secondary-stroke-hover);
     background: var(--btn-secondary-fill-hover);
   }
