@@ -1,177 +1,361 @@
-// viewers/xlsx.js — XLSX viewer (SheetJS, lazily loaded, multi-sheet tabs).
-// Migrated verbatim from fileViewers.js (viewXlsx).
-
-import { escapeHtml } from './shared.js';
-import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNotify.js';
+// xlsx.js — Excel (.xlsx) Stand 原生表格网格 + 公式/筛选条 + 双击原地编辑 + OOXML 轻量写回
 import { reMint } from '../nfTicket.js';
+import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
-import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
-import { tryOnlyOfficeEditor, disposeOnlyOffice, openOnlyOfficeSetupGuide, getOnlyOfficeStatus } from './onlyoffice.js';
-import { mountOfficeToolbox } from './officeToolbox.js';
+import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
 
-/** XLSX viewer — fetch binary, parse with SheetJS, render first sheet as table
- *
- *  `objectUrl` = 附件预览腿（attachmentPreview.js）：整件字节已由应用内鉴权路由取回，
- *  blob: URL 直接交给 SheetJS（fetch 后 `arrayBuffer()`），无本机路径 ⇒ 不触票据链。
- *  与 `pdf.js` / `image.js` 的 `objectUrl` 腿**同构**（同一模式，非第二套取字节路）。
- *
- *  canvas-office-render-fix 批（2026-10-06）：取件失败的自愈与 image.js/video.js
- *  **同构**（T3/T4 纪律）——票据腿取件失败 ⇒ 恰好一次 reMint 重取票＋重试；第二败
- *  即定局，落既有错误面板。blob 腿无可刷新的凭据 ⇒ 不重试（image.js 同守卫）。 */
-async function viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview = false }) {
-  disposeOnlyOffice(pane);
-  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading spreadsheet...</div>`;
-  revokePaneBlobUrls(pane);
-  let ooStatus = null;
-  if (absPath && !objectUrl && !readOnly) {
-    if (!forcePreview) {
-      const attachOnlyOfficeToolbox = (ooRes) => {
-        const tb = mountOfficeToolbox(pane, {
-          fileType: 'xlsx',
-          mode: 'onlyoffice',
-          ooStatus: ooRes.status,
-          hasOnlyOfficeSupport: true,
-          onlyoffice: {
-            isDirty: ooRes.controller?.isDirty?.() || false,
-            onSave: () => ooRes.controller?.triggerSave?.(),
-            onSwitchToPreview: () => void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true }),
-            onReconnect: () => void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false }),
-          },
-        });
-        ooRes.controller?.setToolbox?.(tb);
-      };
-      const oo = await tryOnlyOfficeEditor(pane, { absPath, fileName, size, objectUrl, readOnly, onRemount: attachOnlyOfficeToolbox });
-      if (!pane.isConnected) return;
-      if (oo.mounted) {
-        attachOnlyOfficeToolbox(oo);
-        return;
+function ensureXlsxLoaded() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/xlsx.full.min.js';
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Excel 解析组件加载失败'));
+    document.head.appendChild(s);
+  });
+}
+
+function colLetters(c) {
+  let s = '';
+  let n = c + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+export async function viewXlsx(pane, ctx) {
+  const { absPath, fileName, objectUrl, readOnly } = ctx;
+  pane.innerHTML = '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Excel 表格中…</div>';
+
+  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+  if (absPath && !objectUrl && blob.size === 0) {
+    await reMint(absPath);
+    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
+  }
+  const buf = await blob.arrayBuffer();
+  await ensureXlsxLoaded();
+
+  const wb = window.XLSX.read(new Uint8Array(buf), { type: 'array' });
+  const sheetNames = wb.SheetNames || [];
+  const sheets = sheetNames.map((name) => {
+    const ws = wb.Sheets[name];
+    const rawRows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    const maxCols = Math.max(
+      1,
+      rawRows.reduce((m, r) => Math.max(m, Array.isArray(r) ? r.length : 0), 0)
+    );
+    const rows = rawRows.length
+      ? rawRows.map((r) => {
+          const arr = Array.isArray(r) ? r.slice() : [];
+          while (arr.length < maxCols) arr.push('');
+          return arr;
+        })
+      : [new Array(maxCols).fill('')];
+    return { name, rows, cols: maxCols };
+  });
+
+  if (!sheets.length) {
+    sheets.push({ name: 'Sheet1', rows: [['']], cols: 1 });
+  }
+
+  const extLower = String(fileName || absPath || '').toLowerCase();
+  const canEdit = !readOnly && !!absPath && (extLower.endsWith('.xlsx') || extLower.endsWith('.xlsm'));
+
+  const shell = createOfficeShell(pane, {
+    fmt: 'xlsx',
+    badge: 'XLSX',
+    badgeClass: 'badge-xlsx',
+    fileName: fileName || 'workbook.xlsx',
+    absPath,
+    readOnly: !canEdit,
+    onRefresh: () => viewXlsx(pane, ctx)
+  });
+
+  const workspace = document.createElement('div');
+  workspace.className = 'excel-workspace';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'excel-toolbar nf-glass';
+  toolbar.innerHTML = `
+    <div class="excel-formula-wrap">
+      <span class="excel-cell-ref">A1</span>
+      <input class="excel-formula-input" type="text" aria-label="单元格内容" ${canEdit ? '' : 'readonly'} />
+    </div>
+    <div class="ui-seg-bar" role="tablist" aria-label="表格筛选"></div>
+  `;
+  const segBar = toolbar.querySelector('.ui-seg-bar');
+  [
+    { mode: 'all', label: '全部', selected: true },
+    { mode: 'nonempty', label: '非空行', selected: false }
+  ].forEach((opt) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ui-seg-item' + (opt.selected ? ' is-selected' : '');
+    b.dataset.excelFilter = opt.mode;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', opt.selected ? 'true' : 'false');
+    b.textContent = opt.label;
+    segBar.appendChild(b);
+  });
+
+  const gridScroll = document.createElement('div');
+  gridScroll.className = 'excel-grid-scroll';
+  const table = document.createElement('table');
+  table.className = 'excel-table';
+  gridScroll.appendChild(table);
+
+  const sheetsBar = document.createElement('div');
+  sheetsBar.className = 'excel-sheets-bar';
+
+  workspace.append(toolbar, gridScroll, sheetsBar);
+  shell.mainEl.appendChild(workspace);
+
+  const cellRefEl = toolbar.querySelector('.excel-cell-ref');
+  const formulaInput = toolbar.querySelector('.excel-formula-input');
+  const filterBtns = toolbar.querySelectorAll('[data-excel-filter]');
+
+  let activeSheet = 0;
+  let filterMode = 'all';
+  let selected = { r: 0, c: 0 };
+  const pendingEdits = new Map();
+
+  function recordEdit(sheetIndex, row, col, rawVal) {
+    const trimmed = String(rawVal ?? '').trim();
+    const isNumber = trimmed !== '' && !Number.isNaN(Number(trimmed)) && Number.isFinite(Number(trimmed));
+    const stored = isNumber ? Number(trimmed) : String(rawVal ?? '');
+    sheets[sheetIndex].rows[row][col] = stored;
+    pendingEdits.set(`${sheetIndex}:${row}:${col}`, {
+      sheetIndex,
+      row,
+      col,
+      value: String(rawVal ?? ''),
+      isNumber
+    });
+    shell.setDirty(true);
+    updateFab();
+  }
+
+  function render() {
+    const sheet = sheets[activeSheet];
+    const cols = sheet.cols;
+
+    const visibleRows = [];
+    sheet.rows.forEach((row, rIdx) => {
+      if (rIdx === 0 || filterMode === 'all') {
+        visibleRows.push(rIdx);
+      } else if (row.some((v) => String(v ?? '').trim() !== '')) {
+        visibleRows.push(rIdx);
       }
-      ooStatus = oo.status || null;
+    });
+
+    let html = '<thead><tr><th style="width:42px">#</th>';
+    for (let c = 0; c < cols; c++) html += `<th>${colLetters(c)}</th>`;
+    html += '</tr></thead><tbody>';
+
+    visibleRows.forEach((rIdx) => {
+      const row = sheet.rows[rIdx];
+      const isHeader = rIdx === 0;
+      html += `<tr class="${isHeader ? 'is-header-row' : ''}" data-r="${rIdx}">`;
+      html += `<td class="excel-row-num">${rIdx + 1}</td>`;
+      for (let cIdx = 0; cIdx < cols; cIdx++) {
+        const val = row[cIdx] ?? '';
+        const isSel = selected.r === rIdx && selected.c === cIdx;
+        const isNum = !isHeader && val !== '' && typeof val === 'number';
+        const display = isNum ? Number(val).toLocaleString('zh-CN') : escapeHtml(String(val));
+        html += `<td data-r="${rIdx}" data-c="${cIdx}" class="${isSel ? 'is-selected' : ''} ${isNum ? 'is-num' : ''}">${display}</td>`;
+      }
+      html += '</tr>';
+    });
+
+    html += '</tbody>';
+    table.innerHTML = html;
+
+    if (sheet.rows[selected.r] && sheet.rows[selected.r][selected.c] !== undefined) {
+      cellRefEl.textContent = `${colLetters(selected.c)}${selected.r + 1}`;
+      formulaInput.value = String(sheet.rows[selected.r][selected.c] ?? '');
     } else {
-      ooStatus = await getOnlyOfficeStatus(false);
+      cellRefEl.textContent = 'A1';
+      formulaInput.value = '';
     }
-  }
-  let fallback = false;
-  if (absPath && !objectUrl) {
-    try {
-      if (await tryOfficeConvert(pane, { absPath, fileName }, {})) return;
-    } catch (_) { /* conversion failure falls back to the frontend viewer */ }
-    if (!pane.isConnected) return;
-    fallback = true;
-  }
-  const fetchBytes = async (/** @type {string} */ url) => {
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
-    }
-    return resp.arrayBuffer();
-  };
-  let retried = false;
-  try {
-    let arrayBuffer;
-    try {
-      // 直接取 Blob（needUrl: false）并在本端读出 ArrayBuffer，
-      // 规避 `blob:` URL 在 CSP `connect-src` / WebKit 下 fetch 报 `Load failed`。
-      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-      arrayBuffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
-    } catch (err) {
-      if (retried || !absPath || objectUrl) throw err;
-      retried = true;
-      arrayBuffer = await fetchBytes(await reMint(absPath));
-    }
-    // Load SheetJS lazily (non-module script, attaches to window.XLSX)
-    if (typeof window.XLSX === 'undefined') {
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = '/vendor/xlsx.full.min.js';
-        s.onload = resolve;
-        s.onerror = () => reject(new Error('Failed to load SheetJS'));
-        document.head.appendChild(s);
+
+    table.querySelectorAll('td[data-r]').forEach((td) => {
+      td.addEventListener('click', () => {
+        selected = { r: Number(td.dataset.r), c: Number(td.dataset.c) };
+        table.querySelectorAll('td.is-selected').forEach((el) => el.classList.remove('is-selected'));
+        td.classList.add('is-selected');
+        cellRefEl.textContent = `${colLetters(selected.c)}${selected.r + 1}`;
+        formulaInput.value = String(sheet.rows[selected.r]?.[selected.c] ?? '');
       });
-    }
-    const wb = window.XLSX.read(arrayBuffer, { type: 'array' });
-    const sheetName = wb.SheetNames[0];
-    if (!sheetName) {
-      renderCanvasError(pane, {
-        kind: 'viewer-error',
-        tone: 'error',
-        title: 'Spreadsheet has no sheets.',
-        detail: absPath || fileName || '',
+      if (canEdit) {
+        td.addEventListener('dblclick', () => startInlineEdit(td));
+      }
+    });
+
+    sheetsBar.innerHTML = '';
+    sheets.forEach((s, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'excel-sheet-tab' + (idx === activeSheet ? ' is-active' : '');
+      btn.textContent = s.name;
+      btn.addEventListener('click', () => {
+        activeSheet = idx;
+        selected = { r: 0, c: 0 };
+        render();
       });
+      sheetsBar.appendChild(btn);
+    });
+  }
+
+  function startInlineEdit(td) {
+    if (!canEdit) return;
+    const r = Number(td.dataset.r);
+    const c = Number(td.dataset.c);
+    const sheet = sheets[activeSheet];
+    const orig = String(sheet.rows[r][c] ?? '');
+    const input = document.createElement('input');
+    input.className = 'excel-cell-editor';
+    input.value = orig;
+    td.innerHTML = '';
+    td.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const commit = () => {
+      if (finished) return;
+      finished = true;
+      if (input.value !== orig) {
+        recordEdit(activeSheet, r, c, input.value);
+      }
+      render();
+    };
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        input.blur();
+      } else if (e.key === 'Escape') {
+        finished = true;
+        render();
+      }
+    });
+  }
+
+  if (canEdit) {
+    formulaInput.addEventListener('change', () => {
+      const { r, c } = selected;
+      if (!sheets[activeSheet].rows[r]) return;
+      recordEdit(activeSheet, r, c, formulaInput.value);
+      render();
+    });
+  }
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filterMode = btn.dataset.excelFilter;
+      filterBtns.forEach((b) => {
+        const sel = b === btn;
+        b.classList.toggle('is-selected', sel);
+        b.setAttribute('aria-selected', sel ? 'true' : 'false');
+      });
+      render();
+    });
+  });
+
+  async function saveXlsx() {
+    if (!canEdit) return;
+    const edits = Array.from(pendingEdits.values());
+    if (!edits.length) {
+      shell.showToast('当前没有待保存的修改');
       return;
     }
-    // #303 C5-A4: record per-sheet dimensions for the reference anchor -
-    // the anchor of an xlsx tab is { sheet, cellRange } (active sheet's full
-    // table when there is no cell selection).
-    /** @type {{active:string, dims:Object<string,string>}} */
-    const xr = { active: sheetName, dims: {} };
-    wb.SheetNames.forEach(n => { xr.dims[n] = (wb.Sheets[n] && wb.Sheets[n]['!ref']) || ''; });
-    pane._xlsxRef = xr;
-    const sheet = wb.Sheets[sheetName];
-    const html = window.XLSX.utils.sheet_to_html(sheet, { editable: false });
-    const sheetTabs = wb.SheetNames.map((name, i) =>
-      `<button class="canvas-button xlsx-sheet-tab ${i === 0 ? 'active' : ''}" data-sheet="${escapeHtml(name)}">${escapeHtml(name)}</button>`
-    ).join('');
-    pane.innerHTML = `
-      <div class="canvas-xlsx-viewer">
-        <div class="xlsx-sheet-bar">${sheetTabs}</div>
-        <div class="xlsx-sheet-content">${html}</div>
-      </div>`;
-    pane.classList.add('scrollable', 'canvas-viewer-safe-top');
-    mountOfficeToolbox(pane, {
-      fileType: 'xlsx',
-      mode: 'preview',
-      ooStatus,
-      hasOnlyOfficeSupport: Boolean(absPath && !objectUrl && !readOnly),
-      onSwitchToOnlyOffice: () => {
-        if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false });
-      },
-      onReloadPreview: () => {
-        if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true });
-      },
-    });
-    if (fallback) {
-      publishCanvasNotice({
-        kind: 'viewer-fallback',
-        tone: 'info',
-        title: 'PDF preview unavailable; showing simplified spreadsheet view.',
-        paneEl: pane,
-        actions: ooStatus ? [{
-          label: '启用 OnlyOffice 编辑',
-          onClick: () => openOnlyOfficeSetupGuide(ooStatus, () => {
-            if (pane.isConnected) void viewXlsx(pane, { absPath, fileName, size, objectUrl, readOnly });
-          }),
-        }] : undefined,
+    try {
+      const resp = await fetch('/api/office/xlsx/save', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: absPath,
+          expectedMtimeMs: shell.getMtime() || undefined,
+          edits
+        })
       });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 409) {
+        shell.showConflictBanner(data?.currentMtimeMs || 0);
+        shell.showToast('外部文件已更新，请先选择重新加载或保留当前');
+        return;
+      }
+      if (!resp.ok) {
+        shell.showToast(data?.message || data?.error || '保存失败');
+        return;
+      }
+      pendingEdits.clear();
+      if (data?.mtimeMs) shell.setMtime(data.mtimeMs);
+      shell.setDirty(false);
+      updateFab();
+      shell.showToast('已保存表格修改');
+    } catch {
+      shell.showToast('保存请求失败');
     }
-    // Wire sheet tabs
-    pane.querySelectorAll('.xlsx-sheet-tab').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const name = btn.dataset.sheet;
-        const s2 = wb.Sheets[name];
-        const html2 = window.XLSX.utils.sheet_to_html(s2, { editable: false });
-        pane.querySelector('.xlsx-sheet-content').innerHTML = html2;
-        pane.querySelectorAll('.xlsx-sheet-tab').forEach(b => b.classList.toggle('active', b === btn));
-        xr.active = name;
-      });
-    });
-  } catch (err) {
-    renderCanvasError(pane, {
-      kind: 'viewer-error',
-      tone: 'error',
-      title: `Failed to render XLSX: ${err && err.message ? err.message : err}`,
-      detail: absPath || fileName || '',
-    });
+  }
+
+  function updateFab() {
+    if (!canEdit) {
+      shell.setFabItems([], []);
+      return;
+    }
+    shell.setFabItems(
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.addRow,
+          title: '新增行',
+          onClick: () => {
+            const sheet = sheets[activeSheet];
+            const newRowIdx = sheet.rows.length;
+            const newRow = new Array(sheet.cols).fill('');
+            sheet.rows.push(newRow);
+            selected = { r: newRowIdx, c: 0 };
+            recordEdit(activeSheet, newRowIdx, 0, '');
+            render();
+            shell.showToast('已新增一行，双击单元格可直接编辑');
+          }
+        }
+      ],
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.save,
+          title: '保存表格修改',
+          primary: pendingEdits.size > 0,
+          onClick: saveXlsx
+        }
+      ]
+    );
+  }
+
+  updateFab();
+
+  render();
+}
+
+export function disposeXlsx(pane) {
+  if (typeof pane?._officeShellCleanup === 'function') {
+    try { pane._officeShellCleanup(); } catch {}
+    pane._officeShellCleanup = null;
   }
 }
 
 export default {
   name: 'xlsx',
-  label: 'XLSX',
+  label: 'Excel 表格',
   extensions: ['.xls', '.xlsx', '.xlsm'],
   binary: true,
-  priority: 0,
+  priority: 100,
   render: viewXlsx,
-  dispose: disposeOnlyOffice,
+  dispose: disposeXlsx
 };

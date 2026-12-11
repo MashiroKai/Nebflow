@@ -1,196 +1,312 @@
-// viewers/docx.js — DOCX viewer (mammoth.js, lazily loaded).
-// Migrated verbatim from fileViewers.js (viewDocx).
-
-import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNotify.js';
+// docx.js — Word (.docx) 轻量纸面阅读 + 原位排版条 + OOXML 轻量写回
 import { reMint } from '../nfTicket.js';
+import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
-import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
-import { tryOnlyOfficeEditor, disposeOnlyOffice, openOnlyOfficeSetupGuide, getOnlyOfficeStatus } from './onlyoffice.js';
-import { mountOfficeToolbox } from './officeToolbox.js';
+import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
 
-/** DOCX viewer — fetch binary, convert to HTML via mammoth.js
- *
- *  `objectUrl` = 附件预览腿（attachmentPreview.js）：整件字节已由应用内鉴权路由取回，
- *  blob: URL 直接交给 mammoth（fetch 后 `arrayBuffer()`），无本机路径 ⇒ 不触票据链。
- *  与 `pdf.js` / `image.js` 的 `objectUrl` 腿**同构**（同一模式，非第二套取字节路）。
- *
- *  canvas-office-render-fix 批（2026-10-06）：取件失败的自愈与 image.js/video.js
- *  **同构**（T3/T4 纪律）——票据腿取件失败 ⇒ 恰好一次 reMint 重取票＋重试；第二败
- *  即定局，落既有错误面板。blob 腿无可刷新的凭据 ⇒ 不重试（image.js 同守卫）。 */
-async function viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview = false }) {
-  disposeOnlyOffice(pane);
-  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading document...</div>`;
-  if (!absPath && !objectUrl) {
-    renderCanvasError(pane, {
-      kind: 'viewer-error',
-      tone: 'error',
-      title: 'No file path provided for DOCX viewer.',
+let mammothFramePromise = null;
+function loadMammothInSandbox() {
+  if (mammothFramePromise) return mammothFramePromise;
+  mammothFramePromise = new Promise((resolve, reject) => {
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:0;height:0;border:0;visibility:hidden;';
+    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><script src="/vendor/mammoth.min.js"><\/script></head><body></body></html>';
+    iframe.onload = () => {
+      try {
+        const win = iframe.contentWindow;
+        if (win && win.mammoth) resolve(win);
+        else {
+          mammothFramePromise = null;
+          iframe.remove();
+          reject(new Error('Word 解析组件加载失败'));
+        }
+      } catch (e) {
+        mammothFramePromise = null;
+        iframe.remove();
+        reject(e);
+      }
+    };
+    iframe.onerror = () => {
+      mammothFramePromise = null;
+      iframe.remove();
+      reject(new Error('Word 解析组件加载失败'));
+    };
+    document.body.appendChild(iframe);
+  });
+  return mammothFramePromise;
+}
+
+function serializePaperToBlocks(paperEl) {
+  const blocks = [];
+
+  function collectRuns(node, state, out) {
+    if (!node) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.nodeValue || '';
+      if (text) out.push({ text, bold: !!state.bold, italic: !!state.italic, highlight: !!state.highlight });
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'br') {
+      out.push({ text: '\n', bold: !!state.bold, italic: !!state.italic, highlight: !!state.highlight });
+      return;
+    }
+    const next = {
+      bold: state.bold || tag === 'b' || tag === 'strong',
+      italic: state.italic || tag === 'i' || tag === 'em',
+      highlight: state.highlight || tag === 'mark'
+    };
+    for (const child of node.childNodes) {
+      collectRuns(child, next, out);
+    }
+  }
+
+  function pushBlock(kind, el) {
+    const runs = [];
+    collectRuns(el, { bold: false, italic: false, highlight: false }, runs);
+    blocks.push({ kind, runs: runs.length ? runs : [{ text: '', bold: false, italic: false, highlight: false }] });
+  }
+
+  for (const child of paperEl.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const t = (child.nodeValue || '').trim();
+      if (t) blocks.push({ kind: 'p', runs: [{ text: t, bold: false, italic: false, highlight: false }] });
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const tag = child.tagName.toLowerCase();
+    if (tag === 'h1') {
+      pushBlock('h1', child);
+    } else if (tag === 'h2' || tag === 'h3') {
+      pushBlock('h2', child);
+    } else if (tag === 'ul' || tag === 'ol') {
+      const lis = child.querySelectorAll(':scope > li');
+      if (lis.length) lis.forEach((li) => pushBlock('li', li));
+      else pushBlock('p', child);
+    } else if (tag === 'li') {
+      pushBlock('li', child);
+    } else if (child.classList && child.classList.contains('word-callout')) {
+      pushBlock('callout', child);
+    } else if (tag === 'div' && child.classList && child.classList.contains('doc-subtitle')) {
+      pushBlock('p', child);
+    } else {
+      pushBlock('p', child);
+    }
+  }
+  return blocks;
+}
+
+export async function viewDocx(pane, ctx) {
+  const { absPath, fileName, size, objectUrl, readOnly } = ctx;
+  pane.innerHTML = '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Word 文档中…</div>';
+
+  const ext = String(fileName || absPath || '').toLowerCase();
+  if (ext.endsWith('.doc') && !ext.endsWith('.docx')) {
+    const shell = createOfficeShell(pane, {
+      fmt: 'docx',
+      badge: 'DOC',
+      badgeClass: 'badge-docx',
+      fileName: fileName || 'document.doc',
+      absPath,
+      readOnly: true
     });
+    shell.mainEl.innerHTML = `<div class="word-workspace"><article class="word-paper"><h2>${escapeHtml(fileName || 'document.doc')}</h2><p>旧版 .doc 二进制格式暂不支持内嵌编辑，请使用右上角「打开方式」在本地 Word / WPS 中打开查看。</p></article></div>`;
+    shell.setFabItems([]);
     return;
   }
-  revokePaneBlobUrls(pane);
-  let ooStatus = null;
-  if (absPath && !objectUrl && !readOnly) {
-    if (!forcePreview) {
-      const attachOnlyOfficeToolbox = (ooRes) => {
-        const tb = mountOfficeToolbox(pane, {
-          fileType: 'docx',
-          mode: 'onlyoffice',
-          ooStatus: ooRes.status,
-          hasOnlyOfficeSupport: true,
-          onlyoffice: {
-            isDirty: ooRes.controller?.isDirty?.() || false,
-            onSave: () => ooRes.controller?.triggerSave?.(),
-            onSwitchToPreview: () => void viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true }),
-            onReconnect: () => void viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false }),
-          },
-        });
-        ooRes.controller?.setToolbox?.(tb);
-      };
-      const oo = await tryOnlyOfficeEditor(pane, { absPath, fileName, size, objectUrl, readOnly, onRemount: attachOnlyOfficeToolbox });
-      if (!pane.isConnected) return;
-      if (oo.mounted) {
-        attachOnlyOfficeToolbox(oo);
+
+  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+  if (absPath && !objectUrl && blob.size === 0) {
+    await reMint(absPath);
+    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
+  }
+  const buf = await blob.arrayBuffer();
+
+  const sandboxWin = await loadMammothInSandbox();
+  const safeBytes = new sandboxWin.Uint8Array(new Uint8Array(buf));
+  const result = await sandboxWin.mammoth.convertToHtml(
+    { arrayBuffer: safeBytes.buffer },
+    {
+      convertImage: sandboxWin.mammoth.images.imgElement((image) =>
+        image.read('base64').then((imageBuffer) => {
+          const ct = image.contentType || 'image/png';
+          if (ct === 'image/x-emf' || ct === 'image/x-wmf' || ct === 'image/tiff') {
+            return {
+              src:
+                'data:image/svg+xml;charset=utf-8,' +
+                encodeURIComponent(
+                  '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="44"><rect width="240" height="44" rx="6" fill="#f3f4f6" stroke="#d1d5db"/><text x="120" y="26" font-family="sans-serif" font-size="12" fill="#6b7280" text-anchor="middle">[矢量图片暂不支持]</text></svg>'
+                )
+            };
+          }
+          return { src: `data:${ct};base64,${imageBuffer}` };
+        })
+      )
+    }
+  );
+
+  const shell = createOfficeShell(pane, {
+    fmt: 'docx',
+    badge: 'DOCX',
+    badgeClass: 'badge-docx',
+    fileName: fileName || 'document.docx',
+    absPath,
+    readOnly,
+    onRefresh: () => viewDocx(pane, ctx)
+  });
+
+  const workspace = document.createElement('div');
+  workspace.className = 'word-workspace';
+
+  const formatBar = document.createElement('div');
+  formatBar.className = 'word-format-bar nf-glass';
+  formatBar.hidden = true;
+  if (!readOnly) {
+    formatBar.innerHTML = `
+      <button class="fmt-btn" type="button" data-cmd="h1" title="大标题">H1</button>
+      <button class="fmt-btn" type="button" data-cmd="h2" title="小标题">H2</button>
+      <button class="fmt-btn" type="button" data-cmd="p" title="正文">正文</button>
+      <span class="fmt-sep"></span>
+      <button class="fmt-btn" type="button" data-cmd="bold" title="加粗"><b>B</b></button>
+      <button class="fmt-btn" type="button" data-cmd="italic" title="斜体"><i>I</i></button>
+      <button class="fmt-btn" type="button" data-cmd="insertUnorderedList" title="项目列表">• 列表</button>
+      <button class="fmt-btn" type="button" data-cmd="highlight" title="荧光强调">荧光</button>
+    `;
+  }
+
+  const paper = document.createElement('article');
+  paper.className = 'word-paper';
+  if (!readOnly) {
+    paper.setAttribute('contenteditable', 'true');
+    paper.setAttribute('spellcheck', 'false');
+  }
+  const html = result.value || '';
+  paper.innerHTML = html.trim()
+    ? html
+    : `<p>${escapeHtml('（空文档 — 点击此处开始输入）')}</p>`;
+
+  workspace.append(formatBar, paper);
+  shell.mainEl.appendChild(workspace);
+
+  async function saveDocx() {
+    if (readOnly || !absPath) return;
+    const blocks = serializePaperToBlocks(paper);
+    try {
+      const resp = await fetch('/api/office/docx/save', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: absPath,
+          expectedMtimeMs: shell.getMtime() || undefined,
+          blocks
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 409) {
+        shell.showConflictBanner(data?.currentMtimeMs || 0);
+        shell.showToast('外部文件已更新，请先选择重新加载或保留当前');
         return;
       }
-      ooStatus = oo.status || null;
-    } else {
-      ooStatus = await getOnlyOfficeStatus(false);
-    }
-  }
-  let fallback = false;
-  if (absPath && !objectUrl) {
-    try {
-      if (await tryOfficeConvert(pane, { absPath, fileName }, {})) return;
-    } catch (_) { /* conversion failure falls back to the frontend viewer */ }
-    if (!pane.isConnected) return;
-    fallback = true;
-  }
-  const fetchBytes = async (/** @type {string} */ url) => {
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
-    }
-    return resp.arrayBuffer();
-  };
-  let retried = false;
-  try {
-    let arrayBuffer;
-    try {
-      // 直接取 Blob（needUrl: false）并在本端读出 ArrayBuffer，
-      // 规避 `blob:` URL 在 CSP `connect-src` / WebKit 下 fetch 报 `Load failed`。
-      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-      arrayBuffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
-    } catch (err) {
-      if (retried || !absPath || objectUrl) throw err;
-      retried = true;
-      arrayBuffer = await fetchBytes(await reMint(absPath));
-    }
-    // Load mammoth lazily via a hidden same-origin iframe <script> tag:
-    // 1. CSP script-src 'self' forbids new Function / unsafe-eval;
-    // 2. Isolating in a clean window prevents Monaco's async AMD loader (window.define)
-    //    from intercepting the UMD bundle or racing on globalThis.define.
-    if (typeof window.mammoth === 'undefined') {
-      await new Promise((resolve, reject) => {
-        const loaderFrame = document.createElement('iframe');
-        loaderFrame.style.cssText = 'position:fixed;left:-9999px;width:0;height:0;border:0;visibility:hidden;';
-        loaderFrame.setAttribute('aria-hidden', 'true');
-        loaderFrame.srcdoc = '<!doctype html><html><head><script src="/vendor/mammoth.min.js"><' + '/script></head><body></body></html>';
-        loaderFrame.onload = () => {
-          const fw = /** @type {any} */ (loaderFrame.contentWindow);
-          const lib = fw && fw.mammoth;
-          const FrameUint8 = fw && fw.Uint8Array;
-          if (lib) {
-            const origConvert = lib.convertToHtml.bind(lib);
-            /** @type {any} */ (window).mammoth = {
-              ...lib,
-              convertToHtml: (input, opts) => {
-                if (input && input.arrayBuffer && FrameUint8) {
-                  const copy = new FrameUint8(new Uint8Array(input.arrayBuffer)).buffer;
-                  return origConvert({ ...input, arrayBuffer: copy }, opts);
-                }
-                return origConvert(input, opts);
-              },
-            };
-            resolve(undefined);
-          } else {
-            loaderFrame.remove();
-            reject(new Error('mammoth.js loaded but global not initialized'));
-          }
-        };
-        loaderFrame.onerror = () => {
-          loaderFrame.remove();
-          reject(new Error('Failed to load mammoth.js'));
-        };
-        document.body.appendChild(loaderFrame);
-      });
-    }
-    const result = await window.mammoth.convertToHtml(
-      { arrayBuffer },
-      {
-        convertImage: window.mammoth.images.imgElement(function(image) {
-          return image.read("base64").then(function(imageBuffer) {
-            const supported = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif',
-              'image/svg+xml', 'image/webp', 'image/bmp', 'image/x-icon'];
-            if (supported.includes(image.contentType)) {
-              return { src: "data:" + image.contentType + ";base64," + imageBuffer };
-            }
-            // Unsupported format (EMF/WMF/TIFF from Windows Word)
-            return {
-              src: 'data:image/svg+xml;utf8,' + encodeURIComponent(
-                `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="100%" height="100%" fill="%23f0f0f0" rx="8"/><text x="100" y="35" text-anchor="middle" font-size="12" fill="%23999">${image.contentType} — browser preview not supported</text></svg>`
-              )
-            };
-          });
-        })
+      if (!resp.ok) {
+        shell.showToast(data?.message || data?.error || '保存失败');
+        return;
       }
-    );
-    const html = result.value || '<p data-cv-hint="empty">Document is empty.</p>';
-    pane.innerHTML = `<div class="canvas-md-viewer">${html}</div>`;
-    pane.classList.add('scrollable', 'canvas-viewer-safe-top');
-    mountOfficeToolbox(pane, {
-      fileType: 'docx',
-      mode: 'preview',
-      ooStatus,
-      hasOnlyOfficeSupport: Boolean(absPath && !objectUrl && !readOnly),
-      onSwitchToOnlyOffice: () => {
-        if (pane.isConnected) void viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: false });
-      },
-      onReloadPreview: () => {
-        if (pane.isConnected) void viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview: true });
-      },
-    });
-    if (fallback) {
-      publishCanvasNotice({
-        kind: 'viewer-fallback',
-        tone: 'info',
-        title: 'PDF preview unavailable; showing simplified document view.',
-        paneEl: pane,
-        actions: ooStatus ? [{
-          label: '启用 OnlyOffice 编辑',
-          onClick: () => openOnlyOfficeSetupGuide(ooStatus, () => {
-            if (pane.isConnected) void viewDocx(pane, { absPath, fileName, size, objectUrl, readOnly });
-          }),
-        }] : undefined,
-      });
+      if (data?.mtimeMs) shell.setMtime(data.mtimeMs);
+      shell.setDirty(false);
+      updateFab();
+      shell.showToast('已保存修改到文档');
+    } catch {
+      shell.showToast('保存请求失败');
     }
-  } catch (err) {
-    renderCanvasError(pane, {
-      kind: 'viewer-error',
-      tone: 'error',
-      title: `Failed to render DOCX: ${err && err.message ? err.message : err}`,
-      detail: absPath || fileName || '',
+  }
+
+  function updateFab() {
+    if (readOnly) {
+      shell.setFabItems([], []);
+      return;
+    }
+    shell.setFabItems(
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.format,
+          title: formatBar.hidden ? '展开排版条' : '收起排版条',
+          active: !formatBar.hidden,
+          onClick: () => {
+            formatBar.hidden = !formatBar.hidden;
+            workspace.classList.toggle('has-fmt-bar', !formatBar.hidden);
+            updateFab();
+          }
+        }
+      ],
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.save,
+          title: '保存修改',
+          primary: shell.isDirty(),
+          onClick: saveDocx
+        }
+      ]
+    );
+  }
+
+  if (!readOnly) {
+    paper.addEventListener('focus', () => {
+      if (formatBar.hidden) {
+        formatBar.hidden = false;
+        workspace.classList.add('has-fmt-bar');
+        updateFab();
+      }
     });
+    paper.addEventListener('input', () => {
+      shell.setDirty(true);
+      updateFab();
+    });
+
+    formatBar.querySelectorAll('[data-cmd]').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.addEventListener('click', () => {
+        const cmd = btn.dataset.cmd;
+        if (cmd === 'h1' || cmd === 'h2' || cmd === 'p') {
+          document.execCommand('formatBlock', false, cmd.toUpperCase());
+        } else if (cmd === 'highlight') {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount && !sel.isCollapsed) {
+            const mark = document.createElement('mark');
+            try {
+              sel.getRangeAt(0).surroundContents(mark);
+            } catch {
+              document.execCommand('hiliteColor', false, 'rgba(250,204,21,0.38)');
+            }
+          }
+        } else {
+          document.execCommand(cmd, false, null);
+        }
+        shell.setDirty(true);
+        updateFab();
+      });
+    });
+  }
+
+  updateFab();
+}
+
+export function disposeDocx(pane) {
+  if (typeof pane?._officeShellCleanup === 'function') {
+    try { pane._officeShellCleanup(); } catch {}
+    pane._officeShellCleanup = null;
   }
 }
 
 export default {
   name: 'docx',
-  label: 'DOCX',
+  label: 'Word 文档',
   extensions: ['.doc', '.docx'],
   binary: true,
-  priority: 0,
+  priority: 100,
   render: viewDocx,
-  dispose: disposeOnlyOffice,
+  dispose: disposeDocx
 };

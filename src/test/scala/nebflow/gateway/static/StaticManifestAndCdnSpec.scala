@@ -175,24 +175,4 @@ class StaticManifestAndCdnSpec extends FunSuite:
       prevEnabled.fold(sys.props.remove(enabledProp))(v => sys.props.put(enabledProp, v))
       prevCsp.fold(sys.props.remove(cspProp))(v => sys.props.put(cspProp, v))
   }
-
-  test("CSP dynamically allows only configured local OnlyOffice origin and rejects external origins") {
-    val ooUrlProp = s"${Branding.lowerName}.onlyoffice.url"
-    val prevOoUrl = sys.props.get(ooUrlProp)
-    try
-      sys.props.put(ooUrlProp, "http://127.0.0.1:8080")
-      val localCsp = StaticRoutes.currentCspHeader
-      assert(localCsp.contains("frame-src 'self' blob: data: http://127.0.0.1:8080;"), localCsp)
-      assert(
-        localCsp.contains("script-src 'self' 'unsafe-inline' blob:") && localCsp.contains("http://127.0.0.1:8080"),
-        localCsp
-      )
-
-      // External origin must be rejected and never appear in frame-src or script-src
-      sys.props.put(ooUrlProp, "https://evil.example.com:8080")
-      val rejectedCsp = StaticRoutes.currentCspHeader
-      assert(!rejectedCsp.contains("evil.example.com"), rejectedCsp)
-      assert(rejectedCsp.contains("frame-src 'self' blob: data:;"), rejectedCsp)
-    finally prevOoUrl.fold(sys.props.remove(ooUrlProp))(v => sys.props.put(ooUrlProp, v))
-  }
 end StaticManifestAndCdnSpec
