@@ -106,15 +106,17 @@ try {
     return r;
   };
 
-  const REVIEW_BAR = "if (mode === 'review' && !tabChrome) {\n    const [acceptAllBtn";
+  // 锚必须是**单行**字面：web 源树在 Windows 检出是 CRLF，含 \n 的锚必失配
+  // （2026-12-11 实证：整条 gate 因锚失效而 throw）。
+  const REVIEW_BAR = "if (mode === 'review' && !tabChrome) {";
 
   // ── B 破坏·模式闸门（read 面插回动作控件）──────────────────────────────────
   leg('B 破坏（read 面插回接受/拒绝控件 = 模式闸门失效）→ 红', true, () => withMutation(
-    IDX, REVIEW_BAR, "if (true) {\n    const [acceptAllBtn", () => runSpec(mWeb)));
+    IDX, REVIEW_BAR, "if (true) {", () => runSpec(mWeb)));
 
   // ── C 破坏·去掉全量动作钮（全部接受/全部拒绝）───────────────────────────────
   leg('C 破坏（去掉「全部接受/全部拒绝」钮）→ 红', true, () => withMutation(
-    IDX, REVIEW_BAR, "if (mode === 'review' && false) {\n    const [acceptAllBtn", () => runSpec(mWeb)));
+    IDX, REVIEW_BAR, "if (mode === 'review' && false) {", () => runSpec(mWeb)));
 
   // ── D 破坏·canvas 面静默裁切（编辑面不再可滚）───────────────────────────────
   leg('D 破坏（canvas 编辑面 scroller 不可滚 = 静默裁切）→ 红', true, () => withMutation(
@@ -126,7 +128,7 @@ try {
 
   // ── G 破坏·去掉 canvas 顶部标题（G8a 判据）──────────────────────────────────
   leg('G 破坏（去掉审阅面 canvas 顶部标题段）→ 红', true, () => withMutation(
-    IDX, 'if (titleInfo && !tabChrome) {\n    const head', 'if (false) {\n    const head', () => runSpec(mWeb)));
+    IDX, 'if (titleInfo && !tabChrome) {', 'if (false) {', () => runSpec(mWeb)));
 
   // ── H 破坏·动作带退回旧容器类名（G8b/G8c 判据：不再是 canvas 右下角控件带）──
   leg('H 破坏（全部接受/拒绝带退回旧工具条容器类名）→ 红', true, () => withMutation(
@@ -134,7 +136,7 @@ try {
 
   // ── I 破坏·带内圆钮吃第二定位层（G8d 判据：流内控制带，零 position 第二层）──
   leg('I 破坏（带内圆钮改 absolute = 第二定位层）→ 红', true, () => withMutation(
-    DVC, '.nf-dv-allbar .nf-dv-actionbtn {\n  position: static;', '.nf-dv-allbar .nf-dv-actionbtn {\n  position: absolute;', () => runSpec(mWeb)));
+    DVC, '.nf-dv-allbar .nf-dv-actionbtn {', '.nf-dv-allbar .nf-dv-actionbtn { position: absolute !important;', () => runSpec(mWeb)));
 
   // ── E 正常源码 → 绿 ─────────────────────────────────────────────────────────
   leg('E 正常源码 → 绿', false, () => runSpec(curWeb));
@@ -146,6 +148,8 @@ try {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
   };
   const cssSrc = readFileSync(join(REPO, WEB_REL, 'css/diffView.css'), 'utf8');
+  // 判「规则是否退役」必须看**生效样式**：注释里提到旧选择器（退役说明）不算存活。
+  const cssLive = cssSrc.replace(/\/\*[\s\S]*?\*\//g, '');
   const reviewJs = readFileSync(join(REPO, WEB_REL, 'js/askEditReview.js'), 'utf8');
   const specSrc = readFileSync(join(REPO, 'src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala'), 'utf8');
   // J1 重钉（统一批 2026-12-11 作者令 a/b）：键位提示文字条与 .nf-dv-allgroup 组容器
@@ -157,7 +161,7 @@ try {
       && /capsule\.setAttribute\('data-cap-state', state\)/.test(shellSrc)
       && /\.nf-dv-subbar-pending/.test(cssSrc));
   staticLeg('J1b 文字条退役（零 .nf-dv-keyhint / 零 .nf-dv-allgroup；全量钮单源 = allActionButtons）',
-    !/\.nf-dv-keyhint/.test(cssSrc) && !/\.nf-dv-allgroup/.test(cssSrc)
+    !/\.nf-dv-keyhint/.test(cssLive) && !/\.nf-dv-allgroup/.test(cssLive)
       && /export function allActionButtons/.test(shellSrc)
       && /allActionButtons\(/.test(readFileSync(join(REPO, WEB_REL, 'js/askEditReview.js'), 'utf8')));
   staticLeg('J2 过期重试 = askEditResync（不再发 accept 全收）',
@@ -165,8 +169,11 @@ try {
       && /resync:\s*'askEditResync'/.test(reviewJs));
   staticLeg('J3 拒绝保外部改动回归用例存在（reject 全部 + 外部追加行保留）',
     specSrc.includes('reject(all) during an external append keeps the external line'));
-  staticLeg('J4 逐块钮为同块右侧浮层（absolute，不再流内撑行）',
-    /\.cm-deletedChunk \.cm-chunkButtons\s*\{[^}]*position:\s*absolute/.test(cssSrc));
+  // J4 重钉（2026-12-11）：逐块钮的**现行定稿是块内尾行流内**（2026-12-01 选 B：
+  // `order: 99` + 右对齐，删行在上、控件行在下）。旧断言（absolute 浮层）是选 B 之前
+  // 的形态，早已失真 —— 现断言「单一排版事实」：流内尾行 + 右对齐 + 不叠 position 层。
+  staticLeg('J4 逐块钮为块内尾行（order 尾置 + 右对齐 + 非第二定位层）',
+    /\.cm-deletedChunk \.cm-chunkButtons\s*\{[^}]*position:\s*static[^}]*order:\s*99[^}]*justify-content:\s*flex-end/.test(cssLive));
 
   writeFileSync(IDX, ORIG_IDX);
   writeFileSync(THM, ORIG_THM);

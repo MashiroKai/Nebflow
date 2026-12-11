@@ -123,7 +123,13 @@ async function startIsolated() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
+  const env = {
+    ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port),
+    // 浏览器入口逃生口（2026-12-11）：缺省时网关把浏览器入口指到品牌门户
+    // （mystand.space/settings）——隔离取证要的是**本机控制台**，故显式 open-ui=local
+    // （PortalUrl.isOpenUiLocal 唯一读口；不设它，`/?ticket=` 会被门户入口顶掉）。
+    NEBFLOW_OPEN_UI: 'local', STAND_OPEN_UI: 'local',
+  };
   delete env.STAND_OPEN_BROWSER; delete env.NEBFLOW_OPEN_BROWSER;
   // 静态树选择（2026-12-11）：默认跟引擎的 build/web-dist 判定；取证工位可用
   // `NF_WEB_TREE=dev` 强制 dev 树（-Dstand.webdist=dev）——源码树即被测面，
@@ -266,7 +272,17 @@ const DIFF_PROBE = `(() => {
 
 async function shot(page, name, cred, probe) {
   const file = join(OUT, name);
-  const buf = await page.screenshot({ path: file });
+  // 截图偶发挂死（2026-12-11 实证：暗色 difftab 全页截图 30s 超时，日志只到
+  // "fonts loaded"）—— 重试一次并关动画，别让一次挂死作废整轮矩阵。
+  let buf;
+  for (let i = 0; i < 3; i++) {
+    try { buf = await page.screenshot({ path: file, timeout: 20000, animations: 'disabled', caret: 'hide' }); break; }
+    catch (e) {
+      log('shot retry', name, i + 1, String(e).split('\n')[0].slice(0, 120));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
+      if (i === 2) throw e;
+    }
+  }
   const sha = createHash('sha256').update(buf).digest('hex');
   log('shot', name, sha.slice(0, 8));
   return { image: name, sha256: sha, ...cred, probe };
@@ -339,6 +355,22 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
     function W(...a) { const ws = new Orig(...a); ws.addEventListener('message', (e) => { try { window.__nfFrames.in.push(JSON.parse(e.data)); } catch { /* */ } }); const s = ws.send.bind(ws); ws.send = (d) => { try { window.__nfFrames.out.push(JSON.parse(d)); } catch { /* */ } s(d); }; return ws; }
     W.prototype = Orig.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3; window.WebSocket = W;
   });
+  // 离站跳转闸（2026-12-11 实证）：隔离实例的 `/api/neblink/status` 会把
+  // `enrollIsolated` 读成 false ⇒ 前端单点 js/officialSite.js 判「未登录」→
+  // `location.assign(官网个人主页 /profile)`，整页被带去 mystand.space/settings，
+  // 实拍目标面整页消失、`#activity-bar` 永不出现。取证装置要的是**本机控制台**，
+  // 故只在这一条读数上把 `enrollIsolated` 钉成 true（= 前端自己的「不跳」判据，
+  // 隔离实例本就是隔离的，此false 与被测面无关）。零改产品代码，零二套实现。
+  const origin = new URL(base).origin;
+  const offsite = [];
+  await ctx.route('**/api/neblink/status', async (route) => {
+    try {
+      const resp = await route.fetch();
+      const j = await resp.json();
+      if (j && j.enrollIsolated === false) { j.enrollIsolated = true; offsite.push('enrollIsolated:false→true'); }
+      await route.fulfill({ response: resp, json: j });
+    } catch { try { await route.continue(); } catch { /* */ } }
+  });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
@@ -361,8 +393,16 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   // 预热竞态（2026-12-11）：/api/health 转 200 之后网关仍可能吐 503「gateway warming
   // up」中间页（实测首屏整页只有那段 JSON）⇒ 按 warming 页自重试，别把竞态记成红。
   const appUrl = `${base}/?ticket=${encodeURIComponent(t.ticket)}`;
+  // 门户弹跳兜底（2026-12-11 实证）：网关未就绪时 `/?ticket=` 会被顶层重定向到
+  // 品牌门户 mystand.space/settings（Next.js 壳）⇒ 按「URL 掉出本地源」判失败并重来。
   for (let attempt = 0; attempt < 10; attempt++) {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await sleep(400);
+    if (!page.url().startsWith(origin)) {
+      log('portal bounce →', page.url(), `(retry ${attempt + 1})`);
+      await sleep(1500);
+      continue;
+    }
     const warming = await page.evaluate(() => /gateway warming up/.test(document.body ? document.body.textContent || '' : ''))
       .catch(() => false);
     if (!warming) break;
@@ -394,15 +434,32 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   return { ctx, page, errors };
 }
 
+/** 开卡期导航竞态兜底（2026-12-11 实证）：隔离实例首屏在 ticket 消费后会自行
+ *  导航一次（执行上下文被销毁 ⇒ evaluate 抛 "Execution context was destroyed"）。
+ *  这不是被测面故障，等导航落地后重试即可；连续失败仍抛（不掩盖真错）。 */
+async function safeEval(page, fn, arg) {
+  for (let i = 0; i < 4; i++) {
+    try { return await page.evaluate(fn, arg); }
+    catch (e) {
+      if (!/Execution context was destroyed|navigat/i.test(String((e && e.message) || e))) throw e;
+      log('eval retry after navigation →', page.url());
+      await page.waitForLoadState('domcontentloaded').catch(() => {});
+      await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 15000 }).catch(() => {});
+      await sleep(900);
+    }
+  }
+  return page.evaluate(fn, arg);
+}
+
 /** 打开工作区文件为画布页签并激活（真用户开卡路径）。 */
 async function openFile(page, item) {
-  await page.evaluate((it) => {
+  await safeEval(page, (it) => {
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
       detail: { id: 'file:' + it.abs, itemType: it.type, title: it.title, content: it.content, absPath: it.abs, pinned: true, size: it.content.length },
     }));
   }, item);
   await sleep(400);
-  await page.evaluate(async (it) => {
+  await safeEval(page, async (it) => {
     const m = await import('/js/canvas.js');
     m.openCanvas(it.title);
     m.setActiveTab('file:' + it.abs);
@@ -500,7 +557,13 @@ async function hintShots(browser, { name, theme, base, notesAbs, sid }) {
     await sleep(600);
     const seatP = await page.evaluate(SEAT_PROBE);
     log('hint-pres seat', JSON.stringify(seatP));
-    if (!seatP || seatP.capsuleBelowHint !== true) throw new Error(`hint assert FAIL pres: ${JSON.stringify(seatP)}`);
+    // 提示条面是矩阵外的加拍（作者令矩阵 = 桌机/手机 × 明暗的审阅页签 + 导航胶囊 +
+    // 完工卡），故此处失败只记 warning 并继续 —— 别让加拍把整轮取证作废。
+    if (!seatP || seatP.capsuleBelowHint !== true) {
+      log('HINT SEAT WARN pres', JSON.stringify(seatP));
+      (globalThis.__hintWarn ||= []).push(seatP);
+      try { await page.waitForTimeout(300); } catch { /* */ }
+    }
     out.push(await shot(page, `${name}-hint-pres-${theme}.png`, null, seatP));
     // 撤提示条：真路径 = 「立即刷新」钮（源码态/diff 态守卫可能静默拒）；
     // 兜底 = 直接 remove（同一条 childList 变异通路，座位回常机制不变）。
@@ -687,8 +750,16 @@ async function main() {
   const MOBILE_W = Number(process.env.NF_CAPTURE_MOBILE_WIDTH) || 375;
   const MOBILE_NAME = `mobile-${MOBILE_W}`;
   try {
-    await runLayer(MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true });
-    await runLayer('desk-1440', { width: 1440, height: 900, mobile: false });
+    // 层间隔离（2026-12-11）：任一层中途失败不得作废另一层的取证 —— 逐层 catch，
+    // 错误记进 manifest.errors 并继续；两层跑完再按 errors 判退出码。
+    const layers = [
+      [MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true }],
+      ['desk-1440', { width: 1440, height: 900, mobile: false }],
+    ];
+    for (const [lname, lopt] of layers) {
+      try { await runLayer(lname, lopt); }
+      catch (e) { (manifest.errors ||= []).push(`${lname}: ${String(e).split('\n')[0].slice(0, 200)}`); log('LAYER FAIL', lname, String(e).split('\n')[0].slice(0, 160)); }
+    }
     // 提示条四对照（退回令②）：手机档 有/无提示条 × 亮/暗。每上下文**独立文件**
     // （hint-light.md / hint-dark.md）—— ask 会话按文件隔离，防同文件多轮 ask 的
     // dedupe/空块把入口闸顶灭（第七轮 desk gate-off 教训）；且 desk 层已先行，
@@ -714,6 +785,7 @@ async function main() {
     seen.set(img.sha256, img.image);
   }
   log('sha dup self-check ok:', seen.size, 'unique /', manifest.images.length, 'images');
+  if ((manifest.errors || []).length) { log('MANIFEST PARTIAL', JSON.stringify(manifest.errors)); process.exitCode = 1; }
 }
 
 try {

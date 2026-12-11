@@ -320,7 +320,12 @@ export function mountShell(root, opts) {
       : (header && header.getClientRects().length
         ? Math.max(0, Math.round(header.getBoundingClientRect().bottom - paneTop)) + sp2
         : 12);
-    const hint = pane.querySelector(':scope > .canvas-update-hint');
+    // 选择器兜底（2026-12-11 实拍实证）：提示条现由 canvas 通知组件承载，**不再是**
+    // pane 的直系子件，`:scope >` 失配 ⇒ 尺子恒 0，提示条压下时胶囊被盖（手机
+    // 375 实拍 capsuleY 76 vs hint 80..138，命中 cnx-pill-title）。文档内该条唯一，
+    // 取到就用其底缘（若它在 pane 之上/之外，差值为负 ⇒ Math.max 自动忽略，回常位）。
+    const hint = pane.querySelector(':scope > .canvas-update-hint')
+      || document.querySelector('.canvas-update-hint');
     const hintMin = hint && hint.getClientRects().length
       ? Math.round(hint.getBoundingClientRect().bottom - paneTop) + sp1
       : 0;

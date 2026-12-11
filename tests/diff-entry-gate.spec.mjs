@@ -19,7 +19,7 @@
 // 退出码：0 全绿；1 有失败项；2 环境缺口（web 树缺失）。
 
 import { chromium } from 'playwright';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +31,9 @@ if (!existsSync(join(WEB, 'index.html'))) {
   process.exit(2);
 }
 const PORT = Number(process.env.PORT || 8237);
+// 实拍留证（作者令 c：完工卡徽标的有/无两态）——只写图，不参与判据。
+const SHOTS = resolve(process.env.SHOTS_DIR || join(REPO, '.stand', 'tmp', 'task-4623-b2c639fe', 'evidence', 'entry-gate'));
+mkdirSync(SHOTS, { recursive: true });
 const SID = 'e2e-entry-gate';
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -151,6 +154,8 @@ try {
   ok('E1 无未审变更 ⇒ 完工卡零 diff 徽标（入口不存在，卡头仍在）',
     zeroRead.bubble && zeroRead.note === 0 && /zero/.test(zeroRead.name), JSON.stringify(zeroRead));
 
+  await page.locator('.bubble.injected').last().screenshot({ path: join(SHOTS, 'rcpt-badge-absent.png') }).catch(() => {});
+
   // ── E2 有未审变更 ⇒ 徽标在场且可点 ────────────────────────────────────────
   await inject(page, REAL_PAYLOAD, 'DELEGATE · stand · real · COMPLETED');
   const realRead = await page.evaluate(() => {
@@ -166,6 +171,9 @@ try {
   ok('E2 有未审变更 ⇒ 徽标在场（唯一一颗，button 语义 + 计数）',
     realRead.total === 1 && realRead.tag === 'button' && /\+3/.test(realRead.text) && /−1/.test(realRead.text)
       && realRead.pressed === 'false', JSON.stringify(realRead));
+
+  await page.locator('.bubble.injected').last().screenshot({ path: join(SHOTS, 'rcpt-badge-present.png') }).catch(() => {});
+  await page.locator('.bubble.injected .nf-rcpt-note').last().screenshot({ path: join(SHOTS, 'rcpt-badge-closeup.png') }).catch(() => {});
 
   // ── E3 真点开仍有效（左栏文件列表 + canvas filechanges 页签）───────────────
   await page.locator('.bubble.injected .nf-rcpt-note').click();
