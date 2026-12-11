@@ -35,15 +35,18 @@ for (const file of ['js/viewers/readerChrome.js', 'js/viewers/annotations.js', '
 // Closed ask/note morph seeds must not paint a second glass layer below the FAB.
 const askCss = read('css/ask.css');
 if (!/\.ask-dock\.closed\s+\.ask-input\s*,\s*\.note-dock\.closed\s+\.note-body\s*\{[^}]*visibility:\s*hidden\s*;/s.test(askCss)) failures.push('closed ask/note glass seeds must be hidden');
-// Bottom corner FAB balance & mobile <=2 per-side guardrails (2026-12-11).
+// Bottom corner FAB balance & mobile <=3 per-side pill guardrails (2026-12-11).
 const viewportFabsSrc = read('js/components/viewportFabs.js');
-if (!/MOBILE_MAX_BOTTOM_PER_CORNER\s*=\s*2/.test(viewportFabsSrc) || !/mobileMaxBottomPerCorner/.test(viewportFabsSrc)) {
-  failures.push('js/components/viewportFabs.js: missing MOBILE_MAX_BOTTOM_PER_CORNER = 2 guardrail');
+if (!/MOBILE_MAX_BOTTOM_PER_CORNER\s*=\s*3/.test(viewportFabsSrc) || !/mobileMaxBottomPerCorner/.test(viewportFabsSrc)) {
+  failures.push('js/components/viewportFabs.js: missing MOBILE_MAX_BOTTOM_PER_CORNER = 3 guardrail');
 }
 const mobileLayerCss = read('css/mobileLayer.css');
-if (!/\.stand-fab-group--bl\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+3\)/.test(mobileLayerCss)
-  || !/\.stand-fab-group--br\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+3\)/.test(mobileLayerCss)) {
-  failures.push('css/mobileLayer.css: missing mobile bottom corner <=2 nth-child(n+3) guardrail');
+if (!/\.stand-fab-group--bl\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+4\)/.test(mobileLayerCss)
+  || !/\.stand-fab-group--br\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+4\)/.test(mobileLayerCss)) {
+  failures.push('css/mobileLayer.css: missing mobile bottom corner <=3 nth-child(n+4) guardrail');
+}
+if (/mountCornerFabs\s*\(/.test(read('js/canvasNotes.js'))) {
+  failures.push('js/canvasNotes.js: must register #canvas-notes-fab into unified .stand-fab-group--br instead of separate mountCornerFabs');
 }
 if (!/\[data-type="pdf"\]\s+\.canvas-zoom-bar\s*\{[^}]*display:\s*flex/s.test(mobileLayerCss)) {
   failures.push('css/mobileLayer.css: mobile PDF must keep .canvas-zoom-bar visible on bottom-left for left-right balance');
@@ -189,10 +192,53 @@ try {
     const ref = family.find(e => e.classList.contains('canvas-find-toggle'));
     if (!ref || family.length < 4) errors.push(`fixture missing canvas controls: ${family.length}`);
     if (ref) {
-      const baseline = getComputedStyle(family.find(e => e.classList.contains('ask-fab'))).backgroundColor;
-      for (const e of family) if (getComputedStyle(e).backgroundColor !== baseline) errors.push(`unequal button background: ${e.className}`);
-      // Detect independently painted overlapping glass of roughly the same size.
+      const standaloneBaseline = getComputedStyle(family.find(e => e.classList.contains('mf-cv-close')) || ref).backgroundColor;
       for (const e of family) {
+        if (e.closest('.stand-fab-group.is-pill')) {
+          const cs = getComputedStyle(e);
+          if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') {
+            errors.push(`pill member must have transparent background: ${e.className} = ${cs.backgroundColor}`);
+          }
+          if (cs.borderTopWidth !== '0px') {
+            errors.push(`pill member must have no inner border: ${e.className} = ${cs.borderTopWidth}`);
+          }
+        } else if (getComputedStyle(e).backgroundColor !== standaloneBaseline) {
+          errors.push(`unequal button background: ${e.className}`);
+        }
+      }
+      for (const grp of [...document.querySelectorAll('.stand-fab-group.is-pill')].filter(visible)) {
+        if (getComputedStyle(grp).backgroundColor !== standaloneBaseline) {
+          errors.push(`unequal pill group background: ${grp.className}`);
+        }
+      }
+      // Enforce: same-side >1 button must combine into pill, <=3 per side, zero .mf-dots overlap.
+      const vw = window.innerWidth;
+      const midX = vw / 2;
+      const bottomBtns = [...document.querySelectorAll('.canvas-source-toggle,.canvas-ref-select,.canvas-find-toggle,.ask-fab,.cn-notes-fab')].filter(visible);
+      const blBtns = bottomBtns.filter(e => (e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2) < midX);
+      const brBtns = bottomBtns.filter(e => (e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2) >= midX);
+      if (blBtns.length > 3) errors.push(`bottom-left exceeds <=3 cap: ${blBtns.length}`);
+      if (brBtns.length > 3) errors.push(`bottom-right exceeds <=3 cap: ${brBtns.length}`);
+      for (const [side, list] of [['bottom-left', blBtns], ['bottom-right', brBtns]]) {
+        if (list.length > 1) {
+          const groups = new Set(list.map(e => e.closest('.stand-fab-group.is-pill')));
+          if (groups.has(null) || groups.size !== 1) {
+            errors.push(`${side} has ${list.length} buttons not combined into a single .stand-fab-group.is-pill`);
+          }
+        }
+      }
+      const dots = document.querySelector('.mf-dots');
+      if (dots && visible(dots)) {
+        const dr = dots.getBoundingClientRect();
+        for (const el of [...bottomBtns, ...document.querySelectorAll('.stand-fab-group--bl,.stand-fab-group--br')].filter(visible)) {
+          const r = el.getBoundingClientRect();
+          if (Math.min(r.right, dr.right) - Math.max(r.left, dr.left) > 0.5 && Math.min(r.bottom, dr.bottom) - Math.max(r.top, dr.top) > 0.5) {
+            errors.push(`bottom corner control overlaps .mf-dots: ${el.className}`);
+          }
+        }
+      }
+      // Detect independently painted overlapping glass of roughly the same size.
+      for (const e of family.filter(el => !el.closest('.stand-fab-group.is-pill'))) {
         const r = e.getBoundingClientRect();
         for (const layer of document.querySelectorAll('body *')) {
           if (layer === e || layer.contains(e) || e.contains(layer) || buttons.includes(layer) || !visible(layer)) continue;

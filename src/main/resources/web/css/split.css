@@ -4294,11 +4294,8 @@ body.col-resizing #canvas-panel { transition: none; }
      monaco/源码态 = 16（无簇，单钮独坐，内联值与派生值同值，无需覆盖）。
    内联样式优先 ⇒ 必须 !important（后续批把 js/viewers 三处字面量改读 token 后可删）。
    手机 375 档未获新令 ⇒ 本组限定 `body:not(.mobile-layer)`，手机仍是 48 档槽位。 */
-body:not(.mobile-layer) .canvas-tab-pane[data-type="html"] .canvas-find-toggle {
-  left: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)) !important;
-}
-body:not(.mobile-layer) .canvas-tab-pane[data-type="markdown"] .canvas-find-toggle {
-  left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)) !important;
+.canvas-bl-group > .canvas-find-toggle {
+  left: auto !important;
 }
 
 /* ── Glass find bar (fileSearch.js) ───────────────────────────────
@@ -4868,17 +4865,43 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   color: var(--color-text-sub);
 }
 
-.cn-notes-fab {
-  margin-right: calc((var(--ask-fab-size, 40px) + var(--ds-space-2, 8px)) * 2);
+.canvas-bl-group > .canvas-source-toggle,
+.canvas-bl-group > .canvas-ref-select,
+.canvas-bl-group > .canvas-find-toggle,
+body:not(.mobile-layer) .canvas-tab-pane[data-type="html"] .canvas-bl-group > .canvas-find-toggle,
+body:not(.mobile-layer) .canvas-tab-pane[data-type="markdown"] .canvas-bl-group > .canvas-find-toggle,
+body.mobile-layer .canvas-bl-group > .canvas-ref-select {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  margin: 0;
 }
-body.mobile-layer .cn-notes-fab {
-  margin-right: calc((var(--fab-size-mobile, 48px) + var(--ds-space-2, 8px)) * 2);
+.canvas-bl-group.is-pill > .stand-fab-pill-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 .cn-fab-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: -1px;
+  right: -1px;
   min-width: 15px;
   height: 15px;
   padding: 0 4px;

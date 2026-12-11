@@ -648,6 +648,32 @@ const CROSSHAIR_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill
  *    (the expando pair is this toggle's own per-pane bookkeeping)
  *  @param {Function} renderFn — viewer function (viewMarkdown / viewHtml)
  *  @param {Object} ctx — { content, absPath, fileName } */
+function mountBottomLeftButton(pane, btn, prepend = false) {
+  let group = pane.querySelector(':scope > .canvas-bl-group');
+  if (!group) {
+    group = document.createElement('div');
+    group.className = 'stand-fab-group stand-fab-group--bl canvas-bl-group';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Canvas document tools');
+    if (prepend) pane.prepend(group);
+    else pane.appendChild(group);
+  }
+  group.appendChild(btn);
+  const order = ['.canvas-source-toggle', '.canvas-ref-select', '.canvas-find-toggle'];
+  for (const sel of order) {
+    const child = group.querySelector(sel);
+    if (child) group.appendChild(child);
+  }
+  const btns = [...group.children].filter((el) => el instanceof HTMLButtonElement);
+  const isPill = btns.length >= 2;
+  group.classList.toggle('is-single', btns.length === 1);
+  group.classList.toggle('is-pill', isPill);
+  group.classList.toggle('action-pill-group', isPill);
+  for (const b of btns) {
+    b.classList.toggle('stand-fab-pill-btn', isPill);
+  }
+}
+
 export function addSourceToggle(pane, renderFn, ctx) {
   pane.querySelector('.canvas-source-toggle')?.remove();
   // The button is absolutely positioned — the pane must be a positioning
@@ -763,8 +789,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
       pane.dispatchEvent(new CustomEvent('canvas-source-mode-changed', { bubbles: true }));
     }
   });
-  if (ctx.lang === 'model-rules') pane.prepend(btn);
-  else pane.appendChild(btn);
+  mountBottomLeftButton(pane, btn, ctx.lang === 'model-rules');
 }
 
 /** Add a floating "select element to reference" toggle button to a viewer pane
@@ -799,7 +824,7 @@ export function addElementRefToggle(pane, opts) {
     btn.title = active ? t('ref.exitSelect') : t('ref.selectElement');
     if (typeof onToggle === 'function') onToggle(active);
   });
-  pane.appendChild(btn);
+  mountBottomLeftButton(pane, btn);
   return btn;
 }
 
@@ -850,7 +875,7 @@ export function addFindToggle(pane, left = 128) {
     import('../fileSearch.js').then(({ openFindForPane }) => openFindForPane(pane))
       .catch(() => { /* module unavailable — no-op */ });
   });
-  pane.appendChild(btn);
+  mountBottomLeftButton(pane, btn);
   return btn;
 }
 
@@ -894,7 +919,7 @@ const BOTTOM_CHROME_SEL = '.canvas-source-toggle, .canvas-ref-select, .canvas-fi
  *  pane 自己的圆钮的面（textReader 纯文本面：无 find/ref，ask 座还让位）此前
  *  量出 0 让位 ⇒ 末行滚到点条带底下（375×812 实测重叠 25.75px，闸 O7 抓到）。
  *  入列后 clearance 按同一行实测，无点条（单文档）时仍回 0，零多余留白。 */
-const BOTTOM_CHROME_GLOBAL_SEL = '.ask-fab, .note-fab, .mf-dots';
+const BOTTOM_CHROME_GLOBAL_SEL = '.ask-fab, .note-fab, .stand-fab-group--br, .mf-dots';
 /** 末行与浮钮带顶之间的呼吸缝（与手机档 76 = 16 + 48 + 12 的 12 同一把尺）。 */
 export const BOTTOM_CLEARANCE_GAP = 12;
 

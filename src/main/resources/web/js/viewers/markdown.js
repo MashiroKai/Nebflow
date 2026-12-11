@@ -1591,7 +1591,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
   // 根因早于本批（git log -L：`pane.appendChild` 随 Canvas 改造批⑦ 2026-10-31
   // dc7c965bb 落地；本批堆叠快照腿只读克隆，与此无关 —— 申报存证）。
   pane.querySelectorAll(':scope > .canvas-md-scroll, :scope > .canvas-md-viewer').forEach((n) => n.remove());
-  pane.querySelectorAll(':scope > .canvas-source-toggle, :scope > .canvas-find-toggle').forEach((n) => n.remove());
+  pane.querySelectorAll(':scope > .canvas-source-toggle, :scope > .canvas-find-toggle, :scope > .canvas-bl-group').forEach((n) => n.remove());
   const mdHost = document.createElement('div');
   mdHost.className = 'canvas-md-viewer';
   // Image rewriting above is string based, so the same shared gate must be the
