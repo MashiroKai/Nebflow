@@ -98,17 +98,23 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
 
   const header = document.createElement('div');
   header.className = 'nf-hr-header';
+  const headerLeft = document.createElement('span');
+  headerLeft.className = 'nf-hr-head-left';
   const badge = document.createElement('span');
   badge.className = 'nf-hr-badge';
   badge.dataset.targetKind = kind;
   badge.textContent = badgeLabels[kind] || badgeLabels.bot;
-  header.appendChild(badge);
+  headerLeft.appendChild(badge);
   if (Number(receipt.attachmentsCount) > 0) {
     const attPill = document.createElement('span');
     attPill.className = 'nf-hr-attach-pill';
     attPill.textContent = `${receipt.attachmentsCount} 个附件`;
-    header.appendChild(attPill);
+    headerLeft.appendChild(attPill);
   }
+  header.appendChild(headerLeft);
+
+  const headerRight = document.createElement('span');
+  headerRight.className = 'nf-hr-head-right';
   if (receipt.deliveredAt) {
     const ts = document.createElement('span');
     ts.className = 'nf-hr-time';
@@ -117,8 +123,13 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
     } catch {
       ts.textContent = '';
     }
-    header.appendChild(ts);
+    if (ts.textContent) headerRight.appendChild(ts);
   }
+  const toggleEl = document.createElement('span');
+  toggleEl.className = 'nf-hr-toggle';
+  toggleEl.textContent = '展开';
+  headerRight.appendChild(toggleEl);
+  header.appendChild(headerRight);
 
   const botRow = document.createElement('div');
   botRow.className = 'nf-hr-bot-row';
@@ -184,36 +195,86 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
 
   const body = document.createElement('div');
   body.className = 'nf-hr-body';
+  let hasTitle = false;
+  let collapsibleTarget = null;
   if (kind === 'bot') {
     const titleEl = document.createElement('div');
     titleEl.className = 'nf-hr-title';
     appendTextWithRefs(titleEl, receipt.taskTitle || '转交任务');
     body.appendChild(titleEl);
+    hasTitle = true;
     if (receipt.taskDetail) {
       const detailEl = document.createElement('div');
       detailEl.className = 'nf-hr-detail';
       appendTextWithRefs(detailEl, receipt.taskDetail);
+      detailEl.hidden = true;
       body.appendChild(detailEl);
+      collapsibleTarget = detailEl;
     }
   } else {
+    const extraWrap = document.createElement('div');
+    extraWrap.className = 'nf-hr-extra';
     const msgText = receipt.message || receipt.taskDetail || '';
     if (msgText) {
       const detailEl = document.createElement('div');
       detailEl.className = 'nf-hr-detail';
       appendTextWithRefs(detailEl, msgText);
-      body.appendChild(detailEl);
+      extraWrap.appendChild(detailEl);
     } else if (receipt.taskTitle) {
       const titleEl = document.createElement('div');
       titleEl.className = 'nf-hr-title';
       appendTextWithRefs(titleEl, receipt.taskTitle);
       body.appendChild(titleEl);
+      hasTitle = true;
     }
     if (Array.isArray(receipt.attachmentNames) && receipt.attachmentNames.length > 0) {
       const attEl = document.createElement('div');
       attEl.className = 'nf-hr-attach-list';
       attEl.textContent = '附件：' + receipt.attachmentNames.join('、');
-      body.appendChild(attEl);
+      extraWrap.appendChild(attEl);
     }
+    if (extraWrap.childNodes.length > 0) {
+      if (hasTitle) {
+        extraWrap.hidden = true;
+        body.appendChild(extraWrap);
+        collapsibleTarget = extraWrap;
+      } else {
+        body.appendChild(extraWrap);
+        body.hidden = true;
+        collapsibleTarget = body;
+      }
+    }
+  }
+
+  if (collapsibleTarget) {
+    card.dataset.expanded = '0';
+    card.classList.add('is-collapsible');
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-expanded', 'false');
+    const toggleExpand = () => {
+      const next = card.dataset.expanded !== '1';
+      card.dataset.expanded = next ? '1' : '0';
+      card.classList.toggle('is-expanded', next);
+      card.setAttribute('aria-expanded', next ? 'true' : 'false');
+      collapsibleTarget.hidden = !next;
+      toggleEl.textContent = next ? '收起' : '展开';
+    };
+    card.addEventListener('click', (e) => {
+      if (e.target instanceof Element && e.target.closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
+        return;
+      }
+      toggleExpand();
+    });
+    card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleExpand();
+      }
+    });
+  } else {
+    toggleEl.style.display = 'none';
   }
 
   card.append(header, botRow, body);
@@ -580,14 +641,8 @@ export function renderIncomingHandoffMiniCard(container, parsed, opts = {}) {
   appendTextWithRefs(titleEl, parsed.taskTitle || '会话转交');
   body.appendChild(titleEl);
 
-  let summaryEl = null;
   let fullEl = null;
   if (parsed.taskDetail || parsed.contextRefsText) {
-    summaryEl = document.createElement('div');
-    summaryEl.className = 'nf-hm-summary';
-    summaryEl.textContent = parsed.taskDetail || parsed.contextRefsText;
-    body.appendChild(summaryEl);
-
     fullEl = document.createElement('div');
     fullEl.className = 'nf-hm-full';
     fullEl.hidden = true;
@@ -615,12 +670,17 @@ export function renderIncomingHandoffMiniCard(container, parsed, opts = {}) {
     card.classList.toggle('is-expanded', next);
     card.setAttribute('aria-expanded', next ? 'true' : 'false');
     fullEl.hidden = !next;
-    if (summaryEl) summaryEl.hidden = next;
     toggleEl.textContent = next ? '收起' : '展开';
   };
 
-  card.addEventListener('click', toggleExpand);
+  card.addEventListener('click', (e) => {
+    if (e.target instanceof Element && e.target.closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
+      return;
+    }
+    toggleExpand();
+  });
   card.addEventListener('keydown', (e) => {
+    if (e.target !== card) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       toggleExpand();
