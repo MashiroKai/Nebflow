@@ -1227,3 +1227,262 @@ html[data-theme="light"] #settings-content .about-brand-logo-dark { display: non
     min-width: 0;
   }
 }
+
+/* ── 资料卡统一标准（profile-card-standard 2026-12-11 单源样式）─────────── */
+.profile-card-ap-shell .profile-set-card {
+  padding: var(--set-card-pad-y, 6px) 0;
+}
+
+.profile-card-ap-shell .profile-danger-card {
+  padding: 0;
+}
+
+.profile-card-config-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--set-group-gap, 14px);
+  min-width: 0;
+}
+
+.profile-card-ap-shell .set-row.profile-card-row {
+  flex-wrap: nowrap;
+  gap: var(--set-row-gap, 10px);
+}
+
+.profile-card-ap-shell .set-row.profile-card-row .set-row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-card-ap-shell .set-row.profile-card-row .set-row-ctrl {
+  flex: 0 1 auto;
+  max-width: 52%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.profile-card-ap-shell .set-row.profile-card-row .set-row-ctrl .stand-select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.profile-card-ap-shell .profile-inline-input {
+  width: 180px;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-weight: 500;
+  font-size: var(--ds-fs-body);
+  padding: 5px 10px;
+  text-align: right;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-chip);
+  color: var(--ds-text);
+  transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
+}
+
+.profile-card-ap-shell .profile-inline-input:hover:not(:disabled) {
+  background: var(--ds-control-bg);
+  border-color: var(--ds-border-hairline);
+}
+
+.profile-card-ap-shell .profile-inline-input:focus {
+  outline: none;
+  background: var(--ds-control-bg);
+  border-color: rgb(var(--sapphire) / 0.55);
+}
+
+.profile-card-ap-shell .profile-inline-input:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.profile-card-ap-shell .set-row-hint {
+  padding: 0 var(--set-row-pad-x) var(--ds-space-2);
+}
+
+.profile-card-ap-shell .set-row-hint + .set-row,
+.profile-card-ap-shell .set-row-hint + .set-nav {
+  position: relative;
+}
+
+.profile-card-ap-shell .set-row-hint + .set-row::before,
+.profile-card-ap-shell .set-row-hint + .set-nav::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
+  right: var(--set-row-pad-x);
+  height: 1px;
+  background: var(--ds-border-hairline);
+}
+
+.profile-modal-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  max-width: 100%;
+  min-width: 0;
+}
+
+body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop {
+  z-index: 10050;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--ds-overlay);
+}
+
+body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal-frame {
+  width: min(560px, 92vw);
+  height: auto;
+  max-height: 88vh;
+}
+
+body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 88vh;
+  border-radius: var(--ds-radius-card-lg);
+}
+
+body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
+  padding-bottom: 64px;
+}
+
+.profile-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 36px;
+  margin-bottom: var(--ds-space-1);
+}
+
+.profile-subpage-header {
+  justify-content: flex-start;
+  gap: var(--ds-space-2);
+}
+
+.profile-modal-title {
+  margin: 0;
+  font-size: var(--ds-fs-title, 15px);
+  font-weight: 600;
+  color: var(--ds-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-subpage-back-btn {
+  flex-shrink: 0;
+}
+
+.profile-subpage-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--set-group-gap, 14px);
+  min-width: 0;
+}
+
+.profile-subpage-field {
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
+}
+
+.profile-subpage-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 88px;
+}
+
+.profile-danger-btn {
+  position: relative;
+  width: 100%;
+  min-height: var(--set-row-h, 44px);
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
+  border: none;
+  background: transparent;
+  color: var(--color-danger, #ef4444);
+  font-family: inherit;
+  font-size: var(--ds-fs-body);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--dur-2) ease;
+}
+
+.profile-danger-btn + .profile-danger-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--set-row-pad-x);
+  right: var(--set-row-pad-x);
+  height: 1px;
+  background: var(--ds-border-hairline);
+}
+
+.profile-danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 8%, transparent);
+}
+
+.profile-danger-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.profile-subpage-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--set-row-pad-x);
+}
+
+.profile-member-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.profile-member-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ds-fs-body);
+  color: var(--ds-text);
+}
+
+.profile-member-role-pill {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-control-bg);
+  flex-shrink: 0;
+}
+
+.profile-member-kick-btn {
+  padding: 4px 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 30%, transparent);
+  background: transparent;
+  color: var(--color-danger, #ef4444);
+  font-size: var(--ds-fs-meta);
+  cursor: pointer;
+}
+
+.profile-member-kick-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, transparent);
+}
