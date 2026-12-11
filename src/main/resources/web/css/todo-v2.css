@@ -1216,3 +1216,27 @@ body.mobile-layer .v2-top-create-btn::after {
   color: var(--color-text-muted);
   line-height: 1.4;
 }
+
+.v2-cron-preview {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--ds-radius-chip, 8px);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.08));
+}
+
+.v2-cron-preview.is-error {
+  color: var(--color-danger, #ef4444);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.v2-pill-failed {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--color-danger, #ef4444);
+}
+
+.v2-row-failed {
+  border-color: rgba(239, 68, 68, 0.35);
+}

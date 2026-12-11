@@ -6,7 +6,7 @@ import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.AgentCommand
 import nebflow.core.SessionStorePort
-import nebflow.core.tools.{ScheduleTool, ToolContext}
+import nebflow.core.tools.{EventTaskTool, ScheduleTool, ToolContext}
 import nebflow.shared.{SessionMeta, UiMessage}
 
 import java.net.InetSocketAddress
@@ -96,7 +96,7 @@ class EventTaskE2ESpec extends CatsEffectSuite:
       _ <- cleanupDir(dir)
     yield
       assertEquals(routed.size, 0)
-      assertEquals(reloaded.map(_.status), Some(EventTaskStatus.Completed))
+      assertEquals(reloaded, None)
 
   test("E2E-2 条件: sh sentinel exit code flips -> met injects; unmet re-checks and auto-PAUSED after TTL"):
     var nowMs = 1_765_400_000_000L
@@ -476,7 +476,7 @@ class EventTaskE2ESpec extends CatsEffectSuite:
       yield
         assertEquals(routed.size, 1)
         assert(routed.head._2.payload.contains("盯 Beta3 CI 构建"))
-        assertEquals(after.map(_.status), Some(EventTaskStatus.Completed))
+        assertEquals(after, None)
 
     run.guarantee(IO.blocking(server.stop(0)))
 
@@ -493,3 +493,294 @@ class EventTaskE2ESpec extends CatsEffectSuite:
       )
       _ <- cleanupDir(dir)
     yield assert(res.isLeft)
+
+  test("E2E-11 cron-1: '* * * * *' fires every minute on virtual clock with zero duplicate"):
+    val zone = java.time.ZoneId.systemDefault()
+    val t0 = java.time.ZonedDateTime.of(2026, 12, 11, 10, 0, 0, 0, zone).toInstant.toEpochMilli
+    var nowMs = t0 + 60_000L // 10:01:00
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    for
+      dir <- newTempDir("cron-min")
+      store = new EventTaskStore(dir)
+      svc = mkService(dir, routed, () => nowMs, bootAtMs = t0)
+      parsed = CronExpression.parse("* * * * *").toOption.get
+      firstAt = parsed.nextFireAfter(t0, zone).get
+      _ = assertEquals(firstAt, t0 + 60_000L)
+      task = EventTask.create(
+        title = "每分钟巡检",
+        content = "cron 每分钟触发",
+        targetSessionId = "s1",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(firstAt, repeat = None, cron = Some("* * * * *")),
+        now = t0,
+        id = "e2e-cron-1"
+      )
+      _ <- store.create(task)
+      // Tick 1 at 10:01:00 -> fires once, advances nextTriggerAt to 10:02:00
+      _ <- svc.fireDueTasks()
+      _ = assertEquals(routed.size, 1)
+      // Tick 2 at 10:01:30 -> zero duplicate
+      _ = nowMs += 30_000L
+      _ <- svc.fireDueTasks()
+      _ = assertEquals(routed.size, 1)
+      // Tick 3 at 10:02:00 -> fires second time
+      _ = nowMs = t0 + 120_000L
+      _ <- svc.fireDueTasks()
+      after <- store.findById("e2e-cron-1")
+      _ <- cleanupDir(dir)
+    yield
+      assertEquals(routed.size, 2)
+      assertEquals(after.flatMap(_.nextTriggerAt), Some(t0 + 180_000L))
+      assertEquals(after.map(_.status), Some(EventTaskStatus.Running))
+
+  test("E2E-12 cron-2: parser supports */n, a-b, a,b, * and EventTaskTool rejects invalid cron"):
+    val zone = java.time.ZoneId.of("UTC")
+    val base = java.time.ZonedDateTime.of(2026, 12, 11, 8, 0, 0, 0, zone).toInstant.toEpochMilli
+    val expr = CronExpression.parse("*/15 9-11 * * 1,3,5").toOption.get
+    val fires = expr.nextNFires(base, 3, zone)
+    val expected1 = java.time.ZonedDateTime.of(2026, 12, 11, 9, 0, 0, 0, zone).toInstant.toEpochMilli
+    val expected2 = java.time.ZonedDateTime.of(2026, 12, 11, 9, 15, 0, 0, zone).toInstant.toEpochMilli
+    val expected3 = java.time.ZonedDateTime.of(2026, 12, 11, 9, 30, 0, 0, zone).toInstant.toEpochMilli
+    assertEquals(fires, List(expected1, expected2, expected3))
+    assert(CronExpression.parse("invalid cron").isLeft)
+    assert(CronExpression.parse("61 * * * *").isLeft)
+    assert(CronExpression.parse("* * * * 8").isLeft)
+    for
+      dir <- newTempDir("cron-reject")
+      store = new EventTaskStore(dir)
+      sr: nebflow.core.AgentRuntimePort = new nebflow.core.AgentRuntimePort:
+        override def eventTaskStore: EventTaskStore = store
+        override def eventTaskService: Option[EventTaskService] = None
+        def sessionStore: nebflow.core.SessionStore = ???
+        def actorSystem: nebflow.actor.ActorSystem = ???
+        def contextWindow: Int = 0
+        def effectiveSafetyMode: IO[nebflow.core.SafetyMode] = ???
+        def subAgentTaskStore: nebflow.core.SubAgentTaskStorePort = ???
+        def pluginMcp: nebflow.core.plugin.PluginMcpManager = ???
+        def neblinkService: Option[nebflow.core.NeblinkServicePort] = None
+        def dropboxService: Option[nebflow.core.DropboxServicePort[?]] = None
+        def friendService: Option[nebflow.core.FriendServicePort] = None
+        def healthMonitor: nebflow.core.ProviderHealthPort = ???
+        def interactionHubRef
+          : cats.effect.Ref[IO, Option[nebflow.actor.ActorRef[nebflow.actor.InteractionHubCommand]]] = ???
+        def spawnAgentActor(
+          system: nebflow.actor.ActorSystem,
+          p: nebflow.core.node.NodeRunner.SpawnParams
+        ): IO[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]] = ???
+        def spawnSupervisedAdapter(
+          system: nebflow.actor.ActorSystem,
+          params: nebflow.core.node.NodeRunner.SpawnParams,
+          childRef: nebflow.actor.ActorRef[nebflow.actor.AgentCommand],
+          childName: String,
+          description: String,
+          agentName: String,
+          subagentId: String,
+          parentSessionId: String,
+          initialPrompt: String,
+          source: String,
+          extraMetadata: io.circe.JsonObject = io.circe.JsonObject.empty,
+          wsSend: Option[Json => IO[Unit]] = None
+        ): IO[nebflow.actor.ActorRef[nebflow.actor.AgentEvent]] = ???
+        def agentActorBehavior(
+          agentDef: nebflow.actor.AgentDef,
+          wsSend: Json => IO[Unit],
+          depth: Int,
+          parentRef: Option[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]] = None,
+          sessionId: Option[String] = None,
+          sessionName: Option[String] = None,
+          initialMessages: List[nebflow.shared.Message] = Nil,
+          readTracker: Option[nebflow.shared.ReadTracker] = None,
+          fileHistory: Option[nebflow.shared.FileHistory] = None,
+          contextWindow: Int = nebflow.shared.Defaults.ContextWindow,
+          projectRoot: Option[String] = None,
+          rulesMd: Option[String] = None,
+          agentsMd: Option[String] = None,
+          folderId: Option[String] = None,
+          safetyMode: String = "confirm-edits",
+          gitBranch: Option[String] = None,
+          expectsMail: Boolean = false,
+          rootSessionId: String = "",
+          freezeExempt: Boolean = false,
+          isFlowNode: Boolean = false,
+          userFacingNode: Boolean = false,
+          flowNodeId: Option[String] = None,
+          isDispatcher: Boolean = false,
+          flowNodeRole: Option[String] = None,
+          projectName: Option[String] = None,
+          flowNodeName: Option[String] = None,
+          flowChainId: Option[String] = None,
+          sandboxEnabled: Boolean = false,
+          sandboxRoot: Option[String] = None,
+          sessionCwd: Option[String] = None,
+          projectSession: Boolean = false,
+          compactThresholdRatio: Option[Double] = None,
+          sessionDevice: Option[String] = None,
+          sessionDeviceWorkspace: Option[String] = None,
+          projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
+        ): nebflow.actor.Behavior[nebflow.actor.AgentCommand] = ???
+        def agentRegistry: cats.effect.Ref[IO, Map[String, nebflow.actor.AgentRecord]] = ???
+        def processingSessionIds: IO[List[String]] = IO.pure(Nil)
+      badRes <- EventTaskTool.call(
+        io.circe.JsonObject(
+          "action" -> Json.fromString("create"),
+          "kind" -> Json.fromString("scheduled"),
+          "content" -> Json.fromString("非法 cron"),
+          "cron" -> Json.fromString("99 * * * *")
+        ),
+        ToolContext(projectRoot = dir.toString, sessionId = Some("s1"), sharedResources = Some(sr))
+      )
+      okRes <- EventTaskTool.call(
+        io.circe.JsonObject(
+          "action" -> Json.fromString("create"),
+          "kind" -> Json.fromString("scheduled"),
+          "content" -> Json.fromString("合法 cron"),
+          "cron" -> Json.fromString("0 9 * * 1-5")
+        ),
+        ToolContext(projectRoot = dir.toString, sessionId = Some("s1"), sharedResources = Some(sr))
+      )
+      tasks <- store.listAll()
+      _ <- cleanupDir(dir)
+    yield
+      assert(badRes.isLeft, s"Expected invalid cron rejection, got $badRes")
+      assert(okRes.isRight, s"Expected valid cron acceptance, got $okRes")
+      assertEquals(tasks.flatMap(_.cronExpression), List("0 9 * * 1-5"))
+
+  test("E2E-13 cron-3: missed periods catch up once with note, and idle streak sets reviewFlag without altering cron"):
+    val zone = java.time.ZoneId.systemDefault()
+    val t0 = java.time.ZonedDateTime.of(2026, 12, 11, 10, 0, 0, 0, zone).toInstant.toEpochMilli
+    val bootAt = t0 + 300_000L // booted 5 min later (10:05)
+    var nowMs = bootAt
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    for
+      dir <- newTempDir("cron-catchup")
+      _ = SessionToolActivity.resetForSpec()
+      store = new EventTaskStore(dir)
+      svc = mkService(dir, routed, () => nowMs, bootAtMs = bootAt)
+      task = EventTask.create(
+        title = "补跑与空转测试",
+        content = "cron 补跑",
+        targetSessionId = "s-cron-idle",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(t0 + 60_000L, repeat = None, cron = Some("*/1 * * * *")),
+        now = t0,
+        id = "e2e-cron-3"
+      )
+      _ <- store.create(task)
+      // Tick 1 at 10:05 -> fires once with catch-up note, nextTriggerAt = 10:06
+      _ <- svc.fireDueTasks()
+      _ = assertEquals(routed.size, 1)
+      _ = assert(routed.head._2.payload.contains("补跑"), s"payload=${routed.head._2.payload}")
+      // Simulate 3 more idle fires (record tool activity before t0 so idleSince returns Some(true))
+      _ <- SessionToolActivity.recordAt("s-cron-idle", t0)
+      _ =
+        nowMs = bootAt + 60_000L; routed.clear()
+      _ <- svc.fireDueTasks()
+      _ =
+        nowMs = bootAt + 120_000L; routed.clear()
+      _ <- svc.fireDueTasks()
+      _ =
+        nowMs = bootAt + 180_000L; routed.clear()
+      _ <- svc.fireDueTasks()
+      finalTask <- store.findById("e2e-cron-3")
+      _ <- cleanupDir(dir)
+    yield
+      assertEquals(finalTask.flatMap(_.cronExpression), Some("*/1 * * * *"))
+      assertEquals(finalTask.map(_.reviewFlag), Some(true))
+      assertEquals(finalTask.map(_.idleStreak), Some(3))
+
+  test("E2E-14 ephemeral-1: one-shot task removed from store in same transaction on fire"):
+    var nowMs = 1_765_400_000_000L
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    for
+      dir <- newTempDir("ephemeral-oneshot")
+      store = new EventTaskStore(dir)
+      svc = mkService(dir, routed, () => nowMs, bootAtMs = nowMs)
+      oneShot = EventTask.create(
+        title = "一次性任务",
+        content = "触发即焚",
+        targetSessionId = "s1",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(nowMs - 1000L, repeat = None, cron = None),
+        now = nowMs - 2000L,
+        id = "e2e-oneshot"
+      )
+      recurring = EventTask.create(
+        title = "每日任务",
+        content = "保留",
+        targetSessionId = "s1",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(nowMs - 1000L, repeat = Some("daily"), cron = None),
+        now = nowMs - 2000L,
+        id = "e2e-daily"
+      )
+      _ <- store.create(oneShot)
+      _ <- store.create(recurring)
+      _ <- svc.fireDueTasks()
+      allAfter <- store.listAll()
+      _ <- cleanupDir(dir)
+    yield
+      assertEquals(routed.size, 1) // coalesced batch for s1
+      assert(!allAfter.exists(_.id == "e2e-oneshot"), "one-shot task must be removed immediately")
+      assert(allAfter.exists(_.id == "e2e-daily"), "recurring task must remain")
+
+  test("E2E-15 ephemeral-2: failed task is preserved across fireDueTasks and pruneCompleted until manual delete"):
+    val nowMs = 1_765_400_000_000L
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    for
+      dir <- newTempDir("ephemeral-failed")
+      store = new EventTaskStore(dir)
+      svc = mkService(dir, routed, () => nowMs, bootAtMs = nowMs)
+      failedTask = EventTask
+        .create(
+          title = "失败任务",
+          content = "需要人工处理",
+          targetSessionId = "s1",
+          kind = EventTaskKind.Scheduled,
+          triggerSpec = EventTriggerSpec.Scheduled(nowMs - 1000L, repeat = None),
+          now = nowMs - 2000L,
+          id = "e2e-failed"
+        )
+        .copy(status = EventTaskStatus.Failed, lastError = Some("boom"))
+      _ <- store.create(failedTask)
+      _ <- svc.fireDueTasks()
+      pruned <- store.pruneCompleted()
+      afterPrune <- store.findById("e2e-failed")
+      deleted <- store.delete("e2e-failed")
+      afterDelete <- store.findById("e2e-failed")
+      _ <- cleanupDir(dir)
+    yield
+      assertEquals(pruned, 0)
+      assertEquals(afterPrune.map(_.status), Some(EventTaskStatus.Failed))
+      assertEquals(deleted, true)
+      assertEquals(afterDelete, None)
+
+  test("E2E-16 ephemeral-3: EventTaskStore.pruneCompleted is idempotent and preserves running/paused/failed"):
+    val nowMs = 1_765_400_000_000L
+    for
+      dir <- newTempDir("ephemeral-prune")
+      store = new EventTaskStore(dir)
+      mk = (id: String, st: EventTaskStatus) =>
+        EventTask
+          .create(
+            title = id,
+            content = id,
+            targetSessionId = "s1",
+            kind = EventTaskKind.Scheduled,
+            triggerSpec = EventTriggerSpec.Scheduled(nowMs + 60_000L),
+            now = nowMs,
+            id = id
+          )
+          .copy(status = st)
+      _ <- store.create(mk("t-run", EventTaskStatus.Running))
+      _ <- store.create(mk("t-pause", EventTaskStatus.Paused))
+      _ <- store.create(mk("t-fail", EventTaskStatus.Failed))
+      _ <- store.create(mk("t-comp-1", EventTaskStatus.Completed))
+      _ <- store.create(mk("t-comp-2", EventTaskStatus.Completed))
+      firstPruned <- store.pruneCompleted()
+      secondPruned <- store.pruneCompleted()
+      remaining <- store.listAll()
+      _ <- cleanupDir(dir)
+    yield
+      assertEquals(firstPruned, 2)
+      assertEquals(secondPruned, 0)
+      assertEquals(remaining.map(_.id).toSet, Set("t-run", "t-pause", "t-fail"))

@@ -54,6 +54,10 @@ object EventTaskTool extends Tool:
       "delaySeconds" -> Json.obj("type" -> Json.fromString("integer")),
       "repeat" -> Json
         .obj("type" -> Json.fromString("string"), "description" -> Json.fromString("hourly | daily | weekly")),
+      "cron" -> Json.obj(
+        "type" -> Json.fromString("string"),
+        "description" -> Json.fromString("Standard 5-field cron expression: minute hour dayOfMonth month dayOfWeek")
+      ),
       "condition" -> Json.obj(
         "type" -> Json.fromString("string"),
         "description" -> Json.fromString("sh probe, git-tip:<repo>[#<branch>], or task-terminal:<project>:<nodeId>")
@@ -179,14 +183,24 @@ object EventTaskTool extends Tool:
                   val refPath = input("referencePath").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val validRepeats = Set("hourly", "daily", "weekly")
                   val repeat = input("repeat").flatMap(_.asString).map(_.trim.toLowerCase).filter(validRepeats.contains)
+                  val cronOpt = input("cron").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val detail = input("detail").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val nameOpt = input("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val specOrErr: Either[String, EventTriggerSpec] = kind match
                     case EventTaskKind.Scheduled =>
-                      parseTriggerAt(input, now).flatMap { at =>
-                        if at <= now then Left("triggerAt must be in the future")
-                        else Right(EventTriggerSpec.Scheduled(at, repeat, refPath))
-                      }
+                      cronOpt match
+                        case Some(cronExpr) =>
+                          CronExpression.parse(cronExpr).flatMap { parsed =>
+                            parsed.nextFireAfter(now, java.time.ZoneId.systemDefault()) match
+                              case Some(nextAt) =>
+                                Right(EventTriggerSpec.Scheduled(nextAt, None, refPath, Some(parsed.raw)))
+                              case None => Left(s"Cron expression has no future trigger time: $cronExpr")
+                          }
+                        case None =>
+                          parseTriggerAt(input, now).flatMap { at =>
+                            if at <= now then Left("triggerAt must be in the future")
+                            else Right(EventTriggerSpec.Scheduled(at, repeat, refPath))
+                          }
                     case EventTaskKind.Conditional =>
                       input("condition").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                         case None => Left("conditional event task requires condition")

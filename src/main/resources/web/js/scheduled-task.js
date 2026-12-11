@@ -28,20 +28,35 @@ function savePanelOpen(open) {
 }
 
 function updateBadge() {
-  const btn = $('#reminder-btn');
-  if (!btn) return;
   const activeCount = todoStore.eventTasks().filter((t) => t.status === 'running').length;
-  let badge = btn.querySelector('.reminder-badge');
-  if (activeCount > 0) {
-    if (!badge) {
-      badge = document.createElement('span');
-      badge.className = 'reminder-badge';
-      btn.appendChild(badge);
+  const label = activeCount > 99 ? '99+' : String(activeCount);
+
+  const btn = $('#reminder-btn');
+  if (btn) {
+    let badge = btn.querySelector('.reminder-badge');
+    if (activeCount > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'reminder-badge';
+        btn.appendChild(badge);
+      }
+      badge.textContent = label;
+      badge.classList.remove('overdue');
+    } else if (badge) {
+      badge.remove();
     }
-    badge.textContent = activeCount > 99 ? '99+' : String(activeCount);
-    badge.classList.remove('overdue');
-  } else if (badge) {
-    badge.remove();
+  }
+
+  const pillBadges = document.querySelectorAll('button[data-bot-action="auto-tasks"] .bot-pill-badge');
+  for (const el of pillBadges) {
+    if (!(el instanceof HTMLElement)) continue;
+    if (activeCount > 0) {
+      el.hidden = false;
+      el.textContent = label;
+    } else {
+      el.hidden = true;
+      el.textContent = '0';
+    }
   }
 }
 

@@ -403,8 +403,11 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
-    val original = parsedJson(text).hcursor.get[String]("originalInput").getOrElse("")
-    if original.isBlank then
+    val json = parsedJson(text)
+    val c = json.hcursor
+    val cronOpt = c.get[Option[String]]("cron").toOption.flatten.map(_.trim).filter(_.nonEmpty)
+    val original = c.get[String]("originalInput").getOrElse(cronOpt.getOrElse("")).trim
+    if original.isEmpty then
       wsSend(
         Json.obj(
           "type" -> "error".asJson,
@@ -413,24 +416,62 @@ private[gateway] object WsTasksWorkspaceHandlers:
         )
       )
     else
-      val zone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(parsedJson(text))
-      val parsed = zone.toRight("A valid time zone is required").flatMap { z =>
+      val zoneStrOpt = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
+      val zoneId = zoneStrOpt.flatMap(z => scala.util.Try(java.time.ZoneId.of(z)).toOption)
+      val isCronMode = cronOpt.isDefined || original.split("\\s+").length == 5
+      if isCronMode then
+        val expr = cronOpt.getOrElse(original)
+        val effectiveZone = zoneId.getOrElse(java.time.ZoneId.systemDefault())
         val now = System.currentTimeMillis()
-        ScheduleTool
-          .parseTriggerAt(Some(original.asJson), now, java.time.ZoneId.of(z))
-          .flatMap(at => Either.cond(at > now, at, "Time must be in the future"))
-      }
-      parsed match
-        case Right(at) =>
-          wsSend(
-            Json.obj(
-              "type" -> "eventTaskPreview".asJson,
-              "originalInput" -> original.asJson,
-              "triggerAt" -> at.asJson,
-              "timeZone" -> zone.asJson
+        nebflow.core.eventtask.CronExpression.parse(expr) match
+          case Right(parsedCron) =>
+            val nextFires = parsedCron.nextNFires(now, 5, effectiveZone)
+            nextFires.headOption match
+              case Some(firstAt) =>
+                wsSend(
+                  Json.obj(
+                    "type" -> "eventTaskPreview".asJson,
+                    "originalInput" -> original.asJson,
+                    "cron" -> parsedCron.raw.asJson,
+                    "triggerAt" -> firstAt.asJson,
+                    "nextTriggers" -> nextFires.asJson,
+                    "timeZone" -> effectiveZone.getId.asJson
+                  )
+                )
+              case None =>
+                wsSend(
+                  Json.obj(
+                    "type" -> "eventTaskFormFallback".asJson,
+                    "originalInput" -> original.asJson,
+                    "error" -> "Cron expression has no future trigger time".asJson
+                  )
+                )
+          case Left(err) =>
+            wsSend(
+              Json.obj(
+                "type" -> "eventTaskFormFallback".asJson,
+                "originalInput" -> original.asJson,
+                "error" -> err.asJson
+              )
             )
-          )
-        case Left(_) => wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
+      else
+        val parsed = zoneStrOpt.toRight("A valid time zone is required").flatMap { z =>
+          val now = System.currentTimeMillis()
+          ScheduleTool
+            .parseTriggerAt(Some(original.asJson), now, java.time.ZoneId.of(z))
+            .flatMap(at => Either.cond(at > now, at, "Time must be in the future"))
+        }
+        parsed match
+          case Right(at) =>
+            wsSend(
+              Json.obj(
+                "type" -> "eventTaskPreview".asJson,
+                "originalInput" -> original.asJson,
+                "triggerAt" -> at.asJson,
+                "timeZone" -> zoneStrOpt.asJson
+              )
+            )
+          case Left(_) => wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
 
   private def handleGetTaskList(
     ctx: WsDispatchCtx,
@@ -588,30 +629,46 @@ private[gateway] object WsTasksWorkspaceHandlers:
     kind: EventTaskKind,
     triggerAtOpt: Option[Long],
     repeatOpt: Option[String],
+    cronOpt: Option[String],
     probeKindRaw: Option[String],
     probeParamRaw: Option[String],
     intervalMsOpt: Option[Long],
     now: Long
-  ): EventTriggerSpec =
+  ): Either[String, EventTriggerSpec] =
     val cleanRepeat = repeatOpt.map(_.trim).filter(r => r.nonEmpty && r != "none")
+    val cleanCron = cronOpt.map(_.trim).filter(_.nonEmpty)
     kind match
       case EventTaskKind.Scheduled =>
-        EventTriggerSpec.Scheduled(triggerAt = triggerAtOpt.getOrElse(now + 3_600_000L), repeat = cleanRepeat)
+        cleanCron match
+          case Some(expr) =>
+            nebflow.core.eventtask.CronExpression.parse(expr).flatMap { parsed =>
+              parsed.nextFireAfter(now, java.time.ZoneId.systemDefault()) match
+                case Some(nextAt) =>
+                  Right(EventTriggerSpec.Scheduled(triggerAt = nextAt, repeat = None, cron = Some(parsed.raw)))
+                case None =>
+                  Left(s"Cron expression has no future trigger time: $expr")
+            }
+          case None =>
+            Right(
+              EventTriggerSpec.Scheduled(triggerAt = triggerAtOpt.getOrElse(now + 3_600_000L), repeat = cleanRepeat)
+            )
       case EventTaskKind.Conditional =>
         val rawParam = probeParamRaw.map(_.trim).filter(_.nonEmpty).getOrElse("true")
         val (detectedKind, _) = ConditionalProbeKind.detectFromCondition(rawParam)
         val pk = probeKindRaw.flatMap(s => ConditionalProbeKind.fromWire(s).toOption).getOrElse(detectedKind)
         val intervalMs = math.max(60_000L, intervalMsOpt.getOrElse(15 * 60 * 1000L))
-        EventTriggerSpec.Conditional(
-          probeKind = pk,
-          probeParam = rawParam,
-          intervalMs = intervalMs,
-          nextCheckAt = triggerAtOpt.getOrElse(now + intervalMs),
-          repeat = cleanRepeat
+        Right(
+          EventTriggerSpec.Conditional(
+            probeKind = pk,
+            probeParam = rawParam,
+            intervalMs = intervalMs,
+            nextCheckAt = triggerAtOpt.getOrElse(now + intervalMs),
+            repeat = cleanRepeat
+          )
         )
       case EventTaskKind.Heartbeat =>
         val intervalMs = math.max(60_000L, intervalMsOpt.getOrElse(30 * 60 * 1000L))
-        EventTriggerSpec.Heartbeat(intervalMs = intervalMs, nextBeatAt = now + intervalMs)
+        Right(EventTriggerSpec.Heartbeat(intervalMs = intervalMs, nextBeatAt = now + intervalMs))
 
   private def handleCreateEventTask(
     ctx: WsDispatchCtx,
@@ -636,27 +693,48 @@ private[gateway] object WsTasksWorkspaceHandlers:
       val kind = EventTaskKind.fromWire(kindRaw).getOrElse(EventTaskKind.Scheduled)
       val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
       val repeatOpt = c.get[Option[String]]("repeat").toOption.flatten
+      val cronOpt = c.get[Option[String]]("cron").toOption.flatten.map(_.trim).filter(_.nonEmpty)
       val probeKindRaw = c.get[String]("probeKind").toOption
       val probeParamRaw = c.get[String]("probeParam").toOption
       val intervalMsOpt = c.get[Long]("intervalMs").toOption
       val reqSid = c.get[String]("targetSessionId").toOption.orElse(c.get[String]("sessionId").toOption)
+      val botIdOpt = c.get[Option[String]]("botId").toOption.flatten.map(_.trim).filter(_.nonEmpty)
       val now = System.currentTimeMillis()
-      for
-        sid <- resolveDefaultSpiderSession(ctx, reqSid)
-        spec = buildEventTriggerSpec(kind, triggerAtOpt, repeatOpt, probeKindRaw, probeParamRaw, intervalMsOpt, now)
-        task = EventTask.create(
-          title = if title.nonEmpty then title else content,
-          content = if content.nonEmpty then content else title,
-          targetSessionId = sid,
-          kind = kind,
-          triggerSpec = spec,
-          source = EventTaskSource.System,
-          now = now
-        )
-        saved <- ctx.sharedResources.eventTaskStore.create(task)
-        _ <- ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange())
-        _ <- wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> saved.asJson))
-      yield ()
+      buildEventTriggerSpec(
+        kind,
+        triggerAtOpt,
+        repeatOpt,
+        cronOpt,
+        probeKindRaw,
+        probeParamRaw,
+        intervalMsOpt,
+        now
+      ) match
+        case Left(err) =>
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "createEventTask".asJson,
+              "message" -> err.asJson
+            )
+          )
+        case Right(spec) =>
+          for
+            sid <- resolveDefaultSpiderSession(ctx, reqSid)
+            task = EventTask.create(
+              title = if title.nonEmpty then title else content,
+              content = if content.nonEmpty then content else title,
+              targetSessionId = sid,
+              kind = kind,
+              triggerSpec = spec,
+              source = EventTaskSource.System,
+              now = now,
+              botId = botIdOpt
+            )
+            saved <- ctx.sharedResources.eventTaskStore.create(task)
+            _ <- ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange())
+            _ <- wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> saved.asJson))
+          yield ()
   end handleCreateEventTask
 
   private def handleUpdateEventTask(
@@ -678,52 +756,69 @@ private[gateway] object WsTasksWorkspaceHandlers:
       val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
       val repeatOpt =
         if c.downField("repeat").succeeded then Some(c.get[Option[String]]("repeat").toOption.flatten) else None
+      val cronFieldOpt =
+        if c.downField("cron").succeeded then Some(c.get[Option[String]]("cron").toOption.flatten) else None
       val probeParamOpt = c.get[String]("probeParam").toOption.map(_.trim).filter(_.nonEmpty)
       val intervalMsOpt = c.get[Long]("intervalMs").toOption
       val now = System.currentTimeMillis()
-      ctx.sharedResources.eventTaskStore
-        .updateById(id) { cur =>
-          val nextKind = kindOpt.getOrElse(cur.kind)
-          val nextTriggerAt = triggerAtOpt.orElse(cur.nextTriggerAt)
-          val nextRepeat = repeatOpt.getOrElse(cur.repeatPattern)
-          val nextSpec = buildEventTriggerSpec(
-            nextKind,
-            nextTriggerAt,
-            nextRepeat,
-            None,
-            probeParamOpt.orElse(cur.triggerSpec match
-              case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
-              case _ => None),
-            intervalMsOpt,
-            now
-          )
-          val computedNext = nextSpec match
-            case EventTriggerSpec.Scheduled(at, _, _) => Some(at)
-            case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _) => Some(at)
-            case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
-          cur.copy(
-            title = titleOpt.getOrElse(cur.title),
-            content = contentOpt.getOrElse(cur.content),
-            kind = nextKind,
-            triggerSpec = nextSpec,
-            nextTriggerAt = if cur.status == EventTaskStatus.Running then computedNext else cur.nextTriggerAt,
-            updatedAt = now,
-            revision = cur.revision + 1
-          )
-        }
-        .flatMap {
-          case Some(updated) =>
-            ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
-              wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
-          case None =>
-            wsSend(
-              Json.obj(
-                "type" -> "error".asJson,
-                "msgType" -> "updateEventTask".asJson,
-                "message" -> s"EventTask $id not found".asJson
-              )
+      val preValidateCron = cronFieldOpt.flatten.map(_.trim).filter(_.nonEmpty) match
+        case Some(expr) => nebflow.core.eventtask.CronExpression.parse(expr).map(_ => ())
+        case None => Right(())
+      preValidateCron match
+        case Left(err) =>
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "updateEventTask".asJson,
+              "message" -> err.asJson
             )
-        }
+          )
+        case Right(()) =>
+          ctx.sharedResources.eventTaskStore
+            .updateById(id) { cur =>
+              val nextKind = kindOpt.getOrElse(cur.kind)
+              val nextTriggerAt = triggerAtOpt.orElse(cur.nextTriggerAt)
+              val nextRepeat = repeatOpt.getOrElse(cur.repeatPattern)
+              val nextCron = cronFieldOpt.getOrElse(cur.cronExpression)
+              val nextSpec = buildEventTriggerSpec(
+                nextKind,
+                nextTriggerAt,
+                nextRepeat,
+                nextCron,
+                None,
+                probeParamOpt.orElse(cur.triggerSpec match
+                  case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
+                  case _ => None),
+                intervalMsOpt,
+                now
+              ).getOrElse(cur.triggerSpec)
+              val computedNext = nextSpec match
+                case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
+                case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _) => Some(at)
+                case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
+              cur.copy(
+                title = titleOpt.getOrElse(cur.title),
+                content = contentOpt.getOrElse(cur.content),
+                kind = nextKind,
+                triggerSpec = nextSpec,
+                nextTriggerAt = if cur.status == EventTaskStatus.Running then computedNext else cur.nextTriggerAt,
+                updatedAt = now,
+                revision = cur.revision + 1
+              )
+            }
+            .flatMap {
+              case Some(updated) =>
+                ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                  wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+              case None =>
+                wsSend(
+                  Json.obj(
+                    "type" -> "error".asJson,
+                    "msgType" -> "updateEventTask".asJson,
+                    "message" -> s"EventTask $id not found".asJson
+                  )
+                )
+            }
   end handleUpdateEventTask
 
   private def handleToggleEventTask(

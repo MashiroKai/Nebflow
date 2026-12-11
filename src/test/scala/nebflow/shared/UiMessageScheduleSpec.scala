@@ -17,7 +17,7 @@ import munit.FunSuite
  *  ④ 宽松透传：schedule 键形态不合（非对象）不炸解码（回落该值原样保留，
  *     引擎不解释内部字段）。
  *
- * 唯一写点 = `nebflow.core.scheduler.ScheduledTaskService.triggerTask`
+ * 唯一写点 = `nebflow.core.eventtask.EventTaskService.injectAndBroadcast`
  * （落盘 + 广播同源；渲染分支钉面见 `ScheduleCardContractSpec`）。
  */
 class UiMessageScheduleSpec extends FunSuite:
