@@ -180,6 +180,11 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
      机检 = scripts/check-input-surface.mjs I7（输入件 border-radius 禁 inherit）。 */
   border-radius: var(--nf-field-bare-radius);
   box-shadow: none;
+  /* 移动端原生 tap 高亮关掉（输入面圆角与响应统一批 2026-12-12 改判）：WebKit 会在
+     被点到的**裸件**上闪一块矩形灰（裸件贴字、几何与外壳不一致 ⇒ 观感突兀）。
+     按下反馈统一由宿主外壳的 `--nf-field-press-wash` 承担（见本文件「按下反馈」段），
+     一处口径，鼠标与触摸同观感。 */
+  -webkit-tap-highlight-color: transparent;
   /* 刻意**不写** outline: none —— 裸件同样要被键盘看见。焦点态归下面两条
      焦点规则（指针压回中性 / 键盘给内缩环），此处写 none 会把它们一起盖掉。 */
 }
@@ -318,40 +323,49 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
   transition: box-shadow var(--ds-dur-hover) var(--ds-ease-std);
 }
 
-/* ── 点击响应：全站唯一焦点环词汇，落在宿主外壳的内缩带上 ────────────────────
-   作者令（2026-12-12 00:04，逐字）：「统一一下我们的输入框的这个圆角和点击的
-   阴影响应吧 阴影响应可以是圆角但是不能遮挡文字 只是一个响应而已」。
-   本段 = 「点进输入框时该有什么反馈」的唯一落点。三条硬约束：
-     · 词汇不新开 —— 环色/环宽只取 `--nf-focus-ring*`（css/keyboard.css 单源，
-       focus-ring-unify 批已把「输入框自己一套环令牌」判死；本批不再立第二套，
-       故零新增令牌）；
-     · 圆角视觉保留 —— 环画在外壳上，半径随外壳（20px）走，全程不碰 border-radius
-       （`check:no-hover-radius-morph` / F8 都不受影响）；
-     · 不进文字安全区 —— 环是**内缩**档（offset = -环宽），落在外壳 rim 带里；
-       安全区不变量 = 外壳内距 > |offset| + 环宽（实测 `.ask-input` 4px 内距对 2+2
-       仍有 1px 净空、`.note-body` 12px 富余），故物理上进不到内容盒 —— 由
-       `tests/input-radius-focus-clip.spec.mjs` 的 S3/S4 按像素钉住（环可见 ∧
-       文字行盒内零差异）。
-   被本批取代的旧形态：点击 ask / 记事本输入条**零响应**（`.ask-input` 不在输入件
-   清单里，`:focus` 灰线压深那条规则选不中它），而当时唯一的可见反馈是裸件自己
-   那条内缩环 —— 裸件内距为 0，那 1px 正压在首字与 IME 下划线上（与「不能遮挡
-   文字」正面冲突）。现在「点」的响应落在**外壳**上（内距是安全区），「Tab」的
-   可见性仍由内层件的键盘环承担 —— 两个通道各归各位，无障碍不因本批丢失。
-   指针态限定：键盘态已有内层环，不再叠一层（同一动作只有一个反馈）。 */
-html[data-nf-modality="pointer"] .ask-input:has(textarea:focus),
-html[data-nf-modality="pointer"] .ask-input:has(input:focus),
-html[data-nf-modality="pointer"] .nf-findbar:has(.nf-findbar-input:focus),
-html[data-nf-modality="pointer"] .tfl-hit-replyrow:has(.tfl-hit-reply:focus),
-html[data-nf-modality="pointer"] .ta-reply-input:has(textarea:focus),
-html[data-nf-modality="pointer"] .ta-qd-answer-input:has(textarea:focus),
-html[data-nf-modality="pointer"] #input-bar:has(#input:focus),
-html[data-nf-modality="pointer"] .fm-input-bar:has(.fm-input:focus),
-html[data-nf-modality="pointer"] .note-body:has(textarea:focus),
-/* 盒式件（自带底/边/内距的独立输入）同一条语义、同一档环：它的内距 12px ≫ 环厚，
-   内缩环同样进不到内容盒 —— 与外壳档是同一份读数，不是第二套。 */
-html[data-nf-modality="pointer"] .nf-field:focus {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+/* ── 按下反馈：唯一一档「灰色内影」，只在按住可输入区域时出现 ────────────────
+   作者令（2026-12-12 01:48 改判，逐字）：「不是，我不要那个圆的、聚焦的灰色框。
+   我说的是点击输入框，也就是在可输入区域的时候，有一个灰色的反馈，那个阴影才是
+   那一个」。
+   ⇒ 上一版把「响应」画成了**常驻聚焦环**（灰色 outline 圈住外壳），方向错了。
+     本段把方向纠正回来，四条硬约束：
+       ① **聚焦不常驻任何框/环** —— 全段零 outline、零 border-radius 变化；松手即回到
+          干净的静息外观（外壳上不留任何痕迹，键盘态的无障碍环仍由内层件的
+          `:focus-visible` 承担，与 base 行为逐字相同）；
+       ② 「灰色反馈」= 按住（`:active`，鼠标按住 / 触摸按住）期间的一层**内影渐变**
+          （令牌 `--nf-field-press-wash`：正文色 10% → 4% 自上而下，两主题都是「压一下」
+          的灰，零裸色值、零品牌色）—— 刻意不用 outline（那是"框"）也不用
+          `box-shadow`（各宿主外壳的影令牌分属 glass.css / 本文件，改影要抄第二份材质，
+          且 inset 一圈在半透明玻璃上更像"框"）；
+       ③ 落点 = 宿主外壳（内距 ≥4px 的安全区），且 `background-image` 画在**底色之上、
+          子内容之下** ⇒ 物理上压不到字，也不受裸件任何圆角裁剪；
+       ④ 移动端原生 tap 高亮（`-webkit-tap-highlight-color` 在裸件上那块贴字的灰块）
+          在裸件块里统一关掉，反馈只由这一档承担 —— 一处口径，两种输入设备同观感。
+   副作用为零的证明：`background-image` 只加一层像素，不改底色/边框/圆角/影，所以
+   静息态与 base 逐值相同（input-surface / focus-ring / glass 门禁读数一致）；
+   松手后 `:active` 消失 ⇒ 该层消失。 */
+.ask-input:has(textarea:active),
+.ask-input:has(input:active),
+#input-bar:has(#input:active),
+.fm-input-bar:has(.fm-input:active),
+.nf-findbar:has(.nf-findbar-input:active),
+.ta-reply-input:has(textarea:active),
+.ta-qd-answer-input:has(textarea:active),
+.tfl-hit-replyrow:has(.tfl-hit-reply:active),
+.nf-field:active {
+  background-image: var(--nf-field-press-wash);
+  -webkit-tap-highlight-color: transparent;
+}
+/* 记事本内容盒单开一行（不是第二套造型，同一档内影）——这一行必须带 `!important`：
+   glass.css 的「不透明实体面」批给 `.note-body` 写过
+   `body:not(.mobile-layer) :is(.ui-panel, …, .note-body, …) { background: … }`，
+   `:is()` 按最特异实参计权，实参里有 `#settings-modal` 等 id ⇒ 该规则是 (1,1,1)，
+   而全组首选只有 (0,2,1)；类选择器再怎么叠加也赢不过 id，故此处让 `background-image`
+   这一**个长写**（不是 shorthand，不会碰触发批的 background-color）胜出。该 longhand
+   唯一在场声明就是本行，等于「谁也没在写它」，不构成第二条材质。 */
+.note-dock:not(.closed) .note-body:has(textarea:active) {
+  background-image: var(--nf-field-press-wash) !important;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* ── 状态档（同一种形态的状态，不是第二套形态）────────────────────────────

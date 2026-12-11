@@ -36,8 +36,11 @@
 //     `.ask-input textarea` 20px / `.note-body textarea` 12px / `#input` 0px），
 //     而裸件内距恒为 0 ⇒ 那个"捡来的"圆角会按圆弧把字形与 IME 下划线裁掉
 //     （实测 ask 13px / 记事本 11px 字形像素被裁）；② 裸件成员的圆角必须显式 `0`
-//     （零几何件不持有圆角，圆角与材质归宿主外壳）。运行时同一判据的像素版 =
-//     `tests/input-radius-focus-clip.spec.mjs` S1/S2。
+//     （零几何件不持有圆角，圆角与材质归宿主外壳）；③ 按下反馈（按住态那一层灰，
+//     `--nf-field-press-wash`）只许写 `background-image` 与 `-webkit-tap-highlight-color`
+//     —— 按住态再写 outline*/box-shadow/border-radius 就会变成作者否掉的「常驻灰框」
+//     或「改影 = 抄第二份宿主材质」。运行时同一判据的像素版 =
+//     `tests/input-radius-focus-clip.spec.mjs` S1/S2（②）与 S3/S4（③）。
 //
 // 输入面（input face）的机械定义 —— 不靠人记账：
 //   取选择器的**最右复合选择器**，命中任一条即算：
@@ -339,6 +342,32 @@ const ZERO_RADIUS = /^(var\(--nf-field-bare-radius\)|0|0px)$/;
   if (!bareFound || !bareZero) {
     addViolation('I7', STANDARD_FILE, 0, '.nf-field--bare',
       `裸件成员的 border-radius 必须是零值（var(--nf-field-bare-radius) 或 0；当前：${bareFound ? '非零值 / inherit' : '未声明'}）`, 'border-radius');
+  }
+}
+
+// I7③ 按下反馈只许画一层灰（作者令 2026-12-12 01:48，逐字：「不是，我不要那个圆的、
+// 聚焦的灰色框」）——按住态（选择器含 :active 且写了 background-image:
+// var(--nf-field-press-wash)）只允许这两个长写；一旦补 outline*/box-shadow/
+// border-radius，就回到「点击后留一圈灰框」或「改影=抄第二份宿主材质」的老路。
+// 静息态不受影响：本层只加一个像素层，不改底色/边框/圆角/影。
+const PRESS_ALLOWED = new Set(['background-image', '-webkit-tap-highlight-color']);
+{
+  let pressFound = false;
+  for (const rule of walkRules(readFileSync(STANDARD_FILE, 'utf8'))) {
+    if (!/:active\b/.test(rule.selector)) continue;
+    const decls = parseDecls(rule.body);
+    if (!decls.some((d) => d.prop === 'background-image' && /--nf-field-press-wash/.test(d.value))) continue;
+    pressFound = true;
+    for (const d of decls) {
+      if (PRESS_ALLOWED.has(d.prop)) continue;
+      addViolation('I7', STANDARD_FILE, rule.line, rule.selector,
+        `按下反馈只许画一层灰（多写了 ${d.prop}: ${d.value}）—— 按住态禁 outline*/box-shadow/border-radius`, d.prop);
+    }
+  }
+  if (!pressFound) {
+    addViolation('I7', STANDARD_FILE, 0, ':active',
+      '标准文件里缺按下反馈规则（选择器含 :active 且 background-image: var(--nf-field-press-wash)）—— 点击可输入区域时那一档灰色反馈没了',
+      'background-image');
   }
 }
 

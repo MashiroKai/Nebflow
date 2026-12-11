@@ -737,6 +737,16 @@ html[data-theme="light"] {
         禁止改回 `inherit`（解析对象是直接父节点 ⇒ 同一条标准在不同宿主上读出
         20/12/0 三个值，见 css/inputSurface.css 裸件块注）。 */
   --nf-field-bare-radius: 0;
+  /* 按下反馈（输入面圆角与响应统一批 2026-12-12 改判；作者令逐字：「我说的是点击
+     输入框，也就是在可输入区域的时候，有一个灰色的反馈，那个阴影才是那一个」）——
+     唯一一档**内影渐变**：只在 `:active`（按住）期间由宿主外壳铺一层，画在底色之上、
+     子内容之下（压不到字），松手即消失；聚焦不常驻任何框/环。
+     灰 = 正文色 10% → 4% 自上而下（暗主题近白/亮主题近黑 ⇒ 两主题都是「压一下」的
+     观感，零裸色值、零品牌色；顶部略深读作内影，不是一圈框）。 */
+  --nf-field-press-wash: linear-gradient(
+    color-mix(in srgb, var(--color-text) 10%, transparent),
+    color-mix(in srgb, var(--color-text) 4%, transparent)
+  );
   /* 键盘可见焦点环：几何/颜色唯一源 = css/keyboard.css 的 --nf-focus-ring*。
      focus-ring-unify 批（2026-11-22，作者批 B 案）取消了输入件的「压灰混色」——
      焦点环是全站一种颜色，不再由输入面另立一套（原 --nf-field-ring / -w / -offset

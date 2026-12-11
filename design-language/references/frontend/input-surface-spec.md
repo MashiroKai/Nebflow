@@ -73,25 +73,45 @@ datetime-local/month/week、`textarea`、`select`）。新增一个 `<textarea>`
 
 | 通道 | 表现 | 实现 |
 |---|---|---|
-| 指针（鼠标点进来 / 触屏点） | 那根灰线压深一档（14% → 26% 正文色混色）+ 宿主外壳/件上出现全站唯一那一档焦点环（形状随件圆角，**内缩档**，落在外壳 rim 带里），**零位移、零光晕** | `:focus` + `html[data-nf-modality="pointer"] … :focus-visible { outline: none }` + 本文件「点击响应」段 |
+| 指针（鼠标点进来 / 触屏点） | 那根灰线压深一档（14% → 26% 正文色混色）；**外壳上不画任何框/环**（作者令 2026-12-12 01:48 逐字否掉「圆的、聚焦的灰色框」）；按住可输入区域（`:active`）期间外壳铺一层灰色内影，松手即撤 | `:focus` + `html[data-nf-modality="pointer"] … :focus-visible { outline: none }` + 本文件「按下反馈」段（`--nf-field-press-wash`） |
 | 键盘（Tab 进来） | 2px 内缩描边环（`outline-offset: -1px`，压在框体自己的边上 = 读作「边框加粗」），色 `--nf-focus-ring` = 品牌蓝 45% + 正文色的**压灰混色** | `:focus-visible` + `html[data-nf-modality="keyboard"]`（由 `js/focusModality.js` 写 `data-nf-modality`） |
 
-### 3.1 响应的铁律：可以圆角，绝不进文字安全区
+### 3.1 响应的铁律：按下才有一层灰，聚焦零框，灰层绝不进文字安全区
 
 作者令（2026-12-12 00:04，逐字）：「统一一下我们的输入框的这个圆角和点击的阴影
-响应吧 阴影响应可以是圆角但是不能遮挡文字 只是一个响应而已」。
+响应吧 阴影响应可以是圆角但是不能遮挡文字 只是一个响应而已」；同日 01:48 看过第一版
+实拍后改判（逐字）：「不是，我不要那个圆的、聚焦的灰色框。我说的是点击输入框，也就是
+在可输入区域的时候，有一个灰色的反馈，那个阴影才是那一个」。
+
+⇒ 第一版把「响应」画成了**常驻聚焦环**（鼠标点进外壳就套一圈灰 outline），方向被否。
+现行口径只有一句：**响应 = 按住可输入区域期间的一层灰色内影**（`:active`），松手即撤；
+聚焦态外壳上零框、零环、零影变化。
 
 | 约束 | 判据 |
 |---|---|
-| 词汇不新开 | 环色只取 `--nf-focus-ring`、环宽只取 `--nf-focus-ring-w`（`css/keyboard.css` 单源）。输入面**不再立第二套环令牌** —— focus-ring-unify 批已把 `--nf-field-ring*` 判死（`check-focus-ring` F6）。 |
-| 圆角保留、零形变 | 环画在**宿主外壳**上，半径随外壳（ask/主会话 20px、记事本 12px）；焦点规则里零 `border-radius` 声明（F8），故 hover/focus 不改圆角（`check:no-hover-radius-morph`）。 |
-| 不进文字安全区 | 环带 = `[\|offset\|, \|offset\|+width]` = [2, 4] px（内缩档），必须整体小于「环目标边框盒 → 内层件内容盒」的净空。实测：`.ask-input` 左净空 5.0px（1px 余量）、`.note-body` 13.0px、`#input-bar` 93.0px、盒式件 13.0px —— 全部满足；像素面由 `tests/input-radius-focus-clip.spec.mjs` S3/S4 钉住（环可见 ∧ 文字行盒内两帧零差异）。 |
-| 一个动作一个反馈 | 指针态才画外壳环；键盘态已由内层件环承担，不叠第二层。 |
+| 聚焦零框/环 | 指针点进后外壳 `outline-style: none`、`box-shadow` = 静息值；环只留给键盘通道（`--nf-focus-ring` / `--nf-focus-ring-w`，`css/keyboard.css` 单源）。`tests/input-radius-focus-clip.spec.mjs` S4 钉住「松手后 outline=none ∧ 逐像素回到按下前」。 |
+| 灰层只在按住期间 | 唯一令牌 `--nf-field-press-wash`（正文色 10% → 4% 竖向内影渐变，两主题同档、零裸色值），只由 `:active` 期间的 `background-image` 铺一层；**零 outline、零 box-shadow、零 border-radius 变化** ⇒ 松手后逐像素回到按下前。机检 I7③ 只许这两个长写出现在按下规则里。 |
+| 不进文字安全区（不遮字） | 灰层画在宿主外壳**底色之上、子内容之下**，落点外壳内距即安全区：`.ask-input` 左净空 5.0px、`.note-body` 13.0px、`#input-bar` 93.0px、盒式件 13.0px。像素判据 = 文字行盒内零**强差异**（逐通道 ≥48 = 覆盖/裁切级；灰层本身 ≤23/通道，判据按「背景级 vs 内容级」分离）。S3 四件全绿；改前树同一条判据 `press=none` / `press_px=0` 转红 8 条。 |
+| 移动端原生 tap 高亮关闭 | 裸件（`input`/`textarea`/`select`）统一 `-webkit-tap-highlight-color: transparent` —— 原生那块**贴字**的灰块（裸件内距恒 0 ⇒ 灰块紧贴字形，被大圆角裁后更突兀）退役，反馈只由外壳那一层承担：一处口径、两种输入设备同观感。 |
+| 一个动作一个反馈 | 按住 = 外壳灰层；键盘聚焦 = 内层件环。不叠第二层。 |
 
-**为什么不是「外圈环」**：外扩（`outline-offset` 正数）同样不压字，但 `check-focus-ring` F2
-把「焦点环几何」钉成内缩 2px 一档（作者批过的 B 案：环读作「边框加粗」，不外扩占位）。
-本批按既有裁决走内缩档，靠**外壳内距**当安全区 —— 若将来有人把 `.ask-input` 的 4px 内距
-改小，S3 的净空判据会立刻转红，不必等人眼去发现。
+**为什么不是 `outline` / `box-shadow` 画那层灰**：outline 一定读作"框"（作者否掉的正是它）；
+`box-shadow` 的影令牌按宿主分属 `glass.css`（`--cv-shadow`）与本文件（`--nf-field-shadow`），
+改影就得把每个宿主的影整条重抄 = 第二份材质，且 `inset` 影在半透明玻璃面上仍像"框"。
+`background-image` 只加一层像素，不改底色/边框/圆角/影 ⇒ 静息态与 base 逐值相同
+（input-surface / focus-ring / glass 门禁读数一致）。
+
+**一处特异性坑（照实记）**：`glass.css` 的「不透明实体面」批给 `.note-body` 写了
+`body:not(.mobile-layer) :is(…, .note-body, …) { background: … }`；`:is()` 按最特异实参
+计权（实参含 `#settings-modal` 等 id）⇒ (1,1,1)，且是 **shorthand**（会把 `background-image`
+重置为 `none`）。故记事本那条按下规则单开一行并带 `!important`，只压 `background-image`
+这一个长写（`--ds-surface` 底色不受影响）；`css/inputSurface.css` 就地注释了原因。
+类的叠加永远赢不过 id，这一条不写 `!important` 就静默失效 —— 实测正是这个症状。
+
+**键盘环为什么不进安全区**：环走内缩档（`[\|offset\|, \|offset\|+width]` = [2,4] px），
+必须整体小于「外壳边框盒 → 内层件内容盒」的净空；`check-focus-ring` F2 把内缩 2px 钉成
+唯一几何（作者批过的 B 案：环读作「边框加粗」，不外扩占位）。若将来有人把 `.ask-input` 的
+4px 内距改小，S3 的净空判据会立刻转红，不必等人眼去发现。
 
 为什么必须有那一层 JS：浏览器把**文本输入件**的 `:focus-visible` 口径定成「永远是」，
 鼠标点一下也算键盘可见焦点 —— 纯 CSS 做不到「点进去没有环、Tab 进去有环」。
@@ -99,11 +119,12 @@ datetime-local/month/week、`textarea`、`select`）。新增一个 `<textarea>`
 焦点可见性仍完全由 CSS 决定；**它没加载时环照样在**（`:focus-visible` 兜底），
 所以键盘可达性不依赖 JS。
 
-对比度（WCAG 1.4.11 / 2.4.11 门槛 3:1）：
+对比度（WCAG 1.4.11 / 2.4.11 门槛 3:1，只针对**键盘档**那圈内缩环；按下灰层是装饰性
+反馈，不承担可见性义务）：
 
 | 档 | 环色 vs 输入框底 | 读数 |
 |---|---|---|
-| 亮 | `--nf-field-ring` vs `--nf-field-bg` 合成底 | 见 §5 实测表（> 3:1） |
+| 亮 | `--nf-focus-ring` vs 输入框合成底 | 见 §5 实测表（> 3:1） |
 | 暗 | 同上 | 见 §5 实测表（> 3:1） |
 
 ## 4. 判据（可执行面 = `scripts/check-input-surface.mjs`）
@@ -116,7 +137,7 @@ datetime-local/month/week、`textarea`、`select`）。新增一个 `<textarea>`
 | I4 蓝不进输入面 | 输入面规则里没有 `--btn-focus-ring` / `--nf-focus-ring` / `--ds-focus-ring` / `--sapphire*` / `--glass-etched-border-focus` 与蓝字面量 | `border-color: rgb(var(--sapphire) / .45)`、`outline: 2px solid var(--nf-focus-ring)` |
 | I5 JS 注入面 | 没有对输入件内联写 `border*/background*/borderRadius/boxShadow/outline` | JS 里 `el.style.border = …` 造第二套 |
 | I6 豁免纪律 | 例外清单表每行都有具名选择器 + 判据号 + 理由（空理由 = 红）；缺表 = 红 | 「反正就这一次」的自留造型 |
-| I7 文字安全区 | 输入件的 `border-radius` 不写 `inherit`；裸件成员显式零圆角（`var(--nf-field-bare-radius)` 或 `0`） | `border-radius: inherit`（同一条标准在不同宿主读出 20/12/0 —— 裁字与「不统一」的同一来源）；裸件写非零档位 |
+| I7 文字安全区 | ①输入件的 `border-radius` 不写 `inherit`；②裸件成员显式零圆角（`var(--nf-field-bare-radius)` 或 `0`）；③按下反馈规则只许写 `background-image: var(--nf-field-press-wash)` 与 `-webkit-tap-highlight-color` | `border-radius: inherit`（同一条标准在不同宿主读出 20/12/0 —— 裁字与「不统一」的同一来源）；裸件写非零档位；按住态补 `outline`/`box-shadow`/`border-radius`（= 作者否掉的「常驻灰框」，或改影抄第二份宿主材质），或按下反馈规则整个丢了 |
 
 **判据盲点（照实记，不装作没有）**：I2 的输入面判定看「最右复合选择器的元素名或
 类名末段（input/textarea/select）」，因此①容器类（`.wg-search` 这类外壳）不在判据内
@@ -144,17 +165,26 @@ datetime-local/month/week、`textarea`、`select`）。新增一个 `<textarea>`
 装置：`tests/input-radius-focus-clip.spec.mjs`（真 Chromium，零端口，指针事件为 trusted，
 故 `data-nf-modality="pointer"` 由产品 `js/focusModality.js` 真实写入；暗/亮双主题）。
 「裁字像素」= 文字行盒区域内「现状」与「该件圆角强制归 0」两帧的差异像素数（圆角裁字
-必然产生差异；零 = 圆角没碰字）。
+必然产生差异；零 = 圆角没碰字）。「按下灰层」= 真 `mouse.down` 按住期间的读数：
+外壳 `background-image` 是否由静息变渐变 ∧ 文字行盒外是否有像素差异 ∧ 行盒内零**强差异**
+（逐通道 ≥48 = 覆盖/裁切级）。
 
-| 面 | 裸件圆角（改前 → 改后） | 裁字像素（改前 → 改后） | 点击响应（改前 → 改后） |
+| 面 | 裸件圆角（改前 → 改后） | 裁字像素（改前 → 改后） | 按下灰层（改前 → 改后） |
 |---|---|---|---|
-| Canvas Ask 输入条（报障现场） | 20px（inherit 自 `.ask-input`）→ **0** | 13（暗）/ 12（亮）→ **0** | 无 → 外壳内缩环 2px（净空 5.0px） |
-| 记事本输入条 | 12px（inherit 自 `.note-body`）→ **0** | 11 → **0** | 无 → 外壳内缩环（净空 13.0px） |
-| 主会话输入条 `#input` | 0px（inherit 自 `#input-wrap`，无圆角）→ 0 | 0 → 0 | 无 → 外壳内缩环（净空 93.0px） |
-| 盒式输入件（`.nf-field`） | 12px → 12px（盒式档不变） | 0 → 0 | 无 → 件内缩环（净空 13.0px） |
+| Canvas Ask 输入条（报障现场） | 20px（inherit 自 `.ask-input`）→ **0** | 13（暗）/ 12（亮）→ **0** | 无（`press=none` / `press_px=0`）→ 外壳铺灰、行盒内零强差异（净空 5.0px） |
+| 记事本输入条 | 12px（inherit 自 `.note-body`）→ **0** | 11 → **0** | 无 → 外壳铺灰、行盒内零强差异（净空 13.0px；需 `!important` 压 `glass.css` 的 surface shorthand，见 §3.1） |
+| 主会话输入条 `#input` | 0px（inherit 自 `#input-wrap`，无圆角）→ 0 | 0 → 0 | 无 → `#input-bar` 铺灰、行盒内零强差异（净空 93.0px） |
+| 盒式输入件（`.nf-field`） | 12px → 12px（盒式档不变） | 0 → 0 | 无 → 件上铺灰、行盒内零强差异（净空 13.0px） |
 
 同一份 spec 在改前树（`git archive 91505015`）上 **28 条转红**（S1 形状档 / S2 裁字 /
-S3 响应 / S4 画出来），改后树 **80 条全绿** —— 判据有载力，不是「改完自己说自己好了」。
+S3 按下灰层×3 / S3 灰层画出来×3，暗亮各一遍），改后树 **104 条全绿**；两态各自的松手态
+（S4）在改后树上 8 条全绿：`outline=none`、`background-image` 回到静息值、与按下前逐像素同
+—— 即作者要的「不留常驻灰框」。判据有载力，不是「改完自己说自己好了」。
+
+**判据阈值的诚实记录**：S3 的「不遮字」阈值最初写成「三通道和 >60」（沿用 T2 时代的经验值），
+在浅色主题下把灰层本身的 `255 → 232`（三通道和 69）误判成"遮字"，实测 1566 个假阳性 ——
+已改成逐通道 ≥48：灰层最强也就 23/通道，而任何一次「字被盖住/被切掉」都是 ≥100/通道。
+这不是放水，是把阈值按「背景级 vs 内容级」分离（写在 spec 源码同一处注释里）。
 
 （完整逐项读数与截图见批报告；本节只留结论性对照。）
 
@@ -173,12 +203,12 @@ S3 响应 / S4 画出来），改后树 **80 条全绿** —— 判据有载力�
 | 面 | 文件 | 说明 |
 |---|---|---|
 | 设计令牌单一源 | `src/main/resources/web/css/stand-tokens.css` | `--nf-field-*` 段（唯一出生地） |
-| 唯一标准（造型 + 焦点态） | `src/main/resources/web/css/inputSurface.css` | 元素级兜底 + 三个变体 + 两个焦点通道 |
+| 唯一标准（造型 + 焦点/按下态） | `src/main/resources/web/css/inputSurface.css` | 元素级兜底 + 三个变体 + 键盘环通道 + 「按下反馈」段（`--nf-field-press-wash`，只在 `:active`） |
 | 输入嫌体 | `src/main/resources/web/js/focusModality.js` | `html[data-nf-modality]`（pointer / keyboard） |
-| 机检 | `scripts/check-input-surface.mjs` | `make frontend-gates` / `make input-surface` / `--inventory` / `--json` |
+| 机检 | `scripts/check-input-surface.mjs` | `make frontend-gates` / `make input-surface` / `--inventory` / `--json`（I7①inherit ②裸件零圆角 ③按下反馈只许一层灰） |
 | 实测装置 | `tests/input-surface.spec.mjs` | 改前/改后对照 + 指针态/键盘态对照截图 |
-| 裁字/响应实测装置 | `tests/input-radius-focus-clip.spec.mjs` | S0–S5 像素判据（圆角零裁字、响应不遮字、响应可见、零形变）；`NEBFLOW_WEB_ROOT` 可指向改前树验红 |
-| 实拍取证脚本 | `tests/_capture-input-radius-closeup.mjs` | 首字特写 / 外壳全景（CDP `Input.imeSetComposition` 复现组字期 IME 下划线） |
+| 裁字/响应实测装置 | `tests/input-radius-focus-clip.spec.mjs` | S0–S6 像素判据（圆角零裁字、按下灰层可见、灰层不遮字、松手零残留、零形变）；`NEBFLOW_WEB_ROOT` 可指向改前树验红 |
+| 实拍取证脚本 | `tests/_capture-input-radius-closeup.mjs` | 首字特写 / 外壳全景 / 按住态 / 松手态（CDP `Input.imeSetComposition` 复现组字期 IME 下划线） |
 | 规范正文 | 本文件 | 词条、形态、变体、焦点、判据、例外 |
 
 相关：[[glass-spec]]（输入面的底与影来自毛玻璃标准，本文件不重复其配方）；

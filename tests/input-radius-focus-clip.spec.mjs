@@ -22,12 +22,13 @@
 //   S2 圆角零裁字   ：同区域「现状」vs「把该件圆角强制归 0」两帧，文字行盒内
 //                    **零像素差**（圆角若裁字，两帧必有差 —— 改前实测：ask 13px /
 //                    记事本 11px 的差）
-//   S3 响应可见且安全：指针点进输入件后，宿主外壳/件上出现 2px 实线环
-//                    （计算值 outlineStyle=solid、宽 = --nf-focus-ring-w）且环带
-//                    [|offset|,|offset|+width] 整体落在「环目标边框盒 → 内层件内容盒」
-//                    的净空之内（左边 = 首字、下边 = IME 下划线，取两者较小值）
-//   S4 响应不遮字   ：同区域「有响应」vs「全部 outline:none」两帧，文字行盒内
-//                    **零像素差**，且行盒外**有差**（证明确实画了，只是没进内容盒）
+//   S3 按下反馈     ：按住（`:active`，真 mouse.down）时可输入区域的外壳上出现
+//                    **一档灰色内影层**（外壳 background-image 由静息变渐变、
+//                    文字行盒外有像素差异）、**行盒内零强差异**（反馈画在底色之上、
+//                    内容之下，压不到字）。零 outline、零 box-shadow、零圆角变化
+//   S4 松手干净     ：mouse.up 后外壳 outline 非实线（无任何常驻聚焦框/环 —— 作者
+//                    否掉的正是那圈"圆的、聚焦的灰色框"）、灰层回到静息值（无残留）、
+//                    文字行盒内与按下前逐像素相同
 //   S5 零形变       ：静息 / 聚焦两态 border-radius 计算值逐字相同
 //                    （呼应 check:no-hover-radius-morph：hover/focus 不许改圆角）
 //   S6 零 pageerror
@@ -171,7 +172,8 @@ const shellRead = (sel) => {
   const c = getComputedStyle(el), r = el.getBoundingClientRect();
   return {
     radius: c.borderRadius, outlineStyle: c.outlineStyle, outlineWidth: parseFloat(c.outlineWidth) || 0,
-    outlineOffset: parseFloat(c.outlineOffset) || 0, rect: { x: r.x, y: r.y, w: r.width, h: r.height },
+    outlineOffset: parseFloat(c.outlineOffset) || 0, boxShadow: c.boxShadow, backgroundImage: c.backgroundImage,
+    rect: { x: r.x, y: r.y, w: r.width, h: r.height },
   };
 };
 
@@ -192,12 +194,21 @@ const diff = (page, a, b, region) => page.evaluate(async ({ a, b, region }) => {
   };
   const A = await load(a), B = await load(b);
   const inR = (x, y) => region && x >= region.x && y >= region.y && x < region.x + region.w && y < region.y + region.h;
-  let inside = 0, outside = 0;
+  let inside = 0, outside = 0, strong = 0;
   for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) {
     const i = (y * A.w + x) * 4;
-    const d = Math.abs(A.d.data[i] - B.d.data[i]) + Math.abs(A.d.data[i + 1] - B.d.data[i + 1]) + Math.abs(A.d.data[i + 2] - B.d.data[i + 2]);
+    const c = [0, 1, 2].map((k) => Math.abs(A.d.data[i + k] - B.d.data[i + k]));
+    const d = c[0] + c[1] + c[2];
     if (d <= 8) continue;
     if (!inR(x, y)) outside++; else inside++;
+    // 「强差异」= **逐通道** ≥48 的变化 = 覆盖/裁切级（字被盖掉、被切掉：正文像素
+    // 一进一出就是 ≥150/通道的跳变）。判「不遮字」用 strong。
+    // 阈值按「背景级 vs 内容级」分离，不按墨迹占比：按下反馈本身就是一层 10%→4% 的
+    // 灰层，浅色主题下底色 255 → 232 是 23/通道（三通道和 69），深色主题 28 → 45 是
+    // 17/通道 —— 两者都稳稳落在 48 之下；而任何一次「字被盖住」都是 ≥100/通道。
+    // （曾用三通道和 >60：浅色主题的 69 会被误判成"遮字"，实测 1566 个假阳性，
+    //   全部是 255→232 的背景像素。）
+    if (c[0] >= 48 || c[1] >= 48 || c[2] >= 48) { if (inR(x, y)) strong++; }
   }
   const hist = new Map();
   for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) {
@@ -210,7 +221,7 @@ const diff = (page, a, b, region) => page.evaluate(async ({ a, b, region }) => {
   for (const n of hist.values()) if (n > bestN) bestN = n;
   let total = 0;
   for (const n of hist.values()) total += n;
-  return { inside, outside, ink: total - bestN, size: { w: A.w, h: A.h } };
+  return { inside, outside, strong, ink: total - bestN, size: { w: A.w, h: A.h } };
 }, { a, b, region });
 
 const radiusOf = (v) => parseFloat(String(v)) || 0;
@@ -265,6 +276,7 @@ async function runFace(page, face, tag) {
 
   // ── S0 字确实画着 ───────────────────────────────────────────────────────
   const focusedFrame = await frame(page, crop);
+  const focusFrameForPress = focusedFrame; // 按下前基线（聚焦态、未按下）
   const probe = await diff(page, focusedFrame, focusedFrame, textRegion);
   ok(tag, `S0 ${face.label}：文字行盒内有墨迹（差分不是空对空）`, probe.ink > 30,
     `ink=${probe.ink} region=${JSON.stringify(textRegion)}`);
@@ -279,33 +291,46 @@ async function runFace(page, face, tag) {
   ok(tag, `S2 ${face.label}：圆角不裁字（文字行盒内两帧零差异）`, d2.inside === 0,
     `clipped_px=${d2.inside}`);
 
-  // ── S3 响应可见且落在文字安全区之外（计算值）────────────────────────────
-  // 环 = 全站唯一焦点环词汇（--nf-focus-ring*，内缩档）。安全区不变量：
-  // 环带 [|offset|, |offset|+width] 必须整体落在「环目标边框盒 → 内层件内容盒」
-  // 的净空之内，且两侧都要算（左边 = 首字，下边 = IME 下划线）。
-  const ring = shellFocused || focused;
-  const ringVisible = ring.outlineStyle === 'solid' && ring.outlineWidth >= 2;
-  const ringInner = Math.abs(ring.outlineOffset) + ring.outlineWidth;
-  const clearanceLeft = (focused.textBox.x - ring.rect.x);
-  const clearanceBottom = ((ring.rect.y + ring.rect.h) - (focused.textBox.y + focused.textBox.h));
-  const safe = Math.min(clearanceLeft, clearanceBottom);
-  ok(tag, `S3 ${face.label}：点击响应可见（solid ≥2px 环）`, ringVisible,
-    `outline=${ring.outlineStyle} ${ring.outlineWidth}px offset=${ring.outlineOffset} modality=${focused.modality}`);
-  ok(tag, `S3 ${face.label}：响应环落在文字安全区之外（环带 ${ringInner}px ≤ 净空 ${safe.toFixed(1)}px）`,
-    ringInner <= safe + 0.01,
-    `left=${clearanceLeft.toFixed(1)} bottom=${clearanceBottom.toFixed(1)}`);
+  // ── S3 按下有灰色反馈（`:active` 期间才有；计算值 + 像素双读）──────────
+  // 作者令（2026-12-12 01:48 改判）：「我说的是点击输入框，也就是在可输入区域的
+  // 时候，有一个灰色的反馈，那个阴影才是那一个」 ⇒ 反馈必须是**按住才出现的内影**，
+  // 且松手后不留任何框/环。
+  const focusPaint = await page.evaluate(shellRead, respTarget);
+  const box = await page.evaluate((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    return { x: r.x + r.width * 0.5, y: r.y + r.height * 0.5 };
+  }, face.inner);
+  await page.mouse.move(box.x, box.y);
+  await page.mouse.down();
+  await sleep(220);
+  const pressedShell = await page.evaluate(shellRead, respTarget);
+  // 按下真的落在被测件上（否则后面几条是在量别人 —— 面板互相遮挡时给明确红，不静默）
+  const pressedIsActive = await page.evaluate((sel) => !!document.querySelector(sel)?.matches(':active'), face.inner);
+  const pressFrame = await frame(page, crop);
+  const d3 = await diff(page, focusFrameForPress, pressFrame, textRegion);
+  ok(tag, `S3 ${face.label}：按下真的落在被测件上（:active 命中）`, pressedIsActive, `box=(${box.x.toFixed(0)},${box.y.toFixed(0)})`);
+  ok(tag, `S3 ${face.label}：按住时有灰色内影反馈（按下态铺了内影层，静息没有）`,
+    pressedShell.backgroundImage !== focusPaint.backgroundImage && /gradient/.test(pressedShell.backgroundImage),
+    `press=${String(pressedShell.backgroundImage).slice(0, 62)}`);
+  ok(tag, `S3 ${face.label}：按下反馈确实画出来了（文字行盒外有差异）`, d3.outside > 50,
+    `press_px=${d3.outside}`);
+  ok(tag, `S3 ${face.label}：按下反馈不遮字（文字行盒内零强差异：字没被盖住/切掉）`, d3.strong === 0,
+    `strong=${d3.strong} weak=${d3.inside}`);
 
-  // ── S4 响应不遮字（差分：有响应 vs outline 全关）──────────────────────
-  const noOutline = await page.addStyleTag({ content: '*, *::before, *::after { outline: none !important; }' });
-  await sleep(150);
-  const noRingFrame = await frame(page, crop);
-  await noOutline.evaluate((n) => n.remove());
-  await sleep(80);
-  const d4 = await diff(page, focusedFrame, noRingFrame, textRegion);
-  ok(tag, `S4 ${face.label}：响应不进内容盒（文字行盒内零差异）`, d4.inside === 0,
-    `covering_px=${d4.inside}`);
-  ok(tag, `S4 ${face.label}：响应确实画出来了（行盒外有差异）`, d4.outside > 50,
-    `ring_px=${d4.outside}`);
+  // ── S4 松手后干净：不留框/环、反馈层撤回、文字不动 ──────────────────────
+  await page.mouse.up();
+  await sleep(260);
+  const afterUp = await page.evaluate(shellRead, respTarget);
+  const afterFrame = await frame(page, crop);
+  const d4 = await diff(page, focusFrameForPress, afterFrame, textRegion);
+  ok(tag, `S4 ${face.label}：松手后外壳无任何常驻聚焦框/环（outline=none）`,
+    afterUp.outlineStyle === 'none' || afterUp.outlineWidth === 0,
+    `outline=${afterUp.outlineStyle} ${afterUp.outlineWidth}px`);
+  ok(tag, `S4 ${face.label}：松手后灰层撤回静息值（无残留反馈）`,
+    afterUp.backgroundImage === focusPaint.backgroundImage && afterUp.boxShadow === focusPaint.boxShadow,
+    `after=${String(afterUp.backgroundImage).slice(0, 40)}`);
+  ok(tag, `S4 ${face.label}：松手后与按下前逐像素同（除光标闪烁外零变化）`, d4.strong === 0,
+    `strong=${d4.strong} weak=${d4.inside}`);
 
   // ── S5 零形变（静息 vs 聚焦圆角逐字相同）──────────────────────────────
   ok(tag, `S5 ${face.label}：hover/focus 不改圆角`, idle.radius === focused.radius,
@@ -314,8 +339,9 @@ async function runFace(page, face, tag) {
   const shotDir = join(OUT, tag);
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(join(shotDir, `${face.id}-focus.png`), Buffer.from(focusedFrame, 'base64'));
-  writeFileSync(join(shotDir, `${face.id}-no-response.png`), Buffer.from(noRingFrame, 'base64'));
-  return { face: face.id, idle, focused, shellIdle, shellFocused, crop, textRegion, clipped: d2.inside, cover: d4.inside, ringPx: d4.outside };
+  writeFileSync(join(shotDir, `${face.id}-press.png`), Buffer.from(pressFrame, 'base64'));
+  writeFileSync(join(shotDir, `${face.id}-released.png`), Buffer.from(afterFrame, 'base64'));
+  return { face: face.id, idle, focused, shellIdle, shellFocused, crop, textRegion, clipped: d2.inside, pressPx: d3.outside, pressCover: d3.inside, releasedDelta: d4.inside };
 }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────

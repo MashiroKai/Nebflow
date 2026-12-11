@@ -115,8 +115,16 @@ for (const theme of ['dark', 'light']) {
   await cdp.send('Input.insertText', { text: 'ibbb' });
   await sleep(200);
   report.shots[report.shots.length - 1].tightPlain = await shot('01b-glyph-plain', tight);
-  // ② 输入条全景（含外缘：证明响应在外、字在内）
+  // ② 输入条全景（聚焦常态：作者要的「干净、无灰色聚焦框」）
   report.shots[report.shots.length - 1].shell = await shot('02-shell', cropAround(geo.shell, 12));
+  // ②b 按下态（`:active`）：唯一的灰色反馈影，按住才出现、松手即消失
+  await page.mouse.move(geo.ta.x + geo.ta.w * 0.6, geo.ta.y + geo.ta.h * 0.5);
+  await page.mouse.down();
+  await sleep(260);
+  report.shots[report.shots.length - 1].pressed = await shot('02b-shell-pressed', cropAround(geo.shell, 12));
+  await page.mouse.up();
+  await sleep(260);
+  report.shots[report.shots.length - 1].released = await shot('02c-shell-released', cropAround(geo.shell, 12));
   // ③ 页面全景（上下文：暗色 Canvas 面板里的 ask 输入条）
   report.shots[report.shots.length - 1].page = await shot('03-context', { x: 0, y: 0, width: 1500, height: 950 });
 
