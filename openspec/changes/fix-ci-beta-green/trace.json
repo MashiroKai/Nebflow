@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "change": "fix-ci-beta-green",
+  "mappings": [
+    {
+      "requirement": "FCBG-REQ-001",
+      "scenario": "FCBG-SCN-001",
+      "implementation": [
+        "scripts/tests/canvas-notify-escape-and-tier.test.mjs"
+      ],
+      "tests": [
+        {
+          "path": "scripts/tests/canvas-notify-escape-and-tier.test.mjs",
+          "name": "codeTier: desktop (<512KiB full, >=512KiB lite) and mobile (<128KiB full, >=128KiB lite)"
+        }
+      ]
+    }
+  ]
+}

@@ -41,17 +41,10 @@ class ProjectSessionCancelPanelFrameSpec extends CatsEffectSuite:
   private val tempRoot: os.Path = os.pwd / "target" / "test-cancel-panel-frame"
   private val originalRoot = PathUtil.dataRoot
 
-  // 类级：隔离 dataRoot + 预置 project-dispatcher 定义（ProjectActor 走
-  // EntityLoader = dataRoot/agents/project-dispatcher）。
+  // 类级：隔离 dataRoot
   PathUtil.setDataRoot(tempRoot)
   os.remove.all(tempRoot)
-  os.makeDir.all(tempRoot / "agents" / "project-dispatcher")
-
-  os.write.over(
-    tempRoot / "agents" / "project-dispatcher" / "agent.json",
-    """{"name":"project-dispatcher","description":"cancel frame test dispatcher","tools":[],"category":"standalone"}"""
-  )
-  os.write.over(tempRoot / "agents" / "project-dispatcher" / "system.md", "# project-dispatcher\n")
+  os.makeDir.all(tempRoot)
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
@@ -108,73 +101,8 @@ class ProjectSessionCancelPanelFrameSpec extends CatsEffectSuite:
       }
     go(System.currentTimeMillis() + timeout.toMillis)
 
-  private def mount(
-    name: String,
-    ws: os.Path,
-    system: ActorSystem,
-    res: SharedResources,
-    wsSend: Json => IO[Unit]
-  ): IO[ProjectRuntime] =
-    val pd = ProjectDef(
-      name = name,
-      workspace = ws.toString,
-      agentFile = (ws / "AGENTS.md").toString,
-      createdAt = System.currentTimeMillis()
-    )
-    ProjectRuntimeRegistry.mount(pd, system, res, Some(wsSend), rootSessionId = "nebula-root")
-
-  private def dispatcherEntries(resources: SharedResources): IO[List[String]] =
-    resources.agentRegistry.get.map(_.keys.toList.filter(_.startsWith(ProjectActor.DispatcherSessionPrefix)))
-
   override def beforeEach(context: munit.BeforeEach): Unit = ProjectRuntimeRegistry.clear
   override def afterEach(context: munit.AfterEach): Unit = ProjectRuntimeRegistry.clear
-
-  test("dispatcher-* 取消：AgentControl doCancel → 观察桥拆除点补发 agentDone 面板帧 + registry 清理") {
-    val ws = tempRoot / "ws-disp-cancel"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"disp-cancel-${scala.util.Random.nextInt(100000)}")
-    val wsEvents = Ref.unsafe[IO, List[Json]](Nil)
-    for
-      resources <- mkResources(system, tempRoot, new HungLlm)
-      rt <- mount("disp-cancel", ws, system, resources, j => wsEvents.update(j :: _))
-      actorRef = rt.actorRef.getOrElse(sys.error("ProjectActor must be spawned by mount"))
-      _ <- (actorRef ! ProjectActor.ProjectCommand.TriggerDispatcher("会被取消的任务", "nebula-root")).void
-      _ <- waitUntil(20.seconds)(dispatcherEntries(resources).map(_.nonEmpty))
-      // AgentControl cancel（工具路径同链路——supervisorRef=观察桥）
-      recs <- resources.agentRegistry.get
-      sid = recs.keys.toList
-        .find(_.startsWith(ProjectActor.DispatcherSessionPrefix))
-        .getOrElse(sys.error("dispatcher session missing"))
-      rec = recs(sid)
-      outcome <- AgentControlTool.doCancel(resources, rec, "spec cancel")
-      // 桥 Cancelled → 补发面板帧 + 清 registry + 停 agent
-      _ <- waitUntil(20.seconds)(dispatcherEntries(resources).map(_.isEmpty))
-      _ <- waitUntil(20.seconds)(wsEvents.get.map { events =>
-        events.exists(e =>
-          e.hcursor.get[String]("type").toOption.contains("agentDone") &&
-            e.hcursor.get[String]("agentId").toOption.contains(sid) &&
-            e.hcursor.get[String]("nodeSessionId").toOption.contains(sid) &&
-            e.hcursor.get[String]("rootSessionId").toOption.contains("nebula-root")
-        )
-      })
-      frames <- wsEvents.get
-      remaining <- dispatcherEntries(resources)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(outcome.isRight, s"doCancel must succeed, got $outcome")
-      assertEquals(remaining, Nil, "no lingering dispatcher session after cancel")
-      val done = frames.filter(_.hcursor.get[String]("type").toOption.contains("agentDone"))
-      assert(done.nonEmpty, s"bridge teardown must emit the panel done frame, got: $frames")
-      assert(
-        done.exists(e => e.hcursor.get[String]("nodeSessionId").toOption.contains(sid)),
-        s"done frame must carry nodeSessionId=$sid (popup/row key), got: $done"
-      )
-      assert(
-        done.forall(e => e.hcursor.get[String]("type").toOption.contains("agentDone")),
-        "no stray frame types from teardown"
-      )
-    end for
-  }
 
   /** 哑 actor 行为：收到任何消息原样驻留（收 Cancelled 但不复刻桥的清理语义）。 */
   private def dumbBehavior[Msg]: nebflow.actor.Behavior[Msg] =

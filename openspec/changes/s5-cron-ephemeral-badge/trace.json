@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "change": "s5-cron-ephemeral-badge",
+  "mappings": [
+    {
+      "requirement": "S5CEB-REQ-001",
+      "scenario": "S5CEB-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/eventtask/CronExpression.scala",
+        "src/main/scala/nebflow/core/eventtask/EventTaskService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-11 cron-1: '* * * * *' fires every minute on virtual clock with zero duplicate"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-12 cron-2: parser supports */n, a-b, a,b, * and EventTaskTool rejects invalid cron"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-13 cron-3: missed periods catch up once with note, and idle streak sets reviewFlag without altering cron"
+        }
+      ]
+    },
+    {
+      "requirement": "S5CEB-REQ-002",
+      "scenario": "S5CEB-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/eventtask/EventTaskService.scala",
+        "src/main/scala/nebflow/core/eventtask/EventTaskStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-14 ephemeral-1: one-shot task removed from store in same transaction on fire"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-15 ephemeral-2: failed task is preserved across fireDueTasks and pruneCompleted until manual delete"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/eventtask/EventTaskE2ESpec.scala",
+          "name": "E2E-16 ephemeral-3: EventTaskStore.pruneCompleted is idempotent and preserves running/paused/failed"
+        }
+      ]
+    },
+    {
+      "requirement": "S5CEB-REQ-003",
+      "scenario": "S5CEB-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/scheduled-task.js",
+        "src/main/resources/web/js/todoV2Panel.js",
+        "src/main/resources/web/js/mobile/chatChrome.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/event-task-e2e.spec.mjs",
+          "name": "S5 活跃任务角标 + Cron 预览 + 即焚刷新生命周期"
+        }
+      ]
+    }
+  ]
+}

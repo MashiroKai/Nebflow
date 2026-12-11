@@ -23,15 +23,17 @@ final case class CronExpression(
     else domMatch && dowMatch
 
   def nextFireAfter(afterMs: Long, zone: ZoneId = ZoneId.systemDefault()): Option[Long] =
-    var dt = Instant.ofEpochMilli(afterMs).atZone(zone).truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
-    val limit = dt.plusYears(4)
-    while dt.isBefore(limit) do
-      if !month.matches(dt.getMonthValue) then dt = dt.plusMonths(1).withDayOfMonth(1).withHour(0).withMinute(0)
-      else if !matchesDay(dt) then dt = dt.plusDays(1).withHour(0).withMinute(0)
-      else if !hour.matches(dt.getHour) then dt = dt.plusHours(1).withMinute(0)
-      else if !minute.matches(dt.getMinute) then dt = dt.plusMinutes(1)
-      else return Some(dt.toInstant.toEpochMilli)
-    None
+    val start = Instant.ofEpochMilli(afterMs).atZone(zone).truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+    val limit = start.plusYears(4)
+    @scala.annotation.tailrec
+    def loop(dt: ZonedDateTime): Option[Long] =
+      if !dt.isBefore(limit) then None
+      else if !month.matches(dt.getMonthValue) then loop(dt.plusMonths(1).withDayOfMonth(1).withHour(0).withMinute(0))
+      else if !matchesDay(dt) then loop(dt.plusDays(1).withHour(0).withMinute(0))
+      else if !hour.matches(dt.getHour) then loop(dt.plusHours(1).withMinute(0))
+      else if !minute.matches(dt.getMinute) then loop(dt.plusMinutes(1))
+      else Some(dt.toInstant.toEpochMilli)
+    loop(start)
 
   def nextNFires(afterMs: Long, n: Int, zone: ZoneId = ZoneId.systemDefault()): List[Long] =
     if n <= 0 then Nil

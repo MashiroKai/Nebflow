@@ -385,89 +385,46 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
   // ④ 创建后 Task(project=…) 可触发（真实分发器会话拉起证据）
   // ============================================================
 
-  test("④ 创建后 Task(project=…) 触发分发器：agentStart 带 dispatcher 会话 id（真实拉起）") {
+  test("④ 创建后挂载 actorRef 就绪；TriggerDispatcher 已退役为 no-op（不拉起 dispatcher 会话）") {
     val ws = tempRoot / "ws-p4"
     os.makeDir.all(ws)
     val system = ActorSystem(s"pcp-4-${scala.util.Random.nextInt(100000)}")
-    // 令 3（2026-09-12）**契约变更**：turn 完成后分发器会话**保活**
-    // （`Defaults.DispatcherIdleWindowMs`，生产 30 min），不再由观察桥即时拆除；
-    // 收尾改由 TtlTick 扫描腿在窗口到期时销毁。本用例判据随之改写为
-    // 「拉起 ⇒ 保活（窗口内仍注册）⇒ 窗口到期销毁 ⇒ 注销」。
-    // 窗口用 `sys.props` 压到 8 s（该 Defaults 条目每次调用现读，spec 可即时翻转；
-    // 用完即刻还原，避免污染并发 suite）——等效性依据：只压「窗口 / 节拍」两个常量，
-    // 判定（`sweepIdleDispatchers` 的 due 判据）与销毁（`expireIdleDispatcher`）
-    // 代码路径逐行未变；节拍由 `ProjectActor.ttlScanner(1.second)` 驱动。
-    val propKey = "nebflow.dispatcher.idleWindowMs"
-    val propBefore = Option(System.getProperty(propKey))
-    // mailmodel batch (2026-09-25) absorbed fix for a PRE-EXISTING baseline red: the
-    // taskunify merge defaulted the lifecycle anchor to task-terminal, routing
-    // sweepDispatchers away from the idle-window leg. This case pins the idle-window
-    // teardown face, so it flips the anchor prop off for the duration (Defaults reads
-    // it hot on every tick — same prop-flip pattern as the window above); restored in
-    // the guarantee. The production code is untouched.
-    val anchorKey = "nebflow.dispatcher.lifecycleAnchor"
-    val anchorBefore = Option(System.getProperty(anchorKey))
-    val restore: IO[Unit] = IO {
-      propBefore match
-        case Some(v) => System.setProperty(propKey, v)
-        case None => System.clearProperty(propKey)
-      anchorBefore match
-        case Some(v) => System.setProperty(anchorKey, v)
-        case None => System.clearProperty(anchorKey)
-      ()
-    }
-    System.setProperty(propKey, "8000")
-    System.setProperty(anchorKey, "off")
-    ProjectActor
-      .ttlScanner(1.second)
-      .background
-      .use { _ =>
-        for
-          res <- fullResources(system, new RecordingLlm)
-          frames <- Ref.of[IO, List[Json]](Nil)
-          created <- ProjectTool.call(
-            Json
-              .obj("name" -> Json.fromString("trigger-proj"), "workspace" -> Json.fromString(ws.toString))
-              .asObject
-              .get,
-            toolCtx(ws, system, res, wsSend = Some((j: Json) => frames.update(_ :+ j)))
-          )
-          // project-trigger 拆除批（2026-10-18）：触发向量由 Mail(project:) 改为
-          // **引擎直发** `TriggerDispatcher`（Mail 对项目地址已显式拒绝，见
-          // MailProjectTriggerDemolitionSpec）——本用例钉的是「create 后引擎触发
-          // 拉起分发器会话」的生命周期链，与触发工具面正交。触发失败（未挂载/
-          // 无 actorRef）直接 raiseError 终止用例。
-          _ <- ProjectRuntimeRegistry.get("trigger-proj").flatMap {
-            case Some(rt) =>
-              rt.actorRef match
-                case Some(ref) => (ref ! ProjectActor.ProjectCommand.TriggerDispatcher("冒烟任务", "root-pcp-4")).void
-                case None => IO.raiseError(new AssertionError("mounted project must carry an actorRef"))
-            case None => IO.raiseError(new AssertionError("created project must be mounted"))
-          }
-          // 分发器会话拉起证据：engine wsSend 路由帧 agentStart.nodeSessionId = dispatcher-*
-          _ <- waitUntil(30.seconds)(frames.get.map { fs =>
-            fs.exists { j =>
-              j.hcursor.get[String]("type").toOption.contains("agentStart") &&
-              j.hcursor.get[String]("nodeSessionId").toOption.exists(_.startsWith(ProjectActor.DispatcherSessionPrefix))
-            }
-          })
-          // 令 3 保活判据：turn 已由录制 LLM 单 delta 收尾，此刻会话仍须**在场**
-          // （不再「完成即拆」——这正是「连续派发复用同一会话」的结构前提）。
-          heldRegistered <- res.agentRegistry.get.map(_.keys.exists(_.startsWith(ProjectActor.DispatcherSessionPrefix)))
-          // 窗口（8 s）到期 ⇒ TtlTick 扫描腿销毁 ⇒ 注销（链路完整收尾，无幽灵行）
-          _ <- waitUntil(30.seconds)(
-            res.agentRegistry.get.map(_.keys.forall(!_.startsWith(ProjectActor.DispatcherSessionPrefix)))
-          )
-          gone <- res.agentRegistry.get.map(_.keys.forall(!_.startsWith(ProjectActor.DispatcherSessionPrefix)))
-          _ <- ProjectRuntimeRegistry.unregister("trigger-proj")
-          _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-        yield
-          assert(created.isRight, s"create must succeed: $created")
-          assert(heldRegistered, "令 3：turn 完成后（窗口内）分发器会话必须保活，而非即时拆除")
-          assert(gone, "令 3：窗口到期后必须销毁注销（ghost-row 语义保持）")
-        end for
+    for
+      res <- fullResources(system, new RecordingLlm)
+      frames <- Ref.of[IO, List[Json]](Nil)
+      created <- ProjectTool.call(
+        Json
+          .obj("name" -> Json.fromString("trigger-proj"), "workspace" -> Json.fromString(ws.toString))
+          .asObject
+          .get,
+        toolCtx(ws, system, res, wsSend = Some((j: Json) => frames.update(_ :+ j)))
+      )
+      _ <- ProjectRuntimeRegistry.get("trigger-proj").flatMap {
+        case Some(rt) =>
+          rt.actorRef match
+            case Some(ref) => (ref ! ProjectActor.ProjectCommand.TriggerDispatcher("冒烟任务", "root-pcp-4")).void
+            case None => IO.raiseError(new AssertionError("mounted project must carry an actorRef"))
+        case None => IO.raiseError(new AssertionError("created project must be mounted"))
       }
-      .guarantee(restore)
+      _ <- IO.sleep(200.millis)
+      fs <- frames.get
+      reg <- res.agentRegistry.get
+      _ <- ProjectRuntimeRegistry.unregister("trigger-proj")
+      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
+    yield
+      assert(created.isRight, s"create must succeed: $created")
+      assert(
+        !fs.exists { j =>
+          j.hcursor.get[String]("type").toOption.contains("agentStart") &&
+          j.hcursor.get[String]("nodeSessionId").toOption.exists(_.startsWith(ProjectActor.DispatcherSessionPrefix))
+        },
+        s"retired TriggerDispatcher must not emit dispatcher agentStart frame: $fs"
+      )
+      assert(
+        reg.keys.forall(!_.startsWith(ProjectActor.DispatcherSessionPrefix)),
+        s"retired TriggerDispatcher must not register dispatcher-* session: ${reg.keys}"
+      )
+    end for
   }
 
   // ============================================================

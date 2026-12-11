@@ -74,7 +74,7 @@ class ProjectStartupMountSpec extends CatsEffectSuite:
     assert(flat.contains("ProjectStore.deviceOrigin(pd).isDefined == remote"), "phases must be disjoint")
     assert(flat.contains("if bootRoot.id.isEmpty then"), "both phases must reject an empty root")
     assert(flat.contains("bootRoot.id, actorSystem, resources,"), "mount uses the boot root and phase resources")
-    assert(flat.contains("startupProjectWake(remote = false)"), "early wake must only visit local projects")
+    assert(flat.contains("val projectBootWake: IO[Unit] = IO.unit"), "local boot wake is retired (IO.unit)")
     assert(
       flat.contains("startupRemoteRecovery *> startupProjectWake(remote = true)"),
       "remote recovery precedes remote wake"
