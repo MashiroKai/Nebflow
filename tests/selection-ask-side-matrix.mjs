@@ -106,8 +106,8 @@ try {
   const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin', HOME: privateHome, NEBFLOW_HOME_DIR: root };
   mkdirSync(root, { recursive: true });
   writeFileSync(`${root}/stand.json`, JSON.stringify({ workSchedule: { enabled: false }, safety: { defaultMode: 'auto-all' }, llm: { providers: { mock: { baseUrl: 'http://127.0.0.1:9/v1/', apiKey: 'fixture-only-placeholder', protocol: 'openai', models: [{ id: 'mock-1', contextWindow: 128000 }] } }, fallback: { preferred: 'mock/mock-1' } } }));
-  mkdirSync(`${root}/agents/Nebula`, { recursive: true });
-  writeFileSync(`${root}/agents/Nebula/agent.json`, JSON.stringify({ name: 'Nebula', model: { preferred: 'mock/mock-1' } }));
+  mkdirSync(`${root}/agents/bot-default`, { recursive: true });
+  writeFileSync(`${root}/agents/bot-default/agent.json`, JSON.stringify({ model: { preferred: 'mock/mock-1' } }));
   writeFileSync(`${root}/onboarding.json`, JSON.stringify({ state: 'skipped' }));
   gateway = spawn(JAVA, ['--add-opens', 'java.base/java.lang=ALL-UNNAMED', '-Dnebflow.webdist=dev', '-cp', `${repo}/src/main/resources:${jar}`, 'nebflow.Main', '--home', root, '--port', String(port), '--no-browser', '--foreground', 'start'], { cwd: repo, env: { ...env, NEBFLOW_GATEWAY_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
   console.log(`gatewayPid=${gateway.pid} port=${port}`);

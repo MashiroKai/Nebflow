@@ -1,7 +1,7 @@
 // model-chain-slim.spec.mjs — 设置页渐进披露模型选择验收。
 // 冻结意图见 .stand/docs/settings-progressive-disclosure-zh__20261107_230657__flow-453d463d.md：
 // 每类会话单选一个模型，不再把回退链当作设置页契约；摘要可展开、说明可读。
-// 模型配置收敛后的两类会话角色（主会话 Nebula + 子智能体 subagent）在设置页逐行呈现，
+// 模型配置收敛后的两类模型槽（bot-default / Bot 默认模型 + 子智能体 subagent）在设置页逐行呈现，
 // 保存沿用既有单角色 PUT 通道；其余冻结验收另行列项。
 // 双引擎（Chromium + WebKit）× 深/浅主题 × 桌面 + Chromium 手机；功能腿验证单模型替换即存。
 //
@@ -47,7 +47,7 @@ const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
-  // model.divergedNoteLead / model.followsNebula 作引导语，当前态走 model.modeState*）。
+  // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
 ];
 /** switch 批新增的四个键（两侧必须对称在册）。 */
@@ -86,7 +86,7 @@ await new Promise((r) => webServer.listen(PORT, '127.0.0.1', r));
 /* ─────────────── 引导（mock API + mock WS + 真 web 壳） ─────────────── */
 async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = false }) {
   const ctx = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: 2, hasTouch: touch });
-  const sim = { mode: 'follow', source: '', chains: Object.fromEntries(['Nebula', 'subagent'].map((r) => [r, r === 'Nebula' ? CHAIN : null])), puts: [] };
+  const sim = { mode: 'follow', source: '', chains: Object.fromEntries(['bot-default', 'subagent'].map((r) => [r, r === 'bot-default' ? CHAIN : null])), puts: [] };
   await ctx.addInitScript((l) => {
     localStorage.setItem('nebflow_token', 't');
     localStorage.setItem('neblink_token', 't');
@@ -140,7 +140,7 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
         sim.chains[role] = body && body.model ? body.model : null;
       }
       const own = sim.chains[role];
-      const effective = own || sim.chains.Nebula || { preferred: 'seed/seed-model', fallbacks: [] };
+      const effective = own || sim.chains['bot-default'] || { preferred: 'seed/seed-model', fallbacks: [] };
       return r.fulfill({
         json: {
           mode: own ? 'explicit' : 'follow',
@@ -194,7 +194,7 @@ async function openSettings(page, { mobile }) {
   }
   const disclosure = page.locator('#model-chain-section [data-settings-disclosure="models"]');
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
-  await page.waitForSelector('#model-chain-section-body [data-role="Nebula"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#model-chain-section-body [data-role="bot-default"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
   await page.evaluate(() => document.getElementById('model-chain-section')?.scrollIntoView({ block: 'start' }));
   await sleep(350);
   if (mobile) {
@@ -210,20 +210,16 @@ async function openSettings(page, { mobile }) {
   }
 }
 
-/* ─────────────── 档位：unified（默认）/ separate ─────────────── */
+/* ─────────────── 三类会话模型行（3-model-defaults 批 2026-12-10 起无档位开关） ─────────────── */
 /**
- * 切到「分开配置」档（模型设置页 switch 批 2026-11-21：两段式按钮改成一个开关，
- * 关 = 全部跟随主会话、开 = 分开配置；默认档 unified）。本 spec 的逐类可写断言
- * 属于 separate 档，先真点开关再断言 —— 顺带把开关的乐观翻转 + setMode 一起验了。
+ * 设置页「模型（按会话类别）」节自 fe114a90d（2026-12-10）起**恒显三类**默认模型行
+ * （Bot 默认模型 / 子智能体 / 小 LLM），不再有 unified/separate 档位开关与规则编辑器
+ * 嵌入（规则面板另有 `tests/model-rules-panel.test.mjs` 覆盖）。本 helper 只等三类行
+ * 全部铺出，替代已退役的 ensureSeparate。
  */
-async function ensureSeparate(page) {
-  const sw = page.locator('#model-chain-modes [data-rule-mode="slots"]');
-  if (await sw.getAttribute('aria-checked') !== 'true') {
-    await sw.click();
-    await page.waitForFunction(
-      () => document.querySelector('#model-chain-modes [data-rule-mode="slots"]')?.getAttribute('aria-checked') === 'true',
-      null, { timeout: 5000 });
-  }
+async function waitRows(page) {
+  await page.waitForSelector('#model-role-select-bot-default', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#model-role-select-subagent', { state: 'visible', timeout: 15000 });
   await page.waitForSelector('#small-llm-settings-row select', { state: 'visible', timeout: 15000 });
 }
 
@@ -234,113 +230,34 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   const { ctx, page, errors, sim } = await boot(browser, { viewport, colorScheme: theme, locale, touch: mobile });
   await openSettings(page, { mobile });
   if (engineName === 'chromium' && theme === 'light' && locale === 'zh-CN') {
-    const modes = page.locator('#model-chain-modes');
     const section = page.locator('#model-chain-section');
-    await section.screenshot({ path: join(SHOTS_DIR, `tri-follow-${mobile ? 'mobile' : 'desktop'}.png`) });
-    ok(tag, '跟随态不渲染编辑器', await page.locator('.mr-draft').count() === 0);
-    await modes.locator('[data-rule-mode="slots"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-rule-mode="slots"]')?.getAttribute('aria-checked') === 'true');
-    await section.screenshot({ path: join(SHOTS_DIR, `tri-slots-${mobile ? 'mobile' : 'desktop'}.png`) });
-    ok(tag, '分槽态不渲染编辑器', await page.locator('.mr-draft').count() === 0);
-    await modes.locator('[data-rule-mode="rules"]').click();
-    await page.locator('.mr-draft').waitFor({ state: 'visible' });
-    await section.screenshot({ path: join(SHOTS_DIR, `tri-rules-${mobile ? 'mobile' : 'desktop'}.png`) });
-    ok(tag, '规则摘要和编辑器在场', await page.locator('#model-rules-section-body .set-row-hint').innerText() === '暂无规则。');
-    if (!mobile) {
-      sim.source = 'rule sample {\n when time 09:00..18:00\n level root\n model a/b\n}';
-      sim.diagram = { nodes: [
-        { id: 'r1.when', kind: 'when-time', label: '09:00–18:00', ruleId: 'sample', srcLine: 2 },
-        { id: 'r1.level', kind: 'level', label: 'root', ruleId: 'sample', srcLine: 3 },
-        { id: 'r1.model', kind: 'model', label: 'a/b', ruleId: 'sample', srcLine: 4 },
-      ], edges: [{ from: 'r1.when', to: 'r1.level', kind: 'match' }, { from: 'r1.level', to: 'r1.model', kind: 'match' }] };
-      await modes.locator('[data-rule-mode="follow"]').click();
-      await modes.locator('[data-rule-mode="rules"]').click();
-      await page.locator('.mr-svg-node').first().waitFor();
-      ok(tag, '框图节点及边与输入一致', await page.locator('.mr-svg-node').count() === 3 && await page.locator('.mr-svg-edge').count() === 2);
-      await page.locator('.mr-svg-node').nth(1).click();
-      await page.waitForFunction(() => window.monaco?.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3));
-      ok(tag, '节点定位到 Monaco 对应行', await page.evaluate(() => window.monaco.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3 && e.getOption(window.monaco.editor.EditorOption.readOnly))));
-      sim.diagram = null;
-    }
-    await page.locator('.mr-draft').fill('rule example');
-    await page.locator('[data-act="stage"]').click();
-    await page.locator('[data-act="accept-hunk"]').waitFor();
-    const sourceBefore = sim.source;
-    sim.failResolve = true;
-    await page.locator('[data-act="accept-hunk"]').click();
-    await page.locator('[data-act="retry"]').waitFor();
-    ok(tag, '冲突不改变真源', sim.source === sourceBefore);
-    await page.locator('[data-act="retry"]').click();
-    ok(tag, '重试仅重发该块操作', sim.actions.length === 2 && sim.actions.every(a => a.action === 'accept' && a.hunkId === 'h0'));
-    const expectedConflict = errors.findIndex(e => e.includes('409 (Conflict)'));
-    if (expectedConflict >= 0) errors.splice(expectedConflict, 1);
-    await page.locator('.mr-draft').fill('rule example');
-    await page.locator('[data-act="stage"]').click();
-    await page.locator('[data-act="apply"]').click();
-    await page.waitForFunction(() => document.querySelector('#model-rules-section-body .set-row-hint')?.textContent === '源码');
-    ok(tag, '规则保存后摘要更新', sim.source === 'rule example');
-    await modes.locator('[data-rule-mode="follow"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-rule-mode="follow"]')?.getAttribute('aria-checked') === 'true');
-    await page.waitForFunction(() => document.querySelector('#model-chain-config .mp-config-inner')?.children.length === 0);
+    await section.screenshot({ path: join(SHOTS_DIR, `models-section-${mobile ? 'mobile' : 'desktop'}.png`) });
+    ok(tag, '三类默认模型行不渲染回退链编辑器', await page.locator('.mr-draft').count() === 0);
+    await page.locator('#small-llm-settings-row').screenshot({ path: join(SHOTS_DIR, `small-llm-row-${mobile ? 'mobile' : 'desktop'}.png`) });
   }
 
-  // ① 模式开关（switch 批）：全站唯一开关组件，一个 role=switch 的按钮 + 一行当前态。
-  const modeSwitch = page.locator('#model-chain-modes [data-rule-mode="follow"]');
-  ok(tag, '模式控件 = 三态单选组',
-    await page.locator('#model-chain-modes[role="radiogroup"]').count() === 1 &&
-    await page.locator('#model-chain-modes button[role="radio"]').count() === 3);
-  ok(tag, '默认档 = 全部跟随',
-    await modeSwitch.getAttribute('aria-checked') === 'true' &&
-    (await page.locator('#model-chain-mode-state').textContent() || '')
-      .includes(locale === 'zh-CN' ? '全部跟随' : 'Follow'),
-    await page.locator('#model-chain-mode-state').textContent());
-  // unified 档（渐进披露批 2026-11-21 作者令「关档不要置灰展示那堆卡，只留开关；开档才
-  // 展开四类配置卡与对应说明」）：只渲染主会话卡（唯一可写主链）；披露体收起且**零子件**
-  // （follower 卡 / 注记 / 小模型槽不渲染，不是置灰）。
-  const uni = await page.evaluate(() => {
+  // ① 三类默认模型行恒在册（3-model-defaults 批 2026-12-10 起无档位开关、无折叠披露、
+  //    无置灰跟随态：每类一行、各自一个单模型选择器，Bot 默认模型行是唯一的「必选」行）。
+  await waitRows(page);
+  ok(tag, '退役档位控件零残留（模式单选组 / 当前态文字 / 折叠披露体）', await page.evaluate(() =>
+    document.querySelectorAll('#model-chain-modes, #model-chain-mode-state, #model-chain-config').length === 0));
+  const rowsState = await page.evaluate(() => {
     const body = document.getElementById('model-chain-section-body');
-    const inner = document.querySelector('#model-chain-config .mp-config-inner');
+    const panels = [...body.querySelectorAll('.mp-settings-role-panel[data-role]')];
     return {
-      roles: [...body.querySelectorAll('[data-role]')].map((r) => r.dataset.role),
-      selects: body.querySelectorAll('[data-role] select').length, // 生图分组不计（非会话类别）
-      foldOpen: document.querySelector('#model-chain-config')?.classList.contains('open') === true,
-      foldChildren: inner ? inner.children.length : -1,
+      roles: panels.map((r) => r.dataset.role),
+      selects: panels.map((r) => `${r.dataset.role}:${r.querySelector('select.mp-add-select.mp-settings-role-model') ? 'SELECT' : 'NONE'}`),
+      small: document.querySelectorAll('#small-llm-settings-row select.mp-add-select.mp-settings-role-model').length,
       notes: document.querySelectorAll('#model-chain-diverged-note, #model-chain-follow-note').length,
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
     };
   });
-  ok(tag, 'unified：只渲染主会话卡（唯一可写）、披露体收起且零子件、零注记、零置灰残留',
-    uni.roles.join(',') === 'Nebula' && uni.selects === 1 && !uni.foldOpen &&
-    uni.foldChildren === 0 && uni.notes === 0 && uni.greyed === 0, JSON.stringify(uni));
-  ok(tag, 'unified：小模型槽不渲染（「全部跟随」不得有可写例外槽）',
-    await page.locator('#small-llm-settings-row').count() === 0);
-  // ② 真点击开关 → 分开配置（乐观翻转须先于重绘：见 renderSessionModeControl 注释）
-  await ensureSeparate(page);
-  const sep = await page.evaluate(() => ({
-    roles: [...document.querySelectorAll('#model-chain-section-body .mp-settings-role-panel[data-role]')]
-      .map((r) => `${r.dataset.role}:${r.querySelector('select') ? 'SELECT' : 'NONE'}`),
-    small: document.querySelectorAll('#small-llm-settings-row select').length,
-  }));
-  ok(tag, '开关打开 = 分开配置（两类逐个可写 + 小模型槽）',
-    sep.roles.join(',') === 'Nebula:SELECT,subagent:SELECT' &&
-    sep.small === 1, JSON.stringify(sep));
-  ok(tag, '当前态文字随档位改写',
-    (await page.locator('#model-chain-mode-state').textContent() || '')
-      .includes(locale === 'zh-CN' ? '分开配置' : 'Per-slot'),
-    await page.locator('#model-chain-mode-state').textContent());
-  ok(tag, '开档：披露体展开（.open）且 follower 卡在披露体内', await page.evaluate(() =>
-    document.getElementById('model-chain-config')?.classList.contains('open') === true &&
-    !!document.querySelector('#model-chain-config .mp-config-inner [data-role="subagent"]')));
-  // 切回关档 ⇒ 披露体收起后清空（follower 卡离场、不残留壳），主会话卡仍在
-  await page.locator('#model-chain-modes [data-rule-mode="follow"]').click();
-  await page.waitForFunction(() => document.querySelector('#model-chain-config .mp-config-inner')?.children.length === 0,
-    null, { timeout: 5000 });
-  const back = await page.evaluate(() => ({
-    roles: [...document.querySelectorAll('#model-chain-section-body [data-role]')].map((r) => r.dataset.role),
-    open: document.getElementById('model-chain-config')?.classList.contains('open') === true,
-  }));
-  ok(tag, '关档回切：披露体清空，仅剩主会话卡', back.roles.join(',') === 'Nebula' && !back.open, JSON.stringify(back));
-  await ensureSeparate(page);
+  ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM）',
+    rowsState.roles.join(',') === 'bot-default,subagent' &&
+    rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT' &&
+    rowsState.small === 1, JSON.stringify(rowsState));
+  ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
+    rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));
 
   const small = page.locator('#small-llm-settings-row');
   // 修前这里钉的是 `#small-llm-settings-row .set-row` ——两模式批（2026-11-18）之后
@@ -353,7 +270,11 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       el.querySelectorAll('.mp-role-name').length === 1 &&
       el.querySelectorAll('select.mp-add-select.mp-settings-role-model').length === 1));
   const smallSelect = small.locator('select');
-  ok(tag, '小模型未配置提示回退主模型', (await smallSelect.locator('option').first().textContent()).includes(locale === 'zh-CN' ? '未配置（回退主模型）' : 'Not configured'));
+  // 空值选项 = 「未配置（回退 Bot 默认模型）」（三类收敛批 2026-12-11：回退目标从
+  // 「主模型」改名为「Bot 默认模型」，文案随叫法统一）。
+  ok(tag, '小模型空值选项 = 未配置（回退 Bot 默认模型）',
+    (await smallSelect.locator('option').first().textContent()).includes(
+      locale === 'zh-CN' ? '未配置（回退 Bot 默认模型）' : 'Not configured (falls back to Bot default model)'));
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));
@@ -369,27 +290,9 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   ok(tag, '④ 摘要显示可配置会话类别数量', (summary || '').includes('3'), `summary="${summary}"`);
 
   // ④ 说明一行内：高度 = 单行行高，且横向不溢出（无 ellipsis 截断）
-  const hint = await page.evaluate(() => {
-    const el = document.querySelector('#model-chain-disclosure > .set-row-hint');
-    if (!el) return null;
-    const cs = getComputedStyle(el);
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const natural = range.getBoundingClientRect().width;
-    const r = el.getBoundingClientRect();
-    return {
-      text: el.textContent.trim(), h: Math.round(r.height),
-      lh: parseFloat(cs.lineHeight), box: el.clientWidth,
-      natural: Math.round(natural), scroll: el.scrollWidth,
-    };
-  });
-  ok(tag, '④ 说明文字在位', !!hint && hint.text.length > 0, JSON.stringify(hint));
-  if (hint) {
-    // Frozen §4 permits wrapping labels at narrow widths; verify bounded, visible text,
-    // not the superseded one-line requirement from the earlier chain UI.
-    ok(tag, '④ 说明在布局内可见（允许按冻结规格换行）', hint.h > 0 && hint.box > 0 && hint.scroll <= hint.box + 1,
-      `h=${hint.h} box=${hint.box} scroll=${hint.scroll}`);
-  }
+  //    3-model-defaults 批（fe114a90d）起披露体内只剩 `#model-chain-section-body`，
+  //    原「说明一行」的 `.set-row-hint` 行随该批退役（文案键 settings.modelChainSectionHint
+  //    仍在册，见下方 i18n 断言）；本节只保留标题/摘要与逐行控件断言。
 
   // 两类角色各有独立有效值与选择器，不显示后备链编辑器。
   const roles = await page.evaluate(() => [...document.querySelectorAll('#model-chain-section-body [data-role]')].map((row) => ({
@@ -401,7 +304,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     height: row.querySelector('select')?.getBoundingClientRect().height || 0,
     overflow: row.scrollWidth > row.clientWidth,
   })));
-  ok(tag, '两类角色独立行齐全', roles.length === 2 && roles.map((r) => r.role).join(',') === 'Nebula,subagent', JSON.stringify(roles));
+  ok(tag, '两类角色独立行齐全', roles.length === 2 && roles.map((r) => r.role).join(',') === 'bot-default,subagent', JSON.stringify(roles));
   ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
@@ -426,12 +329,13 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     JSON.stringify({ zh: dict.zhMode, en: dict.enMode }));
   ok(tag, 'i18n 退役键零残留（zh/en 双向）', dict.zhLeak.length === 0 && dict.enLeak.length === 0,
     JSON.stringify({ zhLeak: dict.zhLeak, enLeak: dict.enLeak }));
-  // 当前基线的字典总数差为 6；退役键双侧检查在上方独立断言。
-  ok(tag, 'i18n 字典差值 = 当前基线 6', dict.zhCount - dict.enCount === 6,
+  // 当前基线的字典总数差为 4（三类收敛批 2026-12-11 新增 usage.* 类别键后重钉；
+  // 双侧退役键检查在上方独立断言，差值只作「两侧同增同减」的护栏）。
+  ok(tag, 'i18n 字典差值 = 当前基线 4', dict.zhCount - dict.enCount === 4,
     `zh=${dict.zhCount} en=${dict.enCount} Δ=${dict.zhCount - dict.enCount}`);
 
   // 实拍：两类角色各自独立在位，截图确认同屏可见。
-  const roleKeys = ['Nebula', 'subagent'];
+  const roleKeys = ['bot-default', 'subagent'];
   for (const role of roleKeys) {
     const row = page.locator(`#model-chain-section-body [data-role="${role}"]`);
     await row.scrollIntoViewIfNeeded();
@@ -458,21 +362,21 @@ async function functionalLeg(browser) {
     viewport: { width: 1440, height: 900 }, colorScheme: 'dark',
   });
   await openSettings(page, { mobile: false });
-  await ensureSeparate(page); // 小模型槽 + 逐类选择器只在分开配置档铺出
+  await waitRows(page); // 三类默认模型行（bot-default / subagent / small-llm）恒在册
 
   // Failed writes must restore the server value in the live select control.
-  for (const role of ['Nebula', 'small-llm']) {
-    const selector = role === 'small-llm' ? '#small-llm-settings-row select' : '#model-role-select-Nebula';
+  for (const role of ['bot-default', 'small-llm']) {
+    const selector = role === 'small-llm' ? '#small-llm-settings-row select' : '#model-role-select-bot-default';
     sim.failRole = role;
     const write = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${role}/model`));
     await page.locator(selector).selectOption('kimi/kimi-for-coding');
-    if (role === 'Nebula') {
+    if (role === 'bot-default') {
       await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
       await page.locator('#delete-confirm').click();
     }
     await write;
-    const expected = role === 'Nebula' ? 'zhipu/glm-5.3-flash' : '';
+    const expected = role === 'bot-default' ? 'zhipu/glm-5.3-flash' : '';
     const reverted = await page.waitForFunction(({ selector, expected }) => document.querySelector(selector)?.value === expected,
       { selector, expected }, { timeout: 5000 }).then(() => true, () => false);
     ok(tag, `${role} failed save reverts live selection`, reverted);
@@ -481,7 +385,7 @@ async function functionalLeg(browser) {
   sim.puts.length = 0;
   errors.length = 0; // The two injected HTTP 500 responses are intentional.
   // Each category writes through its existing role endpoint and reads back independently.
-  for (const role of ['Nebula', 'subagent']) {
+  for (const role of ['bot-default', 'subagent']) {
     const select = page.locator(`#model-role-select-${role}`);
     const saved = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
@@ -493,11 +397,11 @@ async function functionalLeg(browser) {
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
   }
   ok(tag, '两类逐一选择、PUT并读回对应槽链', sim.puts.length === 2 &&
-    sim.puts.every((put, i) => put.role === ['Nebula', 'subagent'][i] &&
+    sim.puts.every((put, i) => put.role === ['bot-default', 'subagent'][i] &&
       JSON.stringify(put.model) === JSON.stringify({ preferred: 'kimi/kimi-for-coding', fallbacks: [] })) &&
     Object.values(sim.chains).every((chain) => chain?.preferred === 'kimi/kimi-for-coding'), JSON.stringify(sim.puts));
 
-  // /model 面板同源面同样零退役控件（同一 buildNebulaChainFace）
+  // /model 面板同源面同样零退役控件（同一 buildDefaultSlotChainFace）
   await page.evaluate(async () => {
     const m = await import('/js/modelPanel.js');
     await m.openModelPanel();
@@ -520,17 +424,6 @@ async function functionalLeg(browser) {
   await ctx.close();
 }
 
-async function modeFailureLeg(browser) {
-  const { ctx, page, errors, sim } = await boot(browser, { viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
-  await openSettings(page, { mobile: false });
-  sim.failMode = true;
-  await page.locator('[data-rule-mode="slots"]').click();
-  await page.waitForFunction(() => document.querySelector('#model-chain-mode-state')?.textContent.includes('保存失败'));
-  ok('mode-failure', '失败后回滚跟随模式', await page.locator('[data-rule-mode="follow"]').getAttribute('aria-checked') === 'true');
-  ok('mode-failure', '仅预期 500 错误', errors.every(e => /500/.test(e)));
-  await ctx.close();
-}
-
 /* ─────────────── 主流程：双引擎 × 双主题 ─────────────── */
 for (const engineName of ENGINES) {
   const browser = await (engineName === 'webkit' ? webkit : chromium).launch({ headless: process.env.HEADLESS !== '0' });
@@ -542,7 +435,7 @@ for (const engineName of ENGINES) {
     // 英文腿（i18n 双语实拍；最窄 390 视口那一条才是「不折行」的真判据）
     await leg(engineName, browser, { theme: 'dark', locale: 'en' });
     await leg(engineName, browser, { theme: 'dark', locale: 'en', mobile: true });
-    if (engineName === 'chromium') { await functionalLeg(browser); await modeFailureLeg(browser); }
+    if (engineName === 'chromium') { await functionalLeg(browser); }
   } finally {
     await browser.close();
   }

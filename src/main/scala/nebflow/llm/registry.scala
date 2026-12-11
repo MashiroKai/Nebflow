@@ -61,7 +61,8 @@ class ProviderRegistry(
     own: Option[AgentModelConfig]
   ): IO[(AgentModelConfig, String)] =
     configRef.get.map(c =>
-      nebflow.core.SchemePolicy.resolveFromInputs(name, own, nebflow.core.SchemePolicy.nebulaChain(), c.llm.fallback)
+      nebflow.core.SchemePolicy
+        .resolveFromInputs(name, own, nebflow.core.SchemePolicy.botDefaultChain(), c.llm.fallback)
     )
 
   private[llm] def decisionRoute(callType: String): IO[Option[AgentModelConfig]] =
@@ -206,7 +207,8 @@ class ProviderRegistry(
       val chain =
         try
           val policy = nebflow.core.SchemePolicy
-          val resolved = policy.resolveFromInputs(policy.NebulaName, None, policy.nebulaChain(), config.llm.fallback)._1
+          val resolved =
+            policy.resolveFromInputs(policy.BotDefaultName, None, policy.botDefaultChain(), config.llm.fallback)._1
           resolved.preferred.toList.filter(_.trim.nonEmpty)
         catch case _: Exception => Nil
       val fromChain = chain.flatMap { ref =>
@@ -270,7 +272,7 @@ class ProviderRegistry(
         val (source, chainRefs) =
           if fromConfig.nonEmpty then ("llm.fallback", fromConfig)
           else
-            val stored = nebflow.core.SchemePolicy.nebulaChain()
+            val stored = nebflow.core.SchemePolicy.botDefaultChain()
             (
               if stored.isDefined then "nebula-chain" else "empty",
               stored.toList.flatMap(am => am.preferred.toList ++ am.fallbacks)
@@ -721,7 +723,7 @@ class ProviderRegistry(
    *     或「加回来了还没生效」的那批名字。
    */
   def candidateReport(
-    agentName: String = nebflow.core.SchemePolicy.NebulaName,
+    agentName: String = nebflow.core.SchemePolicy.BotDefaultName,
     agentModel: Option[AgentModelConfig] = None
   ): IO[io.circe.Json] =
     for
@@ -752,7 +754,7 @@ class ProviderRegistry(
             val configured = nebflow.shared.FallbackChain.configured(config)
             if configured.nonEmpty then configured
             // fallback 废除批：全局链成员 = preferred 一根（fallbacks 死数据不计）。
-            else nebflow.core.SchemePolicy.nebulaChain().toList.flatMap(a => a.preferred.toList)
+            else nebflow.core.SchemePolicy.botDefaultChain().toList.flatMap(a => a.preferred.toList)
           val authorizedRefs = selectedRefs.filterNot(ref => dropped.contains(ref) && chainRefs.contains(ref)).toSet
           val runtimeProviders = config.llm.providers.keySet
           io.circe.Json.obj(

@@ -214,7 +214,8 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
       assertEquals(byRole(role).sizeBytes, 0L)
     }
     val auditDir = os.Path(report.auditDir.getOrElse(fail("the one present slot still needs an audit dir")))
-    val manifestEntries = parseJson(auditDir / "manifest.json").hcursor.downField("entries").as[List[Json]].getOrElse(Nil)
+    val manifestEntries =
+      parseJson(auditDir / "manifest.json").hcursor.downField("entries").as[List[Json]].getOrElse(Nil)
     assertEquals(
       manifestEntries.flatMap(_.hcursor.downField("status").as[String].toOption).sorted,
       List("migrated", "skipped-missing", "skipped-missing", "skipped-missing")

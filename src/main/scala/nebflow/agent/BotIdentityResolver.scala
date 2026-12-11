@@ -374,3 +374,66 @@ object BotIdentityResolver:
     resolveForSession(sessionId, sessionStore, botStore)
       .handleErrorWith(_ => IO.pure(None))
       .map(_.map(_.name.trim).filter(_.nonEmpty).getOrElse(fallbackAgentName))
+
+  // ── 用量归属（按 Bot 拆分，2026-12-11 拍板）─────────────────────────────────
+
+  /** 平台默认 Bot 的 id（根会话之外归属的兜底；单点 = `BotTaskIsolation.DefaultBotId`）。 */
+  val DefaultBotId: String = nebflow.core.BotTaskIsolation.DefaultBotId
+
+  /**
+   * 一条用量行的归属 Bot ID（`botId` 列；None = 不归属任何 Bot）。
+   *
+   * 归属规则（作者令 2026-12-11「用量按 Bot 拆分」）：
+   *   - 临时会话（`sessionKind = "temp"` / `temp-` 前缀）⇒ None（面板单独归「临时会话」）；
+   *   - Bot 自身会话（`bot-sess-<id>` / `bot:<id>` / meta.botId）⇒ 该 Bot；
+   *   - 子智能体 / Delegate 腿 ⇒ 沿 `AgentRecord.ownerBotId` 父链继承
+   *     （[[resolveBotIdForHierarchy]]），追不到 ⇒ None（未归属子智能体）；
+   *   - 其余（根会话 / ask 面板 / 主会话 UUID）⇒ 平台默认 Bot `bot-default`
+   *     （历史行里这一类记成 `Nebula`）。
+   *
+   * 任何异常都降级为 None（计量面绝不因归属失败而丢行）。
+   */
+  def resolveBotIdForUsageRecord(
+    sessionId: Option[String],
+    registry: Map[String, nebflow.actor.AgentRecord],
+    sessionStore: SessionStore,
+    botStore: BotStore = BotStore.default
+  ): IO[Option[String]] =
+    sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => IO.pure(None)
+      case Some(sid) =>
+        val lower = sid.toLowerCase
+        if lower.startsWith("temp-") then IO.pure(None)
+        else
+          sessionStore
+            .getSessionMeta(sid)
+            .handleErrorWith(_ => IO.pure(None))
+            .flatMap { metaOpt =>
+              if isTempSessionMeta(metaOpt) then IO.pure(None)
+              else
+                val recOpt = registry.get(sid.stripPrefix("team-"))
+                val explicit = metaOpt.flatMap(_.botId).map(_.trim).filter(_.nonEmpty)
+                val isSubagentOrDelegate =
+                  lower.startsWith("delegate-") || lower.startsWith("subagent-") ||
+                    nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(sid))
+                explicit match
+                  case some @ Some(_) => IO.pure(some)
+                  case None if lower.startsWith("bot-sess-") =>
+                    val id = sid.drop("bot-sess-".length)
+                    botStore.get(id).map(_.map(_.id)).map(_.orElse(Option(id)))
+                  case None if lower.startsWith("bot:") =>
+                    val id = sid.drop("bot:".length)
+                    botStore.get(id).map(_.map(_.id)).map(_.orElse(Option(id)))
+                  case None if isSubagentOrDelegate =>
+                    resolveBotIdForHierarchy(
+                      sessionId = sid,
+                      parentSessionId = recOpt.map(_.parentSessionId).getOrElse(""),
+                      rootSessionId = recOpt.map(_.rootSessionId).getOrElse(""),
+                      registry = registry,
+                      sessionStore = sessionStore,
+                      botStore = botStore
+                    )
+                  case None =>
+                    // 根会话 / ask 面板 / 主会话 UUID：归平台默认 Bot（历史记成 Nebula）
+                    IO.pure(Some(DefaultBotId))
+            }

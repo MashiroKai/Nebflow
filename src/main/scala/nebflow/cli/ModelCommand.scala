@@ -11,6 +11,16 @@ object ModelCommand extends CliCommand:
   def description = "Manage models"
   def subcommands = List(ModelList, ModelSet)
 
+  /**
+   * Bot 默认模型槽的 REST 面（正式名 = `bot-default`，单点 = `ModelRoles.BotDefaultSlot`）。
+   *
+   * 历史面 `/api/agents/Nebula/model` 仍是**兼容别名**（网关侧归一到同一槽目录），但
+   * CLI 自己必须说规范名——否则「CLI 在写 Nebula、面板在读 bot-default」的第二个真相
+   * 面会永远留在代码里。
+   */
+  private val DefaultSlotPath: String =
+    s"/api/agents/${nebflow.core.ModelRoles.BotDefaultSlot}/model"
+
   def examples = List(
     "stand model list",
     "stand model set anthropic/claude-sonnet-4-6"
@@ -56,7 +66,7 @@ object ModelCommand extends CliCommand:
 
   private object ModelSet extends CliSubcommand:
     def name = "set"
-    def description = "Set the Nebula chain head or a session model"
+    def description = "Set the Bot default chain head or a session model"
 
     def params = List(
       CliParam("model-ref", None, "Model reference (provider/model)", required = true),
@@ -74,10 +84,11 @@ object ModelCommand extends CliCommand:
           if modelRef.isEmpty then
             IO.pure(CliResult.Error("Model reference required (e.g. anthropic/claude-sonnet-4-6)"))
           else if sessionId.isEmpty then
-            // Default-model write: reads the Nebula agent's chain, swaps its
+            // Default-model write: reads the Bot 默认模型槽的链, swaps its
             // preferred model and writes the chain back (fallbacks survive).
+            // 槽名 = `bot-default`（正式面；`Nebula` / `main` 是兼容别名）。
             client
-              .get("/api/agents/Nebula/model")
+              .get(nebflow.cli.ModelCommand.DefaultSlotPath)
               .flatMap { resp =>
                 val chain = resp.hcursor.downField("chain").focus
                 val effChain = resp.hcursor.downField("effectiveChain").focus
@@ -86,7 +97,7 @@ object ModelCommand extends CliCommand:
                 val updated = nebflow.shared.AgentModelConfig(Some(modelRef), fallbacks)
                 client
                   .put(
-                    "/api/agents/Nebula/model",
+                    nebflow.cli.ModelCommand.DefaultSlotPath,
                     Json.obj("model" -> updated.asJson)
                   )
                   .flatMap { r =>
@@ -94,7 +105,7 @@ object ModelCommand extends CliCommand:
                       case Right(err) =>
                         IO.pure(CliResult.Error(s"Failed to set default model: $err"))
                       case Left(_) =>
-                        IO.pure(CliResult.text(s"Default model set to $modelRef (Nebula chain)"))
+                        IO.pure(CliResult.text(s"Default model set to $modelRef (bot-default chain)"))
                   }
               }
               .handleErrorWith(e => IO.pure(CliResult.Error(s"Failed to set default model: ${e.getMessage}")))

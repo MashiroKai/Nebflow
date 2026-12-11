@@ -84,7 +84,7 @@ class ModelChainAnchorSpec extends FunSuite:
         |"dispatcher":{"baseUrl":"http://127.0.0.1:4","apiKey":"k","protocol":"openai","models":[{"id":"private","contextWindow":8192}]}
         |}}}""".stripMargin
     )
-    writeModel(root, SchemePolicy.NebulaName, modelChain)
+    writeModel(root, SchemePolicy.BotDefaultName, modelChain)
     writeModel(root, SchemePolicy.DispatcherName, dispatcherChain)
   end writeFixture
 
@@ -163,7 +163,7 @@ class ModelChainAnchorSpec extends FunSuite:
       assertEquals(before.model, Some(modelChain))
 
       // The /model PUT arm persists exactly this shape on the Nebula sidecar.
-      writeModel(root, SchemePolicy.NebulaName, updatedModelChain)
+      writeModel(root, SchemePolicy.BotDefaultName, updatedModelChain)
 
       val after = BuiltinAgents.entry(executorName).getOrElse(fail("builtin entry missing")).toAgentDef
       assertEquals(

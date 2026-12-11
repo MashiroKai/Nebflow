@@ -565,7 +565,7 @@ object ConfigService:
               if currentRefs.nonEmpty then (converged, false)
               else
                 val policy = nebflow.core.SchemePolicy
-                val (chain, source) = policy.resolveModel(policy.NebulaName, policy.nebulaChain())
+                val (chain, source) = policy.resolveModel(policy.BotDefaultName, policy.botDefaultChain())
                 val refs = nebflow.shared.FallbackChain.refs(Some(chain))
                 if refs.isEmpty then (converged, false)
                 else

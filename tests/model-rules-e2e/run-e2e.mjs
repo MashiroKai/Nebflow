@@ -454,7 +454,7 @@ async function main() {
     await record('A1', 'Three-mode switching (rules -> slots -> follow) & leftover slot check', async () => {
       await mockControl(mock.url, 'POST', '/_mock/reset');
       // Configure main slot via REST API
-      const slotPut = await apiJson(baseUrl, 'PUT', '/api/agents/Nebula/model', {
+      const slotPut = await apiJson(baseUrl, 'PUT', '/api/agents/bot-default/model', {
         preferred: 'local/qwen-72b',
         fallbacks: ['openai/gpt-4o'],
       });

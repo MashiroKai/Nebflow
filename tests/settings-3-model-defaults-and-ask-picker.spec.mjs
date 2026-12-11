@@ -57,7 +57,7 @@ function buildApiStubs(captured) {
     },
     '/api/plugins': { body: { plugins: [] } },
     '/api/bots': { body: { bots: [MOCK_BOT] } },
-    '/api/agents/Nebula/model': {
+    '/api/agents/bot-default/model': {
       body: {
         mode: 'explicit',
         chain: { preferred: 'anthropic/claude-sonnet-4', fallbacks: [] },
@@ -155,7 +155,7 @@ async function run() {
 
     // Expand Default Models section
     await p1.click('[data-settings-disclosure="models"]');
-    await p1.waitForSelector('#model-chain-section-body [data-role="Nebula"]', { state: 'visible' });
+    await p1.waitForSelector('#model-chain-section-body [data-role="bot-default"]', { state: 'visible' });
     await settle(p1);
 
     // Verify ONLY 3 default model cards, no 5-role or model-rules UI
@@ -165,7 +165,7 @@ async function run() {
     assert.equal(await p1.locator('#model-chain-section-body [data-role="project-dispatcher"]').count(), 0, 'dispatcher role must be removed');
     assert.equal(await p1.locator('#model-chain-section-body [data-role="node"]').count(), 0, 'node role must be removed');
     assert.equal(await p1.locator('#model-chain-section-body > .mp-settings-role-panel').count(), 3, 'exactly 3 default model cards');
-    assert.equal(await p1.locator('#model-chain-section-body [data-role="Nebula"]').count(), 1, 'Bot default card present');
+    assert.equal(await p1.locator('#model-chain-section-body [data-role="bot-default"]').count(), 1, 'Bot default card present');
     assert.equal(await p1.locator('#model-chain-section-body [data-role="subagent"]').count(), 1, 'Subagent default card present');
     assert.equal(await p1.locator('#small-llm-settings-row').count(), 1, 'Small LLM default card present');
 
@@ -314,7 +314,9 @@ async function run() {
     await settle(p2);
 
     const thinkChip = p2.locator('.ask-dock .ask-input .composer-think');
-    const modelChip = p2.locator('.ask-dock .ask-input .composer-model:not(.composer-think)');
+    // 安全档胶囊（.composer-safety）与思考胶囊同属 .composer-model 家族，选择器要排掉
+    // 两者才只剩「模型」胶囊本体。
+    const modelChip = p2.locator('.ask-dock .ask-input .composer-model:not(.composer-think):not(.composer-safety)');
     assert.equal(await thinkChip.count(), 1, 'Ask input must have thinking chip');
     assert.equal(await modelChip.count(), 1, 'Ask input must have model chip');
 
@@ -327,7 +329,7 @@ async function run() {
     const thinkInfo = await thinkChip.evaluate((el) => {
       const bar = el.closest('.ask-input');
       const chips = el.closest('.ask-composer-chips');
-      const mc = chips?.querySelector('.composer-model:not(.composer-think)');
+      const mc = chips?.querySelector('.composer-model:not(.composer-think):not(.composer-safety)');
       return {
         tc: el.textContent,
         effort: el.dataset.effort,
@@ -386,7 +388,7 @@ async function run() {
     }
     await p3.waitForSelector('#settings-modal', { state: 'visible' });
     await p3.click('[data-settings-disclosure="models"]');
-    await p3.waitForSelector('#model-chain-section-body [data-role="Nebula"]', { state: 'visible' });
+    await p3.waitForSelector('#model-chain-section-body [data-role="bot-default"]', { state: 'visible' });
     await p3.locator('#model-chain-section-body .mp-info-btn').first().click();
     await p3.waitForSelector('.mp-info-popover', { state: 'visible' });
     const mobMetrics = await p3.evaluate(() => {

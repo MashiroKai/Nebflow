@@ -38,8 +38,22 @@ case class LlmUsageRecord(
   cacheReadTokens: Int,
   cacheWriteTokens: Int,
   requestId: Option[String] = None,
+  /**
+   * 用量类别（第二维）：`default`（Bot 自身会话）/ `subagent` / `small-llm` /
+   * `temp`（临时会话）/ `system`（追不到归属）。历史行上的旧值 `main` / `bot`
+   * 归一为 `default`（见 [[UsageAggCache.canonicalCategory]]）。
+   */
   usageClass: Option[String] = None,
-  siteId: Option[String] = None
+  siteId: Option[String] = None,
+  /**
+   * 归属 Bot ID（`bot-default` / `bot-xxxxxxxx`）。写入点尽量填实：主腿用
+   * `BotIdentityResolver` 解析（请求面已有 `ownerBotRecordOpt` / `AgentRecord.ownerBotId`
+   * 与 `parentSessionId` 继承），子智能体腿继承所属 Bot，辅助小 LLM 腿追得到会话就带。
+   *
+   * 🔴 兼容历史行：本字段**缺省 None**（`deriveDecoder` 对缺席键取默认值 ⇒ 旧
+   * jsonl 行照旧可读）。历史行没有它时由 [[UsageAggCache]] 按 agent/session 推断。
+   */
+  botId: Option[String] = None
 )
 
 object LlmUsageRecord:
@@ -345,11 +359,12 @@ class UsageRecordStore(baseDir: os.Path):
         case Some("provider") => r => r.provider
         case Some("model") => r => r.model
         case Some("agent") => r => UsageAggCache.canonicalAgent(r)
+        case Some("category") => r => UsageAggCache.canonicalCategory(r)
         case Some("hour") => r => hourKey(r.timestamp)
         case Some("day") => r => dayKey(r.timestamp)
         case _ => _ => "" // totals only
       val buckets: List[UsageBucket] = dim match
-        case Some(d) if Set("provider", "model", "agent", "hour", "day").contains(d.toLowerCase) =>
+        case Some(d) if UsageAggCache.Dims.contains(d.toLowerCase) =>
           filtered
             .groupBy(dimKey)
             .toList
@@ -560,7 +575,7 @@ class UsageRecordStore(baseDir: os.Path):
   private def scanDelta(path: os.Path, start: Long, zone: ZoneId): Delta =
     if !os.exists(path) then Delta(Nil, Map.empty, 0L, 0L, Long.MinValue, 0L)
     else
-      val cells = scala.collection.mutable.HashMap.empty[(String, String, String, String), UsageCounters]
+      val cells = scala.collection.mutable.HashMap.empty[(String, String, String, String, String), UsageCounters]
       val spans = scala.collection.mutable.HashMap.empty[String, HourSpan]
       var dropped = 0L
       var maxTs = Long.MinValue
@@ -569,8 +584,9 @@ class UsageRecordStore(baseDir: os.Path):
           case None => dropped += 1
           case Some(r) =>
             val hk = UsageAggCache.hourKey(r.timestamp, zone)
-            val key = (hk, r.provider, r.model, UsageAggCache.canonicalAgent(r))
-            cells.update(key, cells.getOrElse(key, UsageCounters.zero) + UsageAggCache.countersOf(r))
+            val (key, category) = UsageAggCache.canonicalize(r)
+            val cellKey = (hk, r.provider, r.model, key, category)
+            cells.update(cellKey, cells.getOrElse(cellKey, UsageCounters.zero) + UsageAggCache.countersOf(r))
             spans.update(
               hk,
               spans.get(hk) match
@@ -580,7 +596,7 @@ class UsageRecordStore(baseDir: os.Path):
             if r.timestamp > maxTs then maxTs = r.timestamp
       }
       Delta(
-        cells = cells.toList.map { case ((h, p, m, a), c) => UsageAggCell(h, p, m, a, c) },
+        cells = cells.toList.map { case ((h, p, m, a, cat), c) => UsageAggCell(h, p, m, a, cat, c) },
         spans = spans.toMap,
         lines = lines,
         dropped = dropped,

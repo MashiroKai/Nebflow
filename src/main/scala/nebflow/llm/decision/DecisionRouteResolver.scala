@@ -19,7 +19,7 @@ object DecisionRouteResolver:
         case Some(ref) =>
           registry.getCandidateForRef(ref).map(_.toList)
         case None =>
-          registry.getCandidatesForAgent(nebflow.core.SchemePolicy.nebulaChain())
+          registry.getCandidatesForAgent(nebflow.core.SchemePolicy.botDefaultChain())
     yield route
 
   def configured(registry: ProviderRegistry, callType: String): IO[Option[AgentModelConfig]] =

@@ -513,7 +513,7 @@ object SearchProviderResolver:
       case Nil =>
         try
           val policy = nebflow.core.SchemePolicy
-          val (am, _) = policy.resolveModel(policy.NebulaName, policy.nebulaChain())
+          val (am, _) = policy.resolveModel(policy.BotDefaultName, policy.botDefaultChain())
           am.preferred.toList ++ am.fallbacks
         catch case _: Exception => Nil
 

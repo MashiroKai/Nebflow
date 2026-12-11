@@ -442,3 +442,74 @@
   #usage-heatwrap { --ud-cell: 9px; }
   .ud-colormode { margin-left: 0; }
 }
+
+/* ── 用量按 Bot 拆分（2026-12-11 拍板）───────────────────────────────
+   每行 = 头像 + Bot 名 + 类别展开；「最耗 agent」卡片同样带头像且名字不截断。
+   零新色板：头像色块取自 `/api/bots` 的 avatar.color（内联），其余全部走既有令牌。 */
+.ud-bot-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ds-radius-pill);
+  overflow: hidden;
+  vertical-align: middle;
+  background: var(--glass-etched-bg);
+}
+.ud-bot-avatar img { display: block; object-fit: cover; aspect-ratio: 1 / 1; }
+.ud-bot-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire) / 0.8);
+  color: var(--color-text);
+  font-weight: 600;
+  line-height: 1;
+}
+.ud-keycell { min-width: 0; }
+.ud-keyrow { display: flex; align-items: center; gap: var(--ds-space-1h); min-width: 0; }
+.ud-keylabel { display: inline-flex; align-items: center; gap: var(--ds-space-1); min-width: 0; }
+.ud-keyname {
+  display: inline-block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ud-cat-toggle {
+  margin-left: auto;
+  font-size: var(--ds-fs-meta);
+  white-space: nowrap;
+}
+.ud-catrow > td {
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  background: var(--glass-etched-bg);
+}
+.ud-cat-list { display: flex; flex-direction: column; gap: var(--ds-space-hair); }
+.ud-cat-title {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+.ud-cat-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.ud-cat-name { min-width: 8ch; color: var(--color-text); }
+.ud-cat-total { color: var(--color-text); }
+.ud-cat-calls { color: var(--color-text-muted); }
+.ud-cat-empty, .ud-cat-loading { font-size: var(--ds-fs-meta); color: var(--color-text-muted); }
+/* 最耗 agent：头像 + Bot 名（不截断） */
+.ud-card-value-node { white-space: normal; overflow: visible; text-overflow: clip; }
+.ud-topagent { display: inline-flex; align-items: center; gap: var(--ds-space-1h); min-width: 0; }
+.ud-topagent-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+}

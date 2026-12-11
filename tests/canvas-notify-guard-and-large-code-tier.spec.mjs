@@ -124,8 +124,8 @@ async function startIsolated() {
     },
   }, null, 2) + '\n');
   writeFileSync(join(home, 'onboarding.json'), JSON.stringify({ state: 'skipped' }) + '\n');
-  mkdirSync(join(home, 'agents', 'Nebula'), { recursive: true });
-  writeFileSync(join(home, 'agents', 'Nebula', 'agent.json'), JSON.stringify({ name: 'Nebula', model: { preferred: 'mock/mock-1', fallbacks: [] } }) + '\n');
+  mkdirSync(join(home, 'agents', 'bot-default'), { recursive: true });
+  writeFileSync(join(home, 'agents', 'bot-default', 'agent.json'), JSON.stringify({ model: { preferred: 'mock/mock-1', fallbacks: [] } }) + '\n');
 
   const ws = join(home, 'ws-' + PROJECT);
   mkdirSync(ws, { recursive: true });

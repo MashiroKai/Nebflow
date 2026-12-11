@@ -784,10 +784,10 @@ class NodePluginChainSpec extends CatsEffectSuite:
     // /model 链（own fork > Nebula 主链 > seed）。夹具 = Nebula 主链 sidecar
     // （/model 面板的写入面），dispatcher 的旧 preset 目录面刻意一并写上——
     // 旧「分发器当前方案」派生若仍在场，本断言即红。
-    os.makeDir.all(tempRoot / "agents" / "Nebula")
+    os.makeDir.all(tempRoot / "agents" / "bot-default")
     os.write.over(
-      tempRoot / "agents" / "Nebula" / "agent.json",
-      """{"name":"Nebula","model":{"preferred":"fast-model","fallbacks":["fb-fallback"]}}"""
+      tempRoot / "agents" / "bot-default" / "agent.json",
+      """{"name":"bot-default","model":{"preferred":"fast-model","fallbacks":["fb-fallback"]}}"""
     )
     os.write.over(
       tempRoot / "model-presets.json",

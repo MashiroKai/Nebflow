@@ -6,31 +6,49 @@ import nebflow.shared.{AgentModelConfig, PathUtil}
  * Name-aware model-chain resolution policy (single source of truth for "which
  * model chain does agent X run on").
  *
- * Storage: each agent's chain lives in its own `agent.json` under the `model`
- * key as `{preferred, fallbacks}` ([[AgentModelConfig]]). Resolution:
+ * Storage: each model slot's chain lives in its own `agent.json` under the
+ * `model` key as `{preferred, fallbacks}` ([[AgentModelConfig]]). Resolution:
  *
- *   1. **Own chain** (non-empty `model` key) — settable agents only.
- *   2. **Nebula primary chain** — every other agent (the executor agent and all
- *      custom, team and flow agents)
- *      follows Nebula's chain, re-read fresh on every resolution (per turn
- *      via the agent-def reload path, so /model edits take effect on running
- *      actors without any propagation step).
- *   3. **Seed chain** — when Nebula itself carries no chain: the first
- *      configured provider's first model (a legacy `llm.model` chain in
+ *   1. **Own chain** (non-empty `model` key) — settable slots only.
+ *   2. **Bot 默认模型链路** (`agents/bot-default/agent.json`) — every other
+ *      agent (the executor agent and all custom, team and flow agents)
+ *      follows the Bot default chain, re-read fresh on every resolution (per
+ *      turn via the agent-def reload path, so /model edits take effect on
+ *      running actors without any propagation step).
+ *   3. **Seed chain** — when the Bot default slot itself carries no chain: the
+ *      first configured provider's first model (a legacy `llm.model` chain in
  *      nebflow.json still wins while it exists, so pre-migration installs
  *      keep their chain).
  *
- * Nebula never follows anyone (its chain IS the primary chain); an absent or
- * unreadable chain degrades to the seed chain — resolution never throws.
- * Non-role agents keep any stored `preset`/`model` references on disk for
- * audit, but the engine does not read them: they follow Nebula uniformly.
+ * 🔴 模型类与根 agent 身份解耦（2026-12-11 拍板）：Bot 默认模型槽 = 独立目录
+ * `agents/bot-default/`，**不再**是根 agent 的家 `agents/Nebula/`。根身份名
+ * `Nebula` 仍受 [[RootAgentIdentity]] 约束（本 Phase 行为零变化），但它在模型面
+ * 上只剩别名（[[ModelRoles.LegacySlotAliases]]）。
+ *
+ * The Bot default slot never follows anyone (its chain IS the platform default
+ * chain); an absent or unreadable chain degrades to the seed chain — resolution
+ * never throws. Non-slot agents keep any stored `preset`/`model` references on
+ * disk for audit, but the engine does not read them: they follow the Bot
+ * default chain uniformly.
  *
  * The settable gate ([[SettableAgents]]) guards every write path: only these
- * roles accept a model-chain write (REST `PUT /api/agents/:name/model`).
+ * slots accept a model-chain write (REST `PUT /api/agents/:name/model`).
  */
 object SchemePolicy:
 
+  /**
+   * 根 agent 的**身份名**（不是模型槽名）。
+   *
+   * 模型面上的一切「默认链」寻址都走 [[BotDefaultName]]；本常量只用于根身份相关
+   * 的位置（`RootAgentIdentity`、`BuiltinAgents.Names` 的判据、agent 记录名）。
+   * 历史拼写 `Nebula` / `main` 作为模型槽名时由
+   * [[ModelRoles.LegacySlotAliases]] 归一到 [[BotDefaultName]]。
+   */
   val NebulaName = "Nebula"
+
+  /** Bot 默认模型槽的规范名（单点 = [[ModelRoles.BotDefaultSlot]]）。 */
+  def BotDefaultName: String = ModelRoles.BotDefaultSlot
+
   val DispatcherName = "project-dispatcher"
 
   /**
@@ -46,12 +64,10 @@ object SchemePolicy:
   /**
    * Roles whose model chain is user-settable (the /model write gate).
    *
-   * 模型粒度批（2026-11-06 20:36 作者令）：五类槽 = main(Nebula) / dispatcher /
-   * kernel / node / subagent ——后三者是**虚拟模型槽**（`ModelRoles`），只有
-   * model sidecar、不是完整 agent；写闸对它们开放（/model 面板与设置面板按类切
-   * ⇒ 同类全部会话一起变）。kernel 曾是本集合成员、builtin-merge 批并进执行
-   * agent——本批起 `kernel` 以**独立槽**身份回归（与 2026-10-03 的角色合并不冲突：
-   * 那次合并的是运行身份/提示词，这次拆的是模型配置粒度）。
+   * 模型粒度批（2026-11-06 20:36 作者令）：三类槽 = bot-default（Bot 默认模型）/
+   * subagent / small-llm ——全部是**虚拟模型槽**（`ModelRoles`），只有 model
+   * sidecar、不是完整 agent；写闸对它们开放（/model 面板与设置面板按类切 ⇒ 同类
+   * 全部会话一起变）。kernel / node / project-dispatcher 已从运行时定模型退役。
    */
   /**
    * 🔴 `lazy val` 是**初始化顺序纪律**，不是风格选择（模型粒度批实证，2026-11-07）：
@@ -62,24 +78,27 @@ object SchemePolicy:
    * （ModelChainRoutesSpec 首轮实跑即此形态，日志 02-modelchain-routes.log）。两侧
    * 同时改 `lazy val`（见 `ModelRoles.Slots`）：任一侧先初始化时都不会在 `<clinit>`
    * 期间反向触达对方，单点真源（槽名不复制字面量）得以保留。
+   * 2026-12-11 后槽名不再取自本对象（[[ModelRoles.BotDefaultSlot]] 自持字面量），
+   * 环已断，但 `lazy val` 纪律保留（不为此重排初始化顺序）。
    */
   lazy val SettableAgents: Set[String] =
-    Set(NebulaName) ++ ModelRoles.Slots.map(_._1)
+    Set(BotDefaultName) ++ ModelRoles.Slots.map(_._1)
 
   /**
-   * Settability, with the retired names resolved through the single rename table
-   * ([[nebflow.core.entity.BuiltinAgents.resolveRetired]] — the same read-side
-   * fallback `EntityLoader.loadAgent` uses).
+   * Settability, with the retired names and the historical model-class spellings
+   * resolved through the single alias table ([[ModelRoles.LegacySlotAliases]]).
    *
-   * Old-data compatibility (P0-1/P1-2, 2026-10-03): a stored `kernel` / `general`
-   * sidecar keeps being honoured and a stale client that still writes the retired
-   * name keeps acting on the same role — the pre-merge behaviour of an existing
-   * home, so the convergence does NOT silently move those chains onto the Nebula
-   * primary chain.
+   * Old-data compatibility: a stored `kernel` / `general` sidecar keeps being
+   * honoured and a stale client that still writes a retired name keeps acting on
+   * the same role — the pre-merge behaviour of an existing home, so the
+   * convergence does NOT silently move those chains onto the Bot default chain.
+   * 同理 `/agents/Nebula/model` 与 `/agents/main/model` 两条历史写面照旧落盘，
+   * 但落到同一个规范目录 `agents/bot-default/`。
    */
   def isSettable(name: String): Boolean =
-    SettableAgents
-      .contains(name) || nebflow.core.entity.BuiltinAgents.resolveRetired(name).exists(SettableAgents.contains)
+    val canonical = ModelRoles.canonicalSlotName(name)
+    SettableAgents.contains(canonical) ||
+    nebflow.core.entity.BuiltinAgents.resolveRetired(name).exists(SettableAgents.contains)
 
   /** `resolvedFrom` vocabulary (reported by GET /api/agents/:name/model). */
   final val OwnChainSource = "own-chain"
@@ -92,9 +111,14 @@ object SchemePolicy:
   /**
    * Read the raw `model` chain from an agent's agent.json, fresh per call.
    * Missing file / unparseable JSON / absent key => None (fail-safe).
+   *
+   * 槽名先归一到规范目录（[[ModelRoles.canonicalSlotName]]）：历史写面
+   * `main` / `Nebula` 与 wire 名落到同一个 `agents/bot-default/agent.json`，
+   * 否则旧拼写会读到「没人写的目录」而静默 follow。
    */
   def ownChainOf(agent: String): Option[AgentModelConfig] =
-    val jsonPath = PathUtil.dataRoot / "agents" / agent / "agent.json"
+    val slot = ModelRoles.canonicalSlotName(agent)
+    val jsonPath = PathUtil.dataRoot / "agents" / slot / "agent.json"
     if !os.exists(jsonPath) then None
     else
       io.circe.parser.parse(os.read(jsonPath)).toOption.flatMap { json =>
@@ -106,12 +130,12 @@ object SchemePolicy:
     ownChainOf(ModelRoles.SmallLlmWire).filter(hasChain).getOrElse {
       org.slf4j.LoggerFactory
         .getLogger("nebflow.model.small-llm")
-        .warn("Small LLM is not configured; falling back to the main model")
-      resolveModel(NebulaName, nebulaChain())._1
+        .warn("Small LLM is not configured; falling back to the Bot default model")
+      resolveModel(BotDefaultName, botDefaultChain())._1
     }
 
-  /** Nebula's primary chain — the global default every follower inherits. */
-  def nebulaChain(): Option[AgentModelConfig] = ownChainOf(NebulaName)
+  /** Bot 默认模型链路（`agents/bot-default/agent.json` 的 `model`）——全局默认链，每个跟随者继承。 */
+  def botDefaultChain(): Option[AgentModelConfig] = ownChainOf(BotDefaultName)
 
   /**
    * Seed chain — resolution order (config-single-source batch, author rulings
@@ -161,7 +185,7 @@ object SchemePolicy:
     resolveFromInputs(
       name,
       ownModel,
-      nebulaChain(),
+      botDefaultChain(),
       readFallbackSection().headOption.map(r => AgentModelConfig(Some(r), Nil))
     )
 

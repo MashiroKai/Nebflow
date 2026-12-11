@@ -647,7 +647,7 @@ private[gateway] object ConfigRoutes:
       case req @ GET -> Root / "config" / "candidates" =>
         withAuth(req) {
           sharedResources.providerRegistry
-            .candidateReport(nebflow.core.SchemePolicy.NebulaName, None)
+            .candidateReport(nebflow.core.SchemePolicy.BotDefaultName, None)
             .flatMap(json => Ok(json))
         }
 

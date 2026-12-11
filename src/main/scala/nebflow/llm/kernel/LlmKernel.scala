@@ -134,6 +134,29 @@ object LlmKernel:
         case None => IO.unit
         case Some(sink) => sink(record).handleErrorWith(_ => IO.unit)
 
+  /**
+   * 用量归属解析口（按 Bot 拆分批，2026-12-11 拍板）。
+   *
+   * 内核是纯装配腿、手里没有 `SessionStore`，所以归属解析经此**注入式**钩子：
+   * 生产在 boot 时装 `BotIdentityResolver.resolveBotIdForUsageRecord`（会话 →
+   * Bot 的权威解析），未装（测试夹具）= 恒 None（行上不带 botId，聚合侧按 agent/
+   * session 推断，零回归）。返回的 IO 失败也只降级为 None——计量面绝不因归属失败
+   * 而丢行。
+   */
+  object UsageBotResolver:
+    private val ref = new AtomicReference[Option[Option[String] => IO[Option[String]]]](None)
+
+    def install(resolver: Option[String] => IO[Option[String]]): Unit =
+      ref.set(Some(resolver)); ()
+
+    def clear(): Unit =
+      ref.set(None); ()
+
+    def resolve(sessionId: Option[String]): IO[Option[String]] =
+      ref.get() match
+        case None => IO.pure(None)
+        case Some(f) => f(sessionId).handleErrorWith(_ => IO.pure(None))
+
   // ── K2 前缀门（主腿用：把「本请求没有稳定前缀」变成登记过的白名单理由）──────
 
   /** 主腿前缀门：有稳定串 ⇒ `Stable`；无 ⇒ `Absent(登记理由)`。 */
@@ -321,21 +344,25 @@ object LlmKernel:
           if isAuxSite || call.source == CandidateSource.SmallLlmModel then Some(nebflow.core.ModelRoles.SmallLlmWire)
           else None
         val siteIdOpt = if isAuxSite then Some(call.site.id) else None
-        UsageSink.emit(
-          LlmUsageRecord(
-            timestamp = System.currentTimeMillis(),
-            provider = providerId,
-            model = model,
-            agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId),
-            sessionId = call.sessionId.orElse(Some(call.purpose)),
-            inputTokens = u.inputTokens,
-            outputTokens = u.outputTokens,
-            cacheReadTokens = u.cacheReadTokens.getOrElse(0),
-            cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
-            usageClass = usageClassOpt,
-            siteId = siteIdOpt
+        // 辅助小 LLM 腿追得到会话就带 botId（追不到 = None，聚合侧按会话推断）。
+        UsageBotResolver.resolve(call.sessionId).flatMap { botId =>
+          UsageSink.emit(
+            LlmUsageRecord(
+              timestamp = System.currentTimeMillis(),
+              provider = providerId,
+              model = model,
+              agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId),
+              sessionId = call.sessionId.orElse(Some(call.purpose)),
+              inputTokens = u.inputTokens,
+              outputTokens = u.outputTokens,
+              cacheReadTokens = u.cacheReadTokens.getOrElse(0),
+              cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
+              usageClass = usageClassOpt,
+              siteId = siteIdOpt,
+              botId = botId
+            )
           )
-        )
+        }
     accounts *> storeRow
 
   end meter

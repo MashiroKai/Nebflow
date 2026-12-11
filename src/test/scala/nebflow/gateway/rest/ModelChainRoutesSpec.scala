@@ -41,9 +41,15 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       os.makeDir.all(tmp / "agents" / "Nebula")
       os.write(
         tmp / "agents" / "Nebula" / "agent.json",
-        """{"name":"Nebula","description":"fixture nebula","model":{"preferred":"zhipu/GLM-5.3-Flash","fallbacks":["kimi/kimi-k3"]}}"""
+        """{"name":"Nebula","description":"fixture root identity","displayName":"Spider"}"""
       )
       os.write(tmp / "agents" / "Nebula" / "system.md", "n")
+      // Bot 默认模型槽（模型类与根 agent 身份解耦后，模型链只住这里）
+      os.makeDir.all(tmp / "agents" / "bot-default")
+      os.write(
+        tmp / "agents" / "bot-default" / "agent.json",
+        """{"name":"bot-default","model":{"preferred":"zhipu/GLM-5.3-Flash","fallbacks":["kimi/kimi-k3"]}}"""
+      )
       os.makeDir.all(tmp / "agents" / "project-dispatcher")
       os.write(
         tmp / "agents" / "project-dispatcher" / "agent.json",
@@ -140,13 +146,13 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
   override def munitIOTimeout: scala.concurrent.duration.FiniteDuration =
     scala.concurrent.duration.DurationInt(60).seconds
 
-  test("GET /agents/Nebula/model → explicit shape with the own chain and its resolution source"):
+  test("GET /agents/bot-default/model → explicit shape with the own chain and its resolution source"):
     withFixture { () =>
-      getJson("/agents/Nebula/model").flatMap { resp =>
+      getJson("/agents/bot-default/model").flatMap { resp =>
         resp.as[io.circe.Json].map { json =>
           assertEquals(resp.status, Status.Ok)
           val hc = json.hcursor
-          assertEquals(hc.downField("name").as[String], Right("Nebula"))
+          assertEquals(hc.downField("name").as[String], Right("bot-default"))
           assertEquals(hc.downField("mode").as[String], Right("explicit"))
           assertEquals(hc.downField("chain").downField("preferred").as[String], Right("zhipu/GLM-5.3-Flash"))
           assertEquals(hc.downField("chain").downField("fallbacks").as[List[String]], Right(List("kimi/kimi-k3")))
@@ -157,7 +163,33 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       }
     }
 
-  test("GET follower (subagent) → mode=follow, chain null, effectiveChain = Nebula's chain"):
+  test("GET historical aliases /agents/Nebula/model and /agents/main/model read the same bot-default chain"):
+    withFixture { () =>
+      for
+        nebula <- getJson("/agents/Nebula/model")
+        nebulaJson <- nebula.as[io.circe.Json]
+        legacyMain <- getJson("/agents/main/model")
+        legacyMainJson <- legacyMain.as[io.circe.Json]
+        canonical <- getJson("/agents/bot-default/model")
+        canonicalJson <- canonical.as[io.circe.Json]
+      yield
+        // 兼容别名不建第二个真相：三者读到的规范名与链完全一致。
+        List(nebulaJson, legacyMainJson).foreach { json =>
+          assertEquals(json.hcursor.downField("name").as[String], Right("bot-default"))
+          assertEquals(
+            json.hcursor.downField("effectiveChain").downField("preferred").as[String],
+            Right("zhipu/GLM-5.3-Flash")
+          )
+          assertEquals(json.hcursor.downField("settable").as[Boolean], Right(true))
+        }
+        assertEquals(
+          nebulaJson.hcursor.downField("chain").focus,
+          canonicalJson.hcursor.downField("chain").focus
+        )
+        assertEquals(nebulaJson.hcursor.downField("requestedName").as[String], Right("Nebula"))
+    }
+
+  test("GET follower (subagent) → mode=follow, chain null, effectiveChain = bot-default's chain"):
     withFixture { () =>
       getJson("/agents/subagent/model").flatMap { resp =>
         resp.as[io.circe.Json].map { json =>
@@ -598,8 +630,8 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
         assertEquals(wrote.status, Status.Ok)
         assertEquals(wroteJson.hcursor.downField("mode").as[String], Right("explicit"))
         assert(
-          os.read(PathUtil.dataRoot / "agents" / "Nebula" / "agent.json").contains("test/main-model"),
-          "the wire spelling 'main' must land in the Nebula slot sidecar"
+          os.read(PathUtil.dataRoot / "agents" / "bot-default" / "agent.json").contains("test/main-model"),
+          "the wire spelling 'main' must land in the bot-default slot sidecar"
         )
         assert(!os.exists(PathUtil.dataRoot / "agents" / "main"), "no phantom agents/main/ sidecar may be created")
         assertEquals(dispatcherPut.status, Status.BadRequest, "retired slot project-dispatcher must be refused on PUT")
@@ -608,24 +640,28 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
     }
 
   test("session-level switch is isolated to that session; it does not mutate class slots or sibling sessions"):
-    val overrides = cats.effect.Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty)
-    val nul = null.asInstanceOf[ProviderConfig]
-    val target = ModelCandidate("private", nul, "one-session-only")
-    val siblingBefore = ModelCandidate("private", nul, "sibling-default")
-    val slotChain = nebflow.shared.AgentModelConfig(Some("class/model"), Nil)
-    for
-      _ <- overrides.update(_ + ("delegate-session-a" -> target))
-      after <- overrides.get
-    yield
-      assertEquals(after.get("delegate-session-a"), Some(target))
-      assertEquals(after.get("delegate-session-b"), None, "session switch does not pin a sibling")
-      assertEquals(siblingBefore.model, "sibling-default")
-      assertEquals(
-        nebflow.core.ModelRoles.slotChainOf(Some("delegate-session-b")),
-        None,
-        "no class sidecar is changed by a session override"
-      )
-      assertEquals(slotChain.preferred, Some("class/model"))
+    // 隔离数据根（withFixture）：本用例断言「没有任何类别 sidecar 被会话级覆盖写过」，
+    // 必须跑在干净根上——此前裸跑，读的是上一个用例遗留的 dataRoot，顺序一变就假红。
+    withFixture { () =>
+      val overrides = cats.effect.Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty)
+      val nul = null.asInstanceOf[ProviderConfig]
+      val target = ModelCandidate("private", nul, "one-session-only")
+      val siblingBefore = ModelCandidate("private", nul, "sibling-default")
+      val slotChain = nebflow.shared.AgentModelConfig(Some("class/model"), Nil)
+      for
+        _ <- overrides.update(_ + ("delegate-session-a" -> target))
+        after <- overrides.get
+      yield
+        assertEquals(after.get("delegate-session-a"), Some(target))
+        assertEquals(after.get("delegate-session-b"), None, "session switch does not pin a sibling")
+        assertEquals(siblingBefore.model, "sibling-default")
+        assertEquals(
+          nebflow.core.ModelRoles.slotChainOf(Some("delegate-session-b")),
+          None,
+          "no class sidecar is changed by a session override"
+        )
+        assertEquals(slotChain.preferred, Some("class/model"))
+    }
 
   test("PUT empty chain ({preferred: null, fallbacks: []}) normalizes to follow"):
     withFixture { () =>

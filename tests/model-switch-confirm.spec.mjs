@@ -61,10 +61,10 @@ const BASE = `http://127.0.0.1:${actualPort}`;
 async function setupPage(browser, { viewport, colorScheme, locale = 'zh-CN' }) {
   const sim = {
     chains: {
-      Nebula: { preferred: 'zhipu/glm-5.3-flash', fallbacks: [] },
+      'bot-default': { preferred: 'zhipu/glm-5.3-flash', fallbacks: [] },
       subagent: null,
     },
-    runningCounts: { Nebula: 3, subagent: 2 },
+    runningCounts: { 'bot-default': 3, subagent: 2 },
     puts: [],
     failRole: null,
     mode: 'follow',
@@ -110,7 +110,7 @@ async function setupPage(browser, { viewport, colorScheme, locale = 'zh-CN' }) {
         sim.chains[role] = body && body.model ? body.model : null;
       }
       const own = sim.chains[role];
-      const effective = own || sim.chains.Nebula;
+      const effective = own || sim.chains['bot-default'];
       return r.fulfill({
         json: {
           mode: own ? 'explicit' : 'follow',
@@ -154,7 +154,7 @@ async function setupPage(browser, { viewport, colorScheme, locale = 'zh-CN' }) {
   }
   const disclosure = page.locator('#model-chain-section [data-settings-disclosure="models"]');
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
-  await page.waitForSelector('#model-chain-section-body [data-role="Nebula"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#model-chain-section-body [data-role="bot-default"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
   await sleep(300);
   return { ctx, page, sim, errors };
 }
@@ -164,7 +164,7 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
 // ── 1. 桌面亮色：核心交互全路径 ──
 {
   const { ctx, page, sim, errors } = await setupPage(browser, { viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
-  const nebSelect = page.locator('#model-role-select-Nebula');
+  const nebSelect = page.locator('#model-role-select-bot-default');
   const deleteBox = page.locator('#delete-box');
   const deleteCancel = page.locator('#delete-cancel');
   const deleteConfirm = page.locator('#delete-confirm');
@@ -181,7 +181,7 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
     altHidden: document.querySelector('#delete-alt')?.hidden,
     cancelText: document.querySelector('#delete-cancel')?.textContent || '',
     activeId: document.activeElement?.id || '',
-    selectDisabled: document.querySelector('#model-role-select-Nebula')?.disabled,
+    selectDisabled: document.querySelector('#model-role-select-bot-default')?.disabled,
   }));
   ok('桌面亮色：中性确认窗打开且展示运行数 3',
     modalState.neutral && modalState.msg.includes('3') && !modalState.altHidden &&
@@ -198,13 +198,13 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
   await deleteCancel.click();
   await deleteBox.waitFor({ state: 'hidden', timeout: 5000 });
   const afterCancel = await page.evaluate(() => ({
-    val: document.querySelector('#model-role-select-Nebula')?.value,
-    disabled: document.querySelector('#model-role-select-Nebula')?.disabled,
+    val: document.querySelector('#model-role-select-bot-default')?.value,
+    disabled: document.querySelector('#model-role-select-bot-default')?.disabled,
     activeId: document.activeElement?.id,
   }));
   ok('取消键关闭：零 PUT、回滚 zhipu/glm-5.3-flash、重新启用、焦点恢复',
     sim.puts.length === 0 && afterCancel.val === 'zhipu/glm-5.3-flash' &&
-    afterCancel.disabled === false && afterCancel.activeId === 'model-role-select-Nebula',
+    afterCancel.disabled === false && afterCancel.activeId === 'model-role-select-bot-default',
     JSON.stringify(afterCancel));
 
   // Esc 关闭 → 回滚
@@ -228,12 +228,12 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
   // 「仅新派发」→ PUT applyToRunning: false
   await nebSelect.selectOption('kimi/kimi-for-coding');
   await deleteBox.waitFor({ state: 'visible', timeout: 5000 });
-  const putNewOnly = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/agents/Nebula/model'));
+  const putNewOnly = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/agents/bot-default/model'));
   await deleteConfirm.click();
   await putNewOnly;
   await deleteBox.waitFor({ state: 'hidden', timeout: 5000 });
   ok('「仅新派发」发送 PUT applyToRunning: false',
-    sim.puts.length === 1 && sim.puts[0].role === 'Nebula' && sim.puts[0].applyToRunning === false &&
+    sim.puts.length === 1 && sim.puts[0].role === 'bot-default' && sim.puts[0].applyToRunning === false &&
     sim.puts[0].model?.preferred === 'kimi/kimi-for-coding',
     JSON.stringify(sim.puts));
 
@@ -250,15 +250,15 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
     JSON.stringify(sim.puts));
 
   // PUT 失败 → 权威刷新回滚为 kimi/kimi-for-coding
-  sim.failRole = 'Nebula';
+  sim.failRole = 'bot-default';
   await nebSelect.selectOption('zhipu/glm-5.3-flash');
   await deleteBox.waitFor({ state: 'visible', timeout: 5000 });
-  const failedPut = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/agents/Nebula/model'));
+  const failedPut = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/agents/bot-default/model'));
   await deleteConfirm.click();
   await failedPut;
   const reverted = await page.waitForFunction(
     () => {
-      const el = document.querySelector('#model-role-select-Nebula');
+      const el = document.querySelector('#model-role-select-bot-default');
       return el && el.value === 'kimi/kimi-for-coding' && !el.disabled;
     },
     null, { timeout: 5000 }
@@ -274,7 +274,7 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
 // ── 2. 桌面暗色截图 ──
 {
   const { ctx, page } = await setupPage(browser, { viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
-  await page.locator('#model-role-select-Nebula').selectOption('kimi/kimi-for-coding');
+  await page.locator('#model-role-select-bot-default').selectOption('kimi/kimi-for-coding');
   await page.locator('#delete-box').waitFor({ state: 'visible', timeout: 5000 });
   await sleep(150);
   await page.screenshot({ path: join(SHOTS_DIR, 'desktop-dark.png') });
@@ -284,7 +284,7 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
 // ── 3. 手机亮色（390×844）+ 截图 + 返回/取消回滚 ──
 {
   const { ctx, page, sim, errors } = await setupPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: 'light' });
-  const nebSelect = page.locator('#model-role-select-Nebula');
+  const nebSelect = page.locator('#model-role-select-bot-default');
   await nebSelect.selectOption('kimi/kimi-for-coding');
   await page.locator('#delete-box').waitFor({ state: 'visible', timeout: 5000 });
   await sleep(150);
@@ -302,7 +302,7 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
 // ── 4. 手机暗色（390×844）截图 ──
 {
   const { ctx, page } = await setupPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
-  await page.locator('#model-role-select-Nebula').selectOption('kimi/kimi-for-coding');
+  await page.locator('#model-role-select-bot-default').selectOption('kimi/kimi-for-coding');
   await page.locator('#delete-box').waitFor({ state: 'visible', timeout: 5000 });
   await sleep(150);
   await page.screenshot({ path: join(SHOTS_DIR, 'mobile-dark.png') });
