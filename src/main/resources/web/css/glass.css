@@ -710,6 +710,7 @@ html[data-theme="light"] {
 .bot-topbar-pill,
 .header-actions-pill,
 .stand-fab-group.is-pill,
+.action-pill-group,
 .mobile-subpage-seg,
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
@@ -727,6 +728,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .bot-topbar-pill,
 .header-actions-pill,
 .stand-fab-group.is-pill,
+.action-pill-group,
 .mobile-subpage-seg,
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
@@ -997,7 +999,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .stand-fab-group--tr { top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab-group--bl { bottom: var(--fab-corner-bottom, 24px); left: var(--fab-corner-left, 16px); right: auto; top: auto; }
 .stand-fab-group--br { bottom: var(--fab-corner-bottom, 24px); right: var(--fab-corner-right, 14px); left: auto; top: auto; }
-.stand-fab-group.is-pill {
+.stand-fab-group.is-pill,
+.action-pill-group {
   height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0 5px;
   gap: 2px;
@@ -1005,7 +1008,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   box-sizing: border-box;
   overflow: visible;
 }
-body.mobile-layer .stand-fab-group.is-pill {
+body.mobile-layer .stand-fab-group.is-pill,
+body.mobile-layer .action-pill-group {
   height: var(--band-d, 48px);
   padding: 0 6px;
 }
@@ -1013,9 +1017,12 @@ body.mobile-layer .stand-fab-group.is-pill {
   display: none !important;
 }
 .stand-fab-pill-btn,
-.stand-fab-group.is-pill > .stand-fab-pill-btn {
+.stand-fab-group.is-pill > .stand-fab-pill-btn,
+.action-pill-group > .stand-fab-pill-btn {
   width: 32px;
   height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border: 0;
   border-radius: var(--ds-radius-pill);
@@ -1037,9 +1044,12 @@ body.mobile-layer .stand-fab-group.is-pill {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-body.mobile-layer .stand-fab-pill-btn {
+body.mobile-layer .stand-fab-pill-btn,
+body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
   width: 36px;
   height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 .stand-fab-pill-btn svg {
   display: block;

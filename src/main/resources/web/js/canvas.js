@@ -4208,7 +4208,7 @@ function initDeck() {
 
   const trPill = document.createElement('div');
   trPill.id = 'canvas-tr-pill';
-  trPill.className = 'stand-fab-group is-pill canvas-tr-pill';
+  trPill.className = 'stand-fab-group is-pill action-pill-group canvas-tr-pill';
   trPill.setAttribute('role', 'toolbar');
   trPill.setAttribute('aria-label', t('canvas.projectFilter'));
 

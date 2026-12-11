@@ -89,6 +89,17 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
   按钮族同一红的令牌组 = `--btn-danger-ink` / `--btn-danger-stroke`；面板行级危险项
   字 / 图标取 `--ds-panel-danger-fg`（§⑲ 槽，= `--color-danger` 别名）。
 
+### 3.2 视角悬浮按钮与同角位多钮自动合胶囊（2026-12-10 作者新设计标准裁定）
+
+> 作者裁定（2026-12-10）：「源码和渲染切换的按钮，不是应该跟我们 BOT 资料页的设计一样，使用视角悬浮按钮吗？我们需要更新面板的设计标准：所有的功能按钮，尽可能都使用视角悬浮按钮来设计；如果视角内有多个按钮，则自动合成一个胶囊。」
+
+1. **视角悬浮按钮优先（Viewport FAB）**：面板内功能操作按钮（如源码/渲染切换、刷新、新建、保存/取消、搜索、筛选、工具箱、详情/全屏等）尽可能统一使用**视角悬浮按钮**设计，通过跨端公共单源挂载器 `js/components/viewportFabs.js`（`mountCornerFabs`，`js/mobile/panelHeader.js` 同源重导出）挂载到容器/视口四角（`tl` / `tr` / `bl` / `br`），保持内容区与卡片清爽专注，避免按钮散落在内容流或卡片/页脚内。
+2. **同视角多按钮自动合成胶囊**：
+   - 同角位仅 **1 枚**可见按钮时，自动呈标准圆形悬浮按钮（`.g2-fab.stand-fab--<corner>`）；
+   - 同角位出现 **≥ 2 枚**可见按钮时，自动收口合成为一个清透毛玻璃**组合胶囊**（`.stand-fab-group.is-pill.action-pill-group.stand-fab-group--<corner>` / `.ui-pill-group.nf-glass.action-pill-group`），最多 3 枚，胶囊内子按钮（`.stand-fab-pill-btn` / `.ui-pill-btn`）常态必须 `border: 0; background: transparent; box-shadow: none;`，严禁出现多余独立圆形边框或背景边缘；
+   - 动态增减按钮时可通过 `setCorner(corner, nextItems)` 自动在单圆钮与组合胶囊之间切换。
+3. **三端防遮挡与安全区**：桌面亮色、桌面暗色与手机端（390×844）均通过 `--fab-corner-top/right/bottom/left`（手机端底角自动避让 `#mobile-dock` `--mobile-dock-top` 与 `env(safe-area-inset-bottom)`）及滚动体底部净空（`padding-bottom` / `--mobile-scroll-end`）保证零遮挡、零溢出。
+
 ## 4. 分隔线
 
 默认**无分隔线**（留白分隔，参考面 = 项目面板卡片列表）。密排行列表确需分隔时 =

@@ -2016,7 +2016,7 @@ function buildCanvasPage(body) {
   const count = document.createElement('span');
   count.className = 'mf-cv-count';
   const trPill = document.createElement('div');
-  trPill.className = 'stand-fab-group is-pill mf-cv-tr-pill';
+  trPill.className = 'stand-fab-group is-pill action-pill-group mf-cv-tr-pill';
   trPill.setAttribute('role', 'toolbar');
   trPill.setAttribute('aria-label', tt('按项目过滤标签页', 'Filter tabs by project'));
 

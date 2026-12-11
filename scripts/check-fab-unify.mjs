@@ -18,7 +18,7 @@ const FAB_SELECTOR_RE = /(?:^|[\s,>+~])(\.(?:g2-fab|stand-fab|ui-fab|ui-fab-prim
 const LOW_Z_SELECTOR_RE = /(?:^|[\s,>+~])(\.(?:mh-search-dock:not\(\.has-query\)|reminder-fab-add|tfl-fab-add|mobile-back-btn|tfl-topmenu-btn|ta-fab-wrap|ta-home-create-fab|todo-create-fab|auto-task-fab|cc-corner|proj-create-fab|proj-flowmap-fab|fm-fab|delegate-archive-fab|plugins-add-fab|scroll-new-pill|canvas-source-toggle|canvas-ref-select|canvas-find-toggle|canvas-refback-btn|nf-pptx-slides-fab|nf-office-toolbox-fab|bgagent-stop-fab|mh-chrome-btn)|#deck-fab)(?![a-zA-Z0-9_-])/;
 
 // 胶囊组内子键 / 列表行内键（非独立悬浮圆钮）允许无独立投影/透明底
-const INLINE_PILL_EXEMPT_RE = /(\.ui-pill-btn|\.ui-pill-group\s*>|\.stand-fab-pill-btn|\.header-actions-pill|\.ds-btn-row__item|\.bot-fab-menu-item|\.mh-search-dock:not\(\.has-query\)\s*$)/;
+const INLINE_PILL_EXEMPT_RE = /(\.ui-pill-btn|\.ui-pill-group\s*>|\.action-pill-group\s*>|\.stand-fab-pill-btn|\.header-actions-pill|\.ds-btn-row__item|\.bot-fab-menu-item|\.mh-search-dock:not\(\.has-query\)\s*$)/;
 
 function stripCommentsAndDegradeBlocks(css) {
   let out = css.replace(/\/\*[\s\S]*?\*\//g, '');
