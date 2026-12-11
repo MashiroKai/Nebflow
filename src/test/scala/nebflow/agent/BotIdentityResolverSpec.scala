@@ -136,3 +136,37 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(enabled.contains("GenerateImage"), s"expected GenerateImage when enabled, got: $enabled")
     assert(!disabled.contains("GenerateImage"), s"expected no GenerateImage when disabled, got: $disabled")
   }
+
+  test("partitionProjectsForBot splits assigned projects, unassigned read-only projects, and dangling refs") {
+    val bot = BotRecord(
+      id = "bot-partial",
+      name = "PartialBot",
+      sessionId = "bot-sess-partial",
+      createdAt = 1L,
+      updatedAt = 1L,
+      projectIds = List("proj-a", "proj-b-id", "proj-missing")
+    )
+    val all = List(
+      ("proj-a", Some("id-a")),
+      ("proj-b", Some("proj-b-id")),
+      ("proj-c", Some("id-c")),
+      ("proj-d", Some("id-d"))
+    )
+    val (assigned, readOnly, dangling) = BotIdentityResolver.partitionProjectsForBot(all, bot)(_._1, _._2)
+    assertEquals(assigned.map(_._1), List("proj-a", "proj-b"))
+    assertEquals(readOnly.map(_._1), List("proj-c", "proj-d"))
+    assertEquals(dangling, List("proj-missing"))
+
+    val unbound = BotRecord(
+      id = "bot-unbound",
+      name = "UnboundBot",
+      sessionId = "bot-sess-unbound",
+      createdAt = 1L,
+      updatedAt = 1L,
+      projectIds = Nil
+    )
+    val (uAssigned, uReadOnly, uDangling) = BotIdentityResolver.partitionProjectsForBot(all, unbound)(_._1, _._2)
+    assertEquals(uAssigned, Nil)
+    assertEquals(uReadOnly.map(_._1), List("proj-a", "proj-b", "proj-c", "proj-d"))
+    assertEquals(uDangling, Nil)
+  }

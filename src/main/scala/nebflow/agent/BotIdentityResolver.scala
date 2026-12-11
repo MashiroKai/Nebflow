@@ -170,6 +170,21 @@ object BotIdentityResolver:
       val dangling = bound.filterNot(ref => items.exists(item => matches(item, ref)))
       (matched, dangling)
 
+  /**
+   * 将全部已挂载项目按当前 Bot 归属拆分为 `(assigned, readOnly, dangling)`：
+   *   - `assigned`：已划分给当前 Bot 的项目（完整读写与派发权限）
+   *   - `readOnly`：未划分给当前 Bot 的其余已挂载项目（仅限只读查阅与分析）
+   *   - `dangling`：Bot 绑定里未命中任何已挂载项目的悬空引用
+   */
+  def partitionProjectsForBot[T](items: List[T], bot: BotRecord)(
+    nameOf: T => String,
+    idOf: T => Option[String] = (_: T) => None
+  ): (List[T], List[T], List[String]) =
+    val (assigned, dangling) = resolveProjectsForBot(items, bot)(nameOf, idOf)
+    val assignedKeys = assigned.map(t => (nameOf(t).trim, idOf(t).map(_.trim).filter(_.nonEmpty))).toSet
+    val readOnly = items.filterNot(t => assignedKeys.contains((nameOf(t).trim, idOf(t).map(_.trim).filter(_.nonEmpty))))
+    (assigned, readOnly, dangling)
+
   def botMatchesProject(bot: BotRecord, pd: nebflow.core.project.ProjectDef): Boolean =
     bot.projectIds.exists(ref => nebflow.core.project.ProjectStore.matchesProjectRef(pd, ref))
 

@@ -618,7 +618,11 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     PromptSection.dynamic(
       630,
       condition = ctx => (ctx.isRootAgent || ctx.isTempSession) && ctx.mountedProjectsText.nonEmpty,
-      renderer = ctx => s"# Mounted Projects\n\n${ctx.mountedProjectsText}"
+      renderer = ctx =>
+        val boundaryRule =
+          if ctx.mountedProjectsText.contains("[只读]") then "\n\n" + MountedProjectList.ReadOnlyBoundaryRule
+          else ""
+        s"# Mounted Projects\n\n${ctx.mountedProjectsText}$boundaryRule"
     ),
     // --- 可用执行器段 ────────────────────────────────────────────────────
     // 主 agent 的选择输入：可用集 = GET /api/executors 检测面（快照语义）。
@@ -1136,6 +1140,14 @@ object MountedProjectList:
   val EmptyText = "当前无挂载项目"
 
   /**
+   * Bot 会话只读项目边界规则：当 `# Mounted Projects` 包含未划分给当前 Bot 的
+   * `[只读]` 项目时随段注入，明确读写与派发边界。
+   */
+  val ReadOnlyBoundaryRule: String =
+    "权限边界：标记为 `[只读]` 的项目未划分给当前 Bot，**仅限只读查阅与分析（如 Read / Glob / Grep / 只读检查）**，" +
+      "**严禁**对其执行写入、编辑、删除、git 写操作或派发修改类任务（Delegate 修改）。未标记 `[只读]` 的已划分项目保持原有完整读写与派发能力。"
+
+  /**
    * Render registry entries as (name, description) into sorted bullet lines.
    * Empty list → [[EmptyText]]; description is omitted when empty/None.
    */
@@ -1162,7 +1174,8 @@ object MountedProjectList:
     platform: Option[String],
     description: Option[String],
     responsibleBots: List[(String, String)] = Nil,
-    defaultBot: Option[(String, String)] = None
+    defaultBot: Option[(String, String)] = None,
+    readOnly: Boolean = false
   )
 
   /**
@@ -1182,7 +1195,8 @@ object MountedProjectList:
     selfDeviceId: Option[String],
     description: Option[String],
     responsibleBots: List[(String, String)] = Nil,
-    defaultBot: Option[(String, String)] = None
+    defaultBot: Option[(String, String)] = None,
+    readOnly: Boolean = false
   ): MountedProjectEntry =
     def platformOf(dev: String): Option[String] =
       val byId = deviceInfo.get(dev).map(_._2)
@@ -1199,7 +1213,7 @@ object MountedProjectList:
           .flatMap(platformOf)
           .orElse(Option(PromptSections.hostPlatformName).filter(_.nonEmpty))
       else platformOf(rawDevice)
-    MountedProjectEntry(name, workspace, display, platform, description, responsibleBots, defaultBot)
+    MountedProjectEntry(name, workspace, display, platform, description, responsibleBots, defaultBot, readOnly)
 
   def formatBotAttribution(
     responsibleBots: List[(String, String)],
@@ -1230,7 +1244,7 @@ object MountedProjectList:
     if projects.isEmpty then EmptyText
     else
       projects
-        .sortBy(_.name)
+        .sortBy(p => (p.readOnly, p.name))
         .map { p =>
           val dev = p.deviceDisplay.trim
           val plat = p.platform.map(_.trim).filter(_.nonEmpty)
@@ -1245,8 +1259,9 @@ object MountedProjectList:
             case Some(d) =>
               if locPart.nonEmpty then s" — $d" else s": $d"
             case None => ""
+          val roPart = if p.readOnly then " [只读]" else ""
           val botPart = formatBotAttribution(p.responsibleBots, p.defaultBot).map(b => s" [$b]").getOrElse("")
-          s"- ${p.name}$devTag$locPart$descPart$botPart"
+          s"- ${p.name}$devTag$locPart$descPart$roPart$botPart"
         }
         .mkString("\n")
 

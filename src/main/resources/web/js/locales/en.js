@@ -928,6 +928,7 @@ export default {
   // the popup's no-match state and its ARIA label only.
   'mention.title': 'Projects',
   'mention.noMatch': 'No matching projects',
+  'mention.readOnly': 'Read-only',
   'mention.kindBot': 'Bot',
   'mention.kindFriend': 'Friend',
   'mention.kindGroup': 'Group',

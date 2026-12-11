@@ -30,7 +30,9 @@ import { pinyinScore, hasHan } from './pinyin.js';
  * @typedef {object} CompleteItem
  * @property {string} name       候选名（= 插入文本的正文）
  * @property {string} [subtitle] 行内次级说明（项目 = 工作区路径·设备；Bot = 简介）
- * @property {string[]} [badges] 行内徽标列表（如项目负责 Bot）
+ * @property {Array<string | {text: string, kind?: string}>} [badges] 行内徽标列表（如项目负责 Bot / 只读）
+ * @property {string} [kind]     候选分类（用于行内徽标样式区分）
+ * @property {boolean} [readOnly] 是否为未划分给当前 Bot 的只读项目
  * @property {() => HTMLElement} [renderAvatar] 行内头像渲染器（Bot 补全用）
  * @property {string} [detail]   排序用的详情文本（待办 = detail）
  * @property {number} [createdAt] 同级排序用（最近创建优先）
@@ -276,10 +278,13 @@ function buildItem(item, index) {
     badgesEl.className = 'mention-badges';
     for (const b of item.badges) {
       if (!b) continue;
+      const text = typeof b === 'object' ? b.text : b;
+      if (!text) continue;
       const badge = document.createElement('span');
       badge.className = 'mention-badge';
-      if (item.kind) badge.dataset.mentionKind = String(item.kind);
-      badge.textContent = String(b);
+      const bKind = (typeof b === 'object' && b.kind) ? b.kind : item.kind;
+      if (bKind) badge.dataset.mentionKind = String(bKind);
+      badge.textContent = String(text);
       badgesEl.appendChild(badge);
     }
     if (badgesEl.childElementCount > 0) el.appendChild(badgesEl);

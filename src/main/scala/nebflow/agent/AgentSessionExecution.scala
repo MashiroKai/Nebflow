@@ -864,13 +864,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               if isRootAgent || isTempSession then
                 (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
                   .flatMap { case (rts, bots) =>
-                    val (visibleRts, danglingRefs) = botRecordOpt match
+                    val (taggedRts, danglingRefs) = botRecordOpt match
                       case Some(bot) =>
-                        BotIdentityResolver.resolveProjectsForBot(rts, bot)(
+                        val (assigned, readOnly, dangling) = BotIdentityResolver.partitionProjectsForBot(rts, bot)(
                           _.project.name,
                           rt => Some(ProjectStore.effectiveId(rt.project))
                         )
-                      case None => (rts, Nil)
+                        (assigned.map(_ -> false) ++ readOnly.map(_ -> true), dangling)
+                      case None => (rts.map(_ -> false), Nil)
                     val warnDanglingIO =
                       if danglingRefs.nonEmpty then
                         NebflowLogger
@@ -889,9 +890,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           .find(_.isDefault)
                           .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
                       else None
-                    val rendered = MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
+                    val rendered = MountedProjectList.renderLinesWithLocation(taggedRts.map { case (rt, isReadOnly) =>
                       val responsible =
-                        if isTempSession || botRecordOpt.isEmpty then
+                        if isTempSession || botRecordOpt.isEmpty || isReadOnly then
                           bots
                             .filter(b => BotIdentityResolver.botMatchesProject(b, rt.project))
                             .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
@@ -906,7 +907,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         selfDeviceId = ProjectStore.currentSelfDeviceId,
                         description = rt.project.description,
                         responsibleBots = responsible,
-                        defaultBot = defaultBotRef
+                        defaultBot = defaultBotRef,
+                        readOnly = isReadOnly
                       )
                     })
                     warnDanglingIO.as(rendered)

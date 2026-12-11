@@ -1595,6 +1595,16 @@ html[data-theme="dark"] .mention-badge[data-mention-kind="device"] {
   background: rgba(14, 165, 233, 0.18);
   border-color: rgba(125, 211, 252, 0.3);
 }
+.mention-badge[data-mention-kind="readonly"] {
+  color: var(--color-text-muted, #64748b);
+  background: rgba(100, 116, 139, 0.1);
+  border-color: rgba(100, 116, 139, 0.24);
+}
+html[data-theme="dark"] .mention-badge[data-mention-kind="readonly"] {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.28);
+}
 .device-mention-icon {
   display: inline-flex;
   align-items: center;
