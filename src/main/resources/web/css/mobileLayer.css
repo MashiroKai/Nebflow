@@ -5529,22 +5529,25 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
 }
-#mobile-device-switch-overlay {
+#mobile-device-switch-menu {
   z-index: 10020;
-  animation: none;
-  opacity: 1;
 }
-#mobile-device-switch-overlay[hidden] { display: none; }
-body.mobile-layer #mobile-device-switch-overlay .mf-device-switch-modal {
-  overflow-y: auto;
-  background: var(--ds-surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item {
+  min-height: 44px;
 }
-body.mobile-layer #mobile-device-switch-overlay .mf-device-switch-list {
-  margin: var(--ds-space-2, 8px) var(--ds-space-4, 16px) var(--ds-space-5, 20px);
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--color-text-muted, #8b8e96);
+}
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-online {
+  background: var(--status-ok, #3dd68c);
+}
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-offline {
+  background: var(--color-text-muted, #8b8e96);
+  opacity: 0.55;
 }
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
 body.mobile-layer .ui-close-btn { display: none; }

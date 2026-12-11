@@ -1033,12 +1033,6 @@ body.mobile-layer .bot-subpage-scroll {
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
-.bot-profile-hero .profile-hero-dot {
-  top: 2px;
-  right: 2px;
-  bottom: auto;
-}
-
 .bot-profile-avatar-box:hover {
   transform: scale(1.03);
 }

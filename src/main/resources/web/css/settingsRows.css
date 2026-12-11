@@ -1007,21 +1007,6 @@ html[data-theme="light"] #settings-content .about-brand-logo-dark { display: non
   justify-content: center;
   flex-shrink: 0;
 }
-.profile-hero-dot {
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: var(--ds-radius-pill);
-  background: var(--status-ok, var(--ds-accent));
-  border: 2px solid var(--ds-surface);
-  box-sizing: border-box;
-  pointer-events: none;
-}
-.profile-hero-dot.is-offline {
-  background: var(--ds-text-muted);
-}
 .profile-hero-name-row {
   display: flex;
   align-items: center;

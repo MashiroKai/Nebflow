@@ -424,7 +424,7 @@ function renderBody() {
   titleBar.appendChild(el('span', null, label));
   modal.appendChild(titleBar);
 
-  // 居中 Hero 身份区：72px 居中头像（带在线状态点）+ 名称与身份胶囊 + 副标题 + 快捷操作
+  // 居中 Hero 身份区：72px 居中头像 + 名称与身份胶囊 + 副标题 + 快捷操作
   const hero = el('div', 'profile-hero pf-hero sp-identity');
   const avatarWrap = el('div', 'profile-hero-avatar-wrap');
   if (current?.kind === 'group') {
@@ -440,9 +440,6 @@ function renderBody() {
   } else {
     const f = current?.conv || {};
     avatarWrap.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 72));
-    const dot = el('span', `profile-hero-dot${f.online === false ? ' is-offline' : ''}`);
-    dot.setAttribute('aria-hidden', 'true');
-    avatarWrap.appendChild(dot);
     hero.appendChild(avatarWrap);
     const idText = el('div', 'pf-hero-id');
     const nameRow = el('div', 'profile-hero-name-row');

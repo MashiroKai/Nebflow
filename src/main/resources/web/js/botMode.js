@@ -1526,10 +1526,7 @@ export function openBotProfileModal(bot) {
     avatarBtn.replaceChildren(ring);
   };
   renderAvatar();
-  const statusDot = document.createElement('span');
-  statusDot.className = 'profile-hero-dot';
-  statusDot.setAttribute('aria-hidden', 'true');
-  avatarWrap.append(avatarBtn, statusDot);
+  avatarWrap.append(avatarBtn);
 
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
