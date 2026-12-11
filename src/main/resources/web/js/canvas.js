@@ -4162,7 +4162,6 @@ const deck = {
 let deckLayer = null;
 let deckFab = null;
 let deckTitleEl = null;
-let deckTitleIconEl = null;
 let deckTitleNameEl = null;
 
 const deckMod = (x, n) => ((x % n) + n) % n;
@@ -4359,11 +4358,10 @@ function fitDesktopCapsuleTitle(nameEl, lines = 1) {
   const boxRect = titleBox.getBoundingClientRect();
   const boxStyle = getComputedStyle(titleBox);
   const inner = titleBox.querySelector('.t-inner');
-  const icon = titleBox.querySelector('.t-icon');
   const dot = titleBox.querySelector('.t-dot');
   const status = titleBox.querySelector('.bu-header-status:not([hidden])');
   const gaps = parseFloat(boxStyle.gap) || parseFloat(boxStyle.columnGap) || 0;
-  const chrome = [icon, dot, status].filter((el) => el && getComputedStyle(el).display !== 'none')
+  const chrome = [dot, status].filter((el) => el && getComputedStyle(el).display !== 'none')
     .reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
   /* 尺寸恒定·两行封顶批（2026-12-06）：预算 = 单行可用宽 × 行数档。标题头与换签环
      胶囊取 2 行（与 CSS 的 --capsule-h-2l / -webkit-line-clamp: 2 同档），其余调用
@@ -4409,13 +4407,10 @@ function fitDesktopCapsuleTitle(nameEl, lines = 1) {
 function renderCanvasHeader() {
   if (!deckTitleEl) {
     deckTitleEl = document.getElementById('canvas-title');
-    deckTitleIconEl = document.getElementById('canvas-title-icon');
     deckTitleNameEl = document.getElementById('canvas-title-name');
   }
   if (!deckTitleEl) return;
   const entry = activeTabId ? tabs.get(activeTabId) : null;
-  const family = deckTypeFamily(entry);
-  if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
   if (deckTitleNameEl) {
     const fullTitle = entry ? (entry.title || entry.id) : '看板';
     deckTitleNameEl.dataset.fullTitle = fullTitle;

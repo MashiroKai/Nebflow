@@ -1852,11 +1852,10 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   align-items: center;
   gap: var(--ds-space-1h);
   min-width: 0;
+  max-width: 100%;
   transition: opacity 0.14s ease, transform 0.14s ease;
 }
 .canvas-title.swap .t-inner { opacity: 0; transform: translateY(-5px); }
-.canvas-title .t-icon { flex: none; width: 14px; height: 14px; color: var(--color-text-muted); display: flex; }
-.canvas-title .t-icon svg { width: 14px; height: 14px; }
 .canvas-title .t-dot {
   flex: none; width: 5px; height: 5px; border-radius: 50%;
   background: var(--color-primary); display: none;
