@@ -1967,11 +1967,9 @@ html.no-backdrop #mention-dropdown {
       0px 8px 24px rgba(0, 0, 0, 0.35);
   }
   /* Frozen ice material — dark values (极简批 2026-10-29：ring/glow/光晕同灯档
-     退役，材质回落暗档常态三件套，状态差异只剩描边+底色）。 */
-  #input {
-    color: #e0e2e5;
-  }
-  #input::placeholder { color: #555860; }
+     退役，材质回落暗档常态三件套，状态差异只剩描边+底色）。
+     #input / #input::placeholder 已在上方消费 var(--color-text) / var(--color-text-muted)，
+     此处不再硬编码暗色字，避免 data-theme="light" 时被暗色媒体查询反向污染。 */
   .icon-btn { color: #7b7e88; }
   .icon-btn:active { background: rgba(255,255,255,0.10); transform: scale(0.96); }
   .icon-btn.recording { background: #07c160;

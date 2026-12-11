@@ -1195,6 +1195,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   width: 200px;
   max-width: 100%;
   box-sizing: border-box;
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
 }
 .profile-value-mono {
   font-size: var(--ds-fs-hint);
@@ -1294,7 +1296,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--ds-radius-chip);
-  color: var(--ds-text);
+  color: var(--ds-text, var(--color-text));
+  caret-color: var(--ds-text, var(--color-text));
   transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
 }
 
@@ -1414,6 +1417,8 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   box-sizing: border-box;
   resize: vertical;
   min-height: 88px;
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
 }
 
 .profile-danger-btn {

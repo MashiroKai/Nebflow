@@ -202,6 +202,47 @@ export function runProfileCardStandardAudit(rootDir = DEFAULT_ROOT) {
     }
   }
 
+  // 6. Dark/light form input contrast & color-scheme anti-regression
+  const baseCssPath = path.join(webRoot, 'css', 'base.css');
+  if (fs.existsSync(baseCssPath)) {
+    const baseCss = fs.readFileSync(baseCssPath, 'utf8');
+    if (!/html\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark/s.test(baseCss)) {
+      errors.push('css/base.css: html[data-theme="dark"] must declare color-scheme: dark');
+    }
+    if (!/html\[data-theme="light"\]\s*\{[^}]*color-scheme:\s*light/s.test(baseCss)) {
+      errors.push('css/base.css: html[data-theme="light"] must declare color-scheme: light');
+    }
+    if (!/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[^}]*:root\s*\{[^}]*color-scheme:\s*dark/s.test(baseCss)) {
+      errors.push('css/base.css: @media (prefers-color-scheme: dark) :root must declare color-scheme: dark');
+    }
+  }
+
+  const inputSurfaceCssPath = path.join(webRoot, 'css', 'inputSurface.css');
+  if (fs.existsSync(inputSurfaceCssPath)) {
+    const isCss = fs.readFileSync(inputSurfaceCssPath, 'utf8');
+    if (!/\.nf-field,\s*\.nf-tag-input\s*\{[^}]*\bcolor:\s*var\(--color-text/s.test(isCss)) {
+      errors.push('css/inputSurface.css: base form control rule must declare color: var(--color-text, ...)');
+    }
+    if (!/\.nf-field,\s*\.nf-tag-input\s*\{[^}]*\bcaret-color:\s*var\(--color-text/s.test(isCss)) {
+      errors.push('css/inputSurface.css: base form control rule must declare caret-color: var(--color-text, ...)');
+    }
+    if (!/::placeholder/.test(isCss)) {
+      errors.push('css/inputSurface.css: must define ::placeholder color rule');
+    }
+    if (!/:-webkit-autofill/.test(isCss) || !/-webkit-text-fill-color:\s*var\(--color-text/.test(isCss)) {
+      errors.push('css/inputSurface.css: must protect :-webkit-autofill with -webkit-text-fill-color: var(--color-text, ...)');
+    }
+  }
+
+  for (const relCss of ['css/inputSurface.css', 'css/botMode.css', 'css/settingsRows.css']) {
+    const p = path.join(webRoot, relCss);
+    if (!fs.existsSync(p)) continue;
+    const raw = fs.readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    if (/(?:^|[;{]\s*)color:\s*(?:#000\b|#000000\b|#111\b|#111111\b|#222\b|#333\b|black\b|rgb\(\s*0\s*,\s*0\s*,\s*0)/im.test(raw)) {
+      errors.push(`${relCss}: hardcoded dark text color literal detected`);
+    }
+  }
+
   return { ok: errors.length === 0, errors, checkedFiles };
 }
 
