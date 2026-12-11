@@ -225,15 +225,19 @@ class ExternalInjectionChannelSpec extends FunSuite:
 
   // ── 单点纪律：所有外侧投递腿都必须走同一入口（禁各写一份）──────────────
 
-  test("⑩ 调度器两条腿改走 InjectionChannel（禁再手拼 user 帧 + 各自 appendUiMessages）"):
-    val src = readSrc("src/main/scala/nebflow/core/scheduler/ScheduledTaskActor.scala")
+  test("⑩ 调度/事件任务投递腿改走 InjectionChannel（禁再手拼 user 帧 + 各自 appendUiMessages）"):
+    val src = readSrc("src/main/scala/nebflow/core/eventtask/EventTaskService.scala")
     assert(
-      "InjectionChannel\\.deliver".r.findAllIn(src).size >= 2,
-      "injectScheduleCard / injectTodoDigest 必须各走一次 InjectionChannel.deliver"
+      src.contains("InjectionChannel.deliver("),
+      "EventTaskService.injectAndBroadcast 必须走 InjectionChannel.deliver"
     )
     assert(
       !src.contains("\"type\" -> \"user\".asJson"),
-      "调度器不得再手拼注入 user 帧（帧形态单点 = InjectionChannel.frame）"
+      "事件任务调度器不得再手拼注入 user 帧（帧形态单点 = InjectionChannel.frame）"
+    )
+    assert(
+      !src.contains(".appendUiMessages("),
+      "事件任务调度器不得自带第二份落盘实现（必须经 InjectionChannel.deliver）"
     )
 
   test("⑪ agent 侧唯一发射点走同一入口（落盘/广播单点，禁止第三条腿）"):

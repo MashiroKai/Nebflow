@@ -1366,19 +1366,35 @@ object StructuredMemoryStore:
     "CREATE INDEX IF NOT EXISTS ix_proposed_status ON proposed_cases(status, applied_at DESC)"
   )
 
+  private val writeLocks =
+    new java.util.concurrent.ConcurrentHashMap[String, java.util.concurrent.locks.ReentrantLock]()
+
+  private def ensureDriver(): Unit =
+    Class.forName("org.sqlite.JDBC")
+    ()
+
+  private def writeLockFor(db: os.Path): java.util.concurrent.locks.ReentrantLock =
+    val key = scala.util.Try(db.toIO.getCanonicalPath).getOrElse(db.toString)
+    writeLocks.computeIfAbsent(key, _ => new java.util.concurrent.locks.ReentrantLock())
+
   private def writeConn[A](dataRoot: os.Path)(f: Connection => A): A =
+    ensureDriver()
     val db = dbPathOf(dataRoot)
     os.makeDir.all(dirOf(dataRoot))
-    val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
+    val lock = writeLockFor(db)
+    lock.lock()
     try
-      // busy_timeout 必须先设：journal_mode 切换在别的连接持锁时会等这个超时。
-      pragma(conn, "busy_timeout=10000")
-      if pragma(conn, "journal_mode").toLowerCase != "wal" then pragma(conn, "journal_mode=WAL")
-      pragma(conn, "synchronous=FULL")
-      pragma(conn, "foreign_keys=ON")
-      ensureSchema(conn)
-      f(conn)
-    finally conn.close()
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
+      try
+        // busy_timeout 必须先设：journal_mode 切换在别的连接持锁时会等这个超时。
+        pragma(conn, "busy_timeout=10000")
+        if pragma(conn, "journal_mode").toLowerCase != "wal" then pragma(conn, "journal_mode=WAL")
+        pragma(conn, "synchronous=FULL")
+        pragma(conn, "foreign_keys=ON")
+        ensureSchema(conn)
+        f(conn)
+      finally conn.close()
+    finally lock.unlock()
 
   /** schema 已就位时只读一条 `meta`（每次写不重跑 DDL，减少写锁争用）。 */
   private def ensureSchema(conn: Connection): Unit =
@@ -1391,6 +1407,7 @@ object StructuredMemoryStore:
     if !current.contains(SchemaVersion) then initSchema(conn)
 
   private def readConn[A](db: os.Path)(f: Connection => A): A =
+    ensureDriver()
     val cfg = new org.sqlite.SQLiteConfig()
     cfg.setReadOnly(true)
     val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString, cfg.toProperties)
