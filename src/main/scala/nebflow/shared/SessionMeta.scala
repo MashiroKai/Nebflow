@@ -207,7 +207,8 @@ object SessionMeta:
       else withThinking
     val withSafetyOverride =
       m.safetyModeOverride.fold(withArchived)(s => withArchived.deepMerge(Json.obj("safetyModeOverride" -> s.asJson)))
-    if m.bridges.nonEmpty then withSafetyOverride.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withSafetyOverride
+    if m.bridges.nonEmpty then withSafetyOverride.deepMerge(Json.obj("bridges" -> m.bridges.asJson))
+    else withSafetyOverride
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>

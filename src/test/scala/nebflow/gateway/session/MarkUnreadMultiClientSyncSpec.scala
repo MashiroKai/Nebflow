@@ -150,7 +150,9 @@ class MarkUnreadMultiClientSyncSpec extends CatsEffectSuite:
         authed(Request[IO](Method.PUT, Uri.unsafeFromString("/api/conversations/manual-unread")))
           .withEntity(Json.obj("conversationId" -> "c-group-1".asJson, "unread" -> true.asJson))
       )
-      listAfterMark <- app.run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/conversations/manual-unread"))))
+      listAfterMark <- app.run(
+        authed(Request[IO](Method.GET, Uri.unsafeFromString("/api/conversations/manual-unread")))
+      )
       listBody <- listAfterMark.as[Json]
       storedIds <- ConvManualUnreadStore.loadIds
       putClearResp <- app.run(

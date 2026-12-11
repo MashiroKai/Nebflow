@@ -165,7 +165,9 @@ class PortalTunnelBrowserWsAuthSpec extends CatsEffectSuite:
     assert(BrowserTakeoverAuth.validRequestOrigin(directValidOrigin, Set.empty))
   }
 
-  test("portal tunnel ws_open with owner session succeeds on browser-takeover, browser-watch, cu-watch, and /ws rails") {
+  test(
+    "portal tunnel ws_open with owner session succeeds on browser-takeover, browser-watch, cu-watch, and /ws rails"
+  ) {
     withIsolatedGateway { (port, _, ownerSid, _, captured) =>
       val cookie = s"${GatewaySessionStore.CookieName}=$ownerSid"
       val clientHeaders = Vector(
@@ -239,7 +241,9 @@ class PortalTunnelBrowserWsAuthSpec extends CatsEffectSuite:
     }
   }
 
-  test("direct connection without Origin and without valid mark is rejected with 403; forged mark also 403; valid Origin passes") {
+  test(
+    "direct connection without Origin and without valid mark is rejected with 403; forged mark also 403; valid Origin passes"
+  ) {
     withIsolatedGateway { (port, _, ownerSid, _, _) =>
       val cookie = s"${GatewaySessionStore.CookieName}=$ownerSid"
       val paths = List("/ws/browser-takeover", "/ws/browser-watch", "/ws/cu-watch")

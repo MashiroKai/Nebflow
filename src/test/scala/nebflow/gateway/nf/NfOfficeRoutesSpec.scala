@@ -316,7 +316,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       .withEntity(body)
     val req = authHeader match
       case Some(h) => baseReq.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Authorization"), h))
-      case None    => baseReq
+      case None => baseReq
     rt(req).value.unsafeRunSync().get
 
   test("onlyoffice status reports available=true when probe succeeds and false when unreachable") {
@@ -360,13 +360,17 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
         val json = io.circe.parser.parse(resp.as[String].unsafeRunSync()).toOption.get
         val cfg = json.hcursor.downField("config")
         assertEquals(cfg.get[String]("documentType").toOption, Some("slide"))
-        assertEquals(cfg.downField("editorConfig").downField("customization").get[String]("uiTheme").toOption, Some("theme-dark"))
+        assertEquals(
+          cfg.downField("editorConfig").downField("customization").get[String]("uiTheme").toOption,
+          Some("theme-dark")
+        )
         val jwt = cfg.get[String]("token").toOption.get
         assert(OnlyOfficeConfig.Jwt.verify(jwt, "super-secret-jwt").isRight)
 
         val docUrl = cfg.downField("document").get[String]("url").toOption.get
         val fileToken = Uri.unsafeFromString(docUrl).params.get("token").get
-        val fileResp = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(fileToken)}").get
+        val fileResp =
+          get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(fileToken)}").get
         assertEquals(fileResp.status, Status.Ok)
         assertEquals(fileResp.as[String].unsafeRunSync(), "PK-initial")
       }
@@ -388,7 +392,11 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
         assertEquals(headerOf(r1, "X-Nf-Reason"), "purpose-mismatch")
 
         // Purpose mismatch: file token on /callback
-        val r2 = postJson(rt, s"/api/nf-office/onlyoffice/callback?token=${nebflow.core.PathParamCodec.encode(fileTok)}", """{"status":2}""")
+        val r2 = postJson(
+          rt,
+          s"/api/nf-office/onlyoffice/callback?token=${nebflow.core.PathParamCodec.encode(fileTok)}",
+          """{"status":2}"""
+        )
         assertEquals(r2.status, Status.Forbidden)
         assertEquals(headerOf(r2, "X-Nf-Reason"), "purpose-mismatch")
 
@@ -408,13 +416,16 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
         val secretFile = credDir.resolve(".env")
         Files.writeString(secretFile, "SECRET=1")
         val tok = testSigner.issue(secretFile.toRealPath().toString, "file")
-        val r5 = get(ooRoutes(cache), s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(tok)}").get
+        val r5 =
+          get(ooRoutes(cache), s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(tok)}").get
         assertEquals(r5.status, Status.Forbidden)
       }
     }
   }
 
-  test("onlyoffice callback atomically writes back on status=2 and status=6, rejects disallowed download URLs and bad JWT") {
+  test(
+    "onlyoffice callback atomically writes back on status=2 and status=6, rejects disallowed download URLs and bad JWT"
+  ) {
     withTempCache { cache =>
       withSeedFile("sheet.xlsx", "PK-v1".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
         val real = f.toRealPath().toString

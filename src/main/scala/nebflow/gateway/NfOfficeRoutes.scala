@@ -373,8 +373,7 @@ object NfOfficeRoutes:
         .GET()
         .build()
       val resp = ooHttpClient.send(req, HttpResponse.BodyHandlers.ofByteArray())
-      if resp.statusCode() != 200 then
-        throw new java.io.IOException(s"OnlyOffice download HTTP ${resp.statusCode()}")
+      if resp.statusCode() != 200 then throw new java.io.IOException(s"OnlyOffice download HTTP ${resp.statusCode()}")
       val body = resp.body()
       if body.length.toLong > MaxSourceBytes then
         throw new java.io.IOException(s"OnlyOffice downloaded file exceeds ${MaxSourceBytes}B")
@@ -391,10 +390,10 @@ object NfOfficeRoutes:
 
   private def onlyOfficeDocumentType(ext: String): Option[String] =
     ext.toLowerCase match
-      case "ppt" | "pptx"        => Some("slide")
-      case "doc" | "docx"        => Some("word")
+      case "ppt" | "pptx" => Some("slide")
+      case "doc" | "docx" => Some("word")
       case "xls" | "xlsx" | "xlsm" => Some("cell")
-      case _                     => None
+      case _ => None
 
   private def resolveCallbackBase(req: Request[IO], settings: OnlyOfficeConfig.Settings): String =
     settings.callbackBaseUrl.getOrElse {
@@ -413,13 +412,13 @@ object NfOfficeRoutes:
   private def onlyOfficeMimeType(ext: String): MediaType =
     ext.toLowerCase match
       case "pptx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.presentationml.presentation")
-      case "ppt"  => MediaType.unsafeParse("application/vnd.ms-powerpoint")
+      case "ppt" => MediaType.unsafeParse("application/vnd.ms-powerpoint")
       case "docx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-      case "doc"  => MediaType.unsafeParse("application/msword")
+      case "doc" => MediaType.unsafeParse("application/msword")
       case "xlsx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
       case "xlsm" => MediaType.unsafeParse("application/vnd.ms-excel.sheet.macroEnabled.12")
-      case "xls"  => MediaType.unsafeParse("application/vnd.ms-excel")
-      case _      => MediaType.application.`octet-stream`
+      case "xls" => MediaType.unsafeParse("application/vnd.ms-excel")
+      case _ => MediaType.application.`octet-stream`
 
   private def atomicWriteBytes(target: Path, bytes: Array[Byte]): Unit =
     val parent = target.getParent
@@ -712,7 +711,10 @@ object NfOfficeRoutes:
                           Response[IO](Status.Ok)
                             .putHeaders(
                               `Content-Type`(onlyOfficeMimeType(srcExt)),
-                              Header.Raw(org.typelevel.ci.CIString("Content-Disposition"), s"""attachment; filename="$fileName""""),
+                              Header.Raw(
+                                org.typelevel.ci.CIString("Content-Disposition"),
+                                s"""attachment; filename="$fileName""""
+                              ),
                               Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")
                             )
                             .withBodyStream(fs2.io.file.Files[IO].readAll(fs2.io.file.Path.fromNioPath(real)))
@@ -766,9 +768,10 @@ object NfOfficeRoutes:
                                   .map(_.head.value.trim)
                                   .filter(_.toLowerCase.startsWith("bearer "))
                                   .map(_.drop(7).trim)
-                                val bodyTok = bodyJson.hcursor.get[String]("token").toOption.map(_.trim).filter(_.nonEmpty)
+                                val bodyTok =
+                                  bodyJson.hcursor.get[String]("token").toOption.map(_.trim).filter(_.nonEmpty)
                                 bearer.orElse(bodyTok) match
-                                  case None      => Left("missing-jwt")
+                                  case None => Left("missing-jwt")
                                   case Some(jwt) => OnlyOfficeConfig.Jwt.verify(jwt, secret).map(_ => ())
                             jwtCheck match
                               case Left(jwtErr) =>
@@ -782,22 +785,30 @@ object NfOfficeRoutes:
                                   val dlUrl = bodyJson.hcursor.get[String]("url").getOrElse("").trim
                                   if !OnlyOfficeConfig.isAllowedDownloadUrl(dlUrl, settings.effectiveOrigin) then
                                     IO.pure(
-                                      jsonResp(Status.Forbidden, Json.obj("error" := 1, "reason" := "disallowed-download-url"))
+                                      jsonResp(
+                                        Status.Forbidden,
+                                        Json.obj("error" := 1, "reason" := "disallowed-download-url")
+                                      )
                                         .putHeaders(reasonHead("disallowed-download-url"))
                                     )
                                   else
-                                    ooFetch(dlUrl).flatMap { bytes =>
-                                      if bytes.isEmpty || bytes.length.toLong > MaxSourceBytes then
-                                        IO.pure(
-                                          jsonResp(Status.BadRequest, Json.obj("error" := 1, "reason" := "invalid-saved-bytes"))
-                                        )
-                                      else
-                                        IO.blocking(atomicWriteBytes(real, bytes)).as(jsonResp(Status.Ok, Json.obj("error" := 0)))
-                                    }.handleError { err =>
-                                      jsonResp(Status.BadGateway, Json.obj("error" := 1, "reason" := err.getMessage))
-                                    }
-                                else
-                                  IO.pure(jsonResp(Status.Ok, Json.obj("error" := 0)))
+                                    ooFetch(dlUrl)
+                                      .flatMap { bytes =>
+                                        if bytes.isEmpty || bytes.length.toLong > MaxSourceBytes then
+                                          IO.pure(
+                                            jsonResp(
+                                              Status.BadRequest,
+                                              Json.obj("error" := 1, "reason" := "invalid-saved-bytes")
+                                            )
+                                          )
+                                        else
+                                          IO.blocking(atomicWriteBytes(real, bytes))
+                                            .as(jsonResp(Status.Ok, Json.obj("error" := 0)))
+                                      }
+                                      .handleError { err =>
+                                        jsonResp(Status.BadGateway, Json.obj("error" := 1, "reason" := err.getMessage))
+                                      }
+                                else IO.pure(jsonResp(Status.Ok, Json.obj("error" := 0)))
                       }
                 }
         )

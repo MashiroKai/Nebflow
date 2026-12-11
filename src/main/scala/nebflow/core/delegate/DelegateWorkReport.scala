@@ -312,8 +312,7 @@ object DelegateWorkReport:
   private def parseNumstatOutput(raw: String): (Long, Long, List[FileDiffStat]) =
     val files = raw.linesIterator.flatMap { line =>
       line.split('\t').toList match
-        case adds :: dels :: pathParts
-            if pathParts.nonEmpty && adds.forall(_.isDigit) && dels.forall(_.isDigit) =>
+        case adds :: dels :: pathParts if pathParts.nonEmpty && adds.forall(_.isDigit) && dels.forall(_.isDigit) =>
           Some(FileDiffStat(pathParts.mkString("\t"), adds.toLong, dels.toLong))
         case _ => None // binary（`- -`）/ 畸形行不计
     }.toList

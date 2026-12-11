@@ -55,9 +55,9 @@ object OnlyOfficeConfig:
 
   private def parseBool(raw: String): Option[Boolean] =
     raw.trim.toLowerCase match
-      case "1" | "true" | "yes" | "on"  => Some(true)
+      case "1" | "true" | "yes" | "on" => Some(true)
       case "0" | "false" | "no" | "off" => Some(false)
-      case _                            => None
+      case _ => None
 
   /** Strictly validate and normalize a local loopback origin (`http(s)://127.0.0.1|localhost|[::1][:port]`). */
   def sanitizeLocalOrigin(raw: String): Option[String] =
@@ -103,7 +103,9 @@ object OnlyOfficeConfig:
         case None => (None, None, None, None, None)
         case Some(json) =>
           val oo = json.hcursor.downField("onlyoffice")
-          val enabled = oo.get[Boolean]("enabled").toOption
+          val enabled = oo
+            .get[Boolean]("enabled")
+            .toOption
             .orElse(oo.get[String]("enabled").toOption.flatMap(parseBool))
           val url = oo.get[String]("url").toOption.map(_.trim).filter(_.nonEmpty)
           val port = oo.get[Int]("port").toOption.filter(p => p > 0 && p <= 65535)
@@ -185,7 +187,8 @@ object OnlyOfficeConfig:
       if parts.length != 3 then Left("malformed-jwt")
       else
         val signingInput = s"${parts(0)}.${parts(1)}"
-        val expectedSig = hmacSha256(secret.getBytes(StandardCharsets.UTF_8), signingInput.getBytes(StandardCharsets.UTF_8))
+        val expectedSig =
+          hmacSha256(secret.getBytes(StandardCharsets.UTF_8), signingInput.getBytes(StandardCharsets.UTF_8))
         val actualSigTry = scala.util.Try(b64Dec.decode(parts(2))).toEither
         actualSigTry match
           case Left(_) => Left("invalid-jwt-signature")
@@ -197,7 +200,13 @@ object OnlyOfficeConfig:
               }
 
   final class TokenSigner(secretBytes: Array[Byte]):
-    def issue(realPath: String, purpose: String, ttlMs: Long = DefaultTokenTtlMs, nowMs: Long = System.currentTimeMillis()): String =
+
+    def issue(
+      realPath: String,
+      purpose: String,
+      ttlMs: Long = DefaultTokenTtlMs,
+      nowMs: Long = System.currentTimeMillis()
+    ): String =
       val expMs = nowMs + math.max(1000L, ttlMs)
       val nonce =
         val buf = new Array[Byte](12)
@@ -213,7 +222,11 @@ object OnlyOfficeConfig:
       val sig = hmacSha256(secretBytes, payloadB64.getBytes(StandardCharsets.UTF_8))
       s"$payloadB64.${b64UrlEncode(sig)}"
 
-    def verify(token: String, expectedPurpose: String, nowMs: Long = System.currentTimeMillis()): Either[String, String] =
+    def verify(
+      token: String,
+      expectedPurpose: String,
+      nowMs: Long = System.currentTimeMillis()
+    ): Either[String, String] =
       val parts = token.trim.split("\\.")
       if parts.length != 2 then Left("invalid-token")
       else

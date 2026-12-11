@@ -69,8 +69,8 @@ object CanvasTabProjectResolver:
     reqDevice match
       case Some(dev) =>
         ProjectStore.effectiveDevice(p) == dev ||
-          p.origin.exists(_.device == dev) ||
-          (dev == "self" && ProjectStore.isLocalDevice(p))
+        p.origin.exists(_.device == dev) ||
+        (dev == "self" && ProjectStore.isLocalDevice(p))
       case None =>
         ProjectStore.isLocalDevice(p)
 
@@ -104,7 +104,8 @@ object CanvasTabProjectResolver:
     if normPath.isEmpty || projects.isEmpty then None
     else
       val reqDev = device.map(_.trim).filter(_.nonEmpty)
-      val mounted = projects.filter(p => !p.archived.contains(true) && !p.unmounted.contains(true) && p.name.trim.nonEmpty)
+      val mounted =
+        projects.filter(p => !p.archived.contains(true) && !p.unmounted.contains(true) && p.name.trim.nonEmpty)
       var bestName: Option[String] = None
       var bestLen = -1
 
@@ -145,7 +146,8 @@ object CanvasTabProjectResolver:
   ): Option[String] =
     val sidOpt = sessionId.map(_.trim).filter(_.nonEmpty).orElse(path.flatMap(extractUploadsSessionId))
     sidOpt.flatMap { sid =>
-      val mounted = projects.filter(p => !p.archived.contains(true) && !p.unmounted.contains(true) && p.name.trim.nonEmpty)
+      val mounted =
+        projects.filter(p => !p.archived.contains(true) && !p.unmounted.contains(true) && p.name.trim.nonEmpty)
       bots.find(b => (b.sessionId.nonEmpty && b.sessionId == sid) || s"bot-sess-${b.id}" == sid).flatMap { bot =>
         val matched = mounted.filter(p => bot.projectIds.exists(ref => ProjectStore.matchesProjectRef(p, ref)))
         if matched.size == 1 then Some(matched.head.name.trim) else None
@@ -161,7 +163,9 @@ object CanvasTabProjectResolver:
     dataRoot: os.Path,
     bots: List[BotRecord]
   ): Option[String] =
-    explicitProject.map(_.trim).filter(_.nonEmpty)
+    explicitProject
+      .map(_.trim)
+      .filter(_.nonEmpty)
       .orElse(path.flatMap(p => matchProjectByPath(p, projects, dataRoot, device)))
       .orElse(matchBySessionOrBot(path, sessionId, projects, bots))
 
@@ -190,7 +194,8 @@ object CanvasTabProjectResolver:
             val absPath = thc.downField("absPath").as[Option[String]].toOption.flatten
             val filePath = thc.downField("filePath").as[Option[String]].toOption.flatten
             val remotePath = thc.downField("remotePath").as[Option[String]].toOption.flatten
-            val dev = thc.downField("device").as[Option[String]].toOption.flatten.orElse(pointerDev).filter(_.trim.nonEmpty)
+            val dev =
+              thc.downField("device").as[Option[String]].toOption.flatten.orElse(pointerDev).filter(_.trim.nonEmpty)
             val candidatePath = absPath.orElse(filePath).orElse(remotePath).orElse(pointerPath).filter(_.trim.nonEmpty)
             resolve(None, candidatePath, dev, None, projects, dataRoot, bots) match
               case Some(proj) =>

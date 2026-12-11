@@ -1175,10 +1175,12 @@ private[gateway] object SocialRoutes:
                     "lastReadMessageId" -> lastRead.asJson
                   )
                   ConvManualUnreadStore.setManualUnread(conversationId, unread = false) *>
-                    fs.markRead(conversationId, lastRead).flatTap {
-                      case Right(_) => wsHub.broadcast(payload).handleError(_ => ())
-                      case Left(_) => IO.unit
-                    }.flatMap(friendResultRaw)
+                    fs.markRead(conversationId, lastRead)
+                      .flatTap {
+                        case Right(_) => wsHub.broadcast(payload).handleError(_ => ())
+                        case Left(_) => IO.unit
+                      }
+                      .flatMap(friendResultRaw)
               }
         }
 

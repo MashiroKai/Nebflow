@@ -821,7 +821,9 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     case Left(err) => IO.pure[Either[ToolError, String]](Left(err))
                     case Right(attachmentPlan) =>
                       for
-                        safetyMode <- resources.effectiveSafetyModeFor(ctx.sessionId).map(nebflow.core.SafetyMode.toString)
+                        safetyMode <- resources
+                          .effectiveSafetyModeFor(ctx.sessionId)
+                          .map(nebflow.core.SafetyMode.toString)
                         r <- spawnKernel(
                           task = task,
                           description = description,

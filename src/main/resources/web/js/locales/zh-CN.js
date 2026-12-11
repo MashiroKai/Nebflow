@@ -405,14 +405,6 @@ export default {
   'profile.groupBadge': '群聊',
   'profile.online': '在线',
   'profile.offline': '离线',
-  'profile.sendMessage': '发消息',
-  'profile.accountLabel': '账号',
-  'profile.identityGroup': '身份信息',
-  'profile.chatSettingsGroup': '聊天设置',
-  'profile.friendBadge': '好友',
-  'profile.groupBadge': '群聊',
-  'profile.online': '在线',
-  'profile.offline': '离线',
   // 三点入口批（2026-11-05，作者令「里面……还要有搜索聊天记录……然后就是消息
   // 免打扰的 toggle，然后就是顶置的 toggle」）：三条新行的文案。
   //  · searchMessages = 复用主对话同一张搜索面板的入口行；

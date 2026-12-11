@@ -512,7 +512,9 @@ case class SharedResources(
                       agentRegistry.get.flatMap { reg =>
                         reg.get(sid) match
                           case Some(rec) =>
-                            Option(rec.parentSessionId).map(_.trim).filter(p => p.nonEmpty && !visited.contains(p)) match
+                            Option(rec.parentSessionId)
+                              .map(_.trim)
+                              .filter(p => p.nonEmpty && !visited.contains(p)) match
                               case Some(parentSid) => resolveSafetyModeChain(parentSid, visited + sid)
                               case None =>
                                 rec.ownerBotId.map(_.trim).filter(_.nonEmpty) match
@@ -542,7 +544,7 @@ case class SharedResources(
       botsBySessionId = bots.map(b => b.sessionId -> b).toMap
       base = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
         sessions,
-        m => {
+        m =>
           val resolved =
             overrides
               .get(m.id)
@@ -558,7 +560,6 @@ case class SharedResources(
               }
               .getOrElse(global)
           nebflow.core.SafetyMode.toString(resolved)
-        }
       )
       res <- agentRegistry.get.flatMap { reg =>
         val attribution =

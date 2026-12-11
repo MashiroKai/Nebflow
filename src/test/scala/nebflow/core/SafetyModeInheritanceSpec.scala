@@ -172,12 +172,15 @@ class SafetyModeInheritanceSpec extends CatsEffectSuite:
       _ <- overrides.update(_ + (mainSess.id -> SafetyMode.AutoAll))
       all <- sessionStore.listSessions
       json <- res.overlaySessionList(all)
-      byId = json.asArray.getOrElse(Vector.empty).flatMap { item =>
-        for
-          id <- item.hcursor.downField("id").as[String].toOption
-          sm <- item.hcursor.downField("safetyMode").as[String].toOption
-        yield id -> sm
-      }.toMap
+      byId = json.asArray
+        .getOrElse(Vector.empty)
+        .flatMap { item =>
+          for
+            id <- item.hcursor.downField("id").as[String].toOption
+            sm <- item.hcursor.downField("safetyMode").as[String].toOption
+          yield id -> sm
+        }
+        .toMap
     yield
       assertEquals(byId.get(mainSess.id), Some("auto-all"))
       assertEquals(byId.get(botSess.id), Some("auto-edits"))

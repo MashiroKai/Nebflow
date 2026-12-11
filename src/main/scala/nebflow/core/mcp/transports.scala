@@ -58,9 +58,12 @@ class StdioTransport private (
   private[mcp] def startReaderThreads(): Unit =
     // Capture exit status independently of stderr/stdout draining.
     val exitThread = new Thread(
-      () =>
-        try exitCode = Some(proc.waitFor())
-        catch case _: InterruptedException => (), "mcp-process-exit"
+      (
+        () =>
+          try exitCode = Some(proc.waitFor())
+          catch case _: InterruptedException => ()
+      ),
+      "mcp-process-exit"
     )
     exitThread.setDaemon(true)
     exitThread.start()

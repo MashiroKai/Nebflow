@@ -17,9 +17,8 @@ const modal = read(web + 'css/modal.css');
 const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
 check(/mf-me-card sp-identity/.test(me) && /mf-me-avatar-frame huge/.test(me), 'personal identity must use shared centered structure and huge avatar');
-// Both baseline and current implementation use 40px; OpenSpec specifies the shared
-// centered structure, not a pixel size. 3fc6173f4 intentionally restored 40px.
-check(/pf-hero sp-identity/.test(profile) && (profile.match(/avatarNode\([^\n]+, 40\)/g) || []).length === 2, 'profile identities must use shared structure and 40px avatars');
+// Profile hero redesign (34290f172) intentionally enlarged profile identity hero avatars to 72px.
+check(/pf-hero sp-identity/.test(profile) && (profile.match(/avatarNode\([^\n]+, 72\)/g) || []).length === 2, 'profile identities must use shared structure and 72px hero avatars');
 check(/\.sp-identity\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*center;/s.test(design), 'shared identity column must center');
 check(/pf-edit-bar ds-chrome-band/.test(profile) && /g2-fab pf-edit-submit/.test(profile) && /g2-fab pf-edit-cancel/.test(profile), 'registered profile bottom controls must use canvas outlets');
 check(/bar\.hidden = !dirty/.test(profile) && /save\.hidden = true/.test(profile), 'pending actions only; no duplicate inline save');

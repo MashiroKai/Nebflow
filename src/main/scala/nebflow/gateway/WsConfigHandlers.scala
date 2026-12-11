@@ -467,8 +467,17 @@ private[gateway] object WsConfigHandlers:
             .getOrElse(IO.pure(None))
             .handleErrorWith(_ => IO.pure(None))
         else IO.pure(None)
-      safetyOverrideOpt = safetyOverrides.get(sessionId).orElse(askSafetyOverrideOpt).map(nebflow.core.SafetyMode.toString)
-      botSafetyDefault = botOpt.flatMap(_.safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(nebflow.core.SafetyMode.fromWire).map(nebflow.core.SafetyMode.toString))
+      safetyOverrideOpt = safetyOverrides
+        .get(sessionId)
+        .orElse(askSafetyOverrideOpt)
+        .map(nebflow.core.SafetyMode.toString)
+      botSafetyDefault = botOpt.flatMap(
+        _.safetyMode
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .flatMap(nebflow.core.SafetyMode.fromWire)
+          .map(nebflow.core.SafetyMode.toString)
+      )
       safetySource =
         if safetyOverrideOpt.isDefined then "override"
         else if botSafetyDefault.isDefined then "bot"

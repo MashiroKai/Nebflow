@@ -292,7 +292,8 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val subagentModelRef =
               c.downField("subagentModelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-            val rawSafetyMode = c.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val rawSafetyMode =
+              c.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val parsedSafetyMode: Either[String, Option[String]] = rawSafetyMode match
               case None => Right(None)
               case Some(raw) =>
@@ -507,9 +508,9 @@ private[gateway] object BotRoutes:
                             }
                         }
                     }
-                }
               }
           }
+        }
 
       case req @ GET -> Root / "bots" / botId / "soul" =>
         withAuth(req) {

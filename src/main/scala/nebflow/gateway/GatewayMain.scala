@@ -886,12 +886,14 @@ object GatewayMain extends IOApp:
                                 }
                                 .map(_.flatten.toMap)
                               val safetyMap =
-                                allMetas.flatMap(m =>
-                                  m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire).map(m.id -> _)
-                                ).toMap ++
-                                  askBindings.flatMap(b =>
-                                    b.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire).map(b.id -> _)
-                                  ).toMap
+                                allMetas
+                                  .flatMap(m =>
+                                    m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire).map(m.id -> _)
+                                  )
+                                  .toMap ++
+                                  askBindings
+                                    .flatMap(b => b.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire).map(b.id -> _))
+                                    .toMap
                               sessionThinkingOverrides.set(thinkingMap) *>
                                 sessionSafetyOverrides.set(safetyMap) *>
                                 modelHydration.flatMap(sessionModelOverrides.set)

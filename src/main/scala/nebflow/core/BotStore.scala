@@ -107,7 +107,10 @@ object BotRecord:
       projectIdsRaw <- c.downField("projectIds").as[Option[List[String]]]
       projectsAlias <- c.downField("projects").as[Option[List[String]]]
       projectIds = projectIdsRaw.orElse(projectsAlias).getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
-      safetyMode <- c.downField("safetyMode").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
+      safetyMode <- c
+        .downField("safetyMode")
+        .as[Option[String]]
+        .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
     yield BotRecord(
       id,
       name,
@@ -216,7 +219,8 @@ final class BotStore(storeFile: => os.Path):
           val cleanSubagentModelRef = subagentModelRef.map(_.trim).filter(_.nonEmpty)
           val cleanAvatarUrl = avatarUrl.map(_.trim).filter(_.nonEmpty)
           val cleanProjectIds = projectIds.map(_.trim).filter(_.nonEmpty).distinct
-          val cleanSafetyMode = safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString)
+          val cleanSafetyMode =
+            safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString)
           val record = BotRecord(
             id = id,
             name = cleanName,

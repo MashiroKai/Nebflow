@@ -3003,9 +3003,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   toolCtx.projectRoot,
                   effectiveMode,
                   askReason,
-                  toolCtx.isRemoteExec || targetDeviceOpt.exists(d =>
-                    selfDeviceName.nonEmpty && !d.equalsIgnoreCase(selfDeviceName)
-                  ),
+                  toolCtx.isRemoteExec || targetDeviceOpt
+                    .exists(d => selfDeviceName.nonEmpty && !d.equalsIgnoreCase(selfDeviceName)),
                   displayDeviceName,
                   diffPreviewOpt,
                   writeExtra

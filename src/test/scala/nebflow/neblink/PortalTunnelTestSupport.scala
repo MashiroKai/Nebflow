@@ -19,15 +19,20 @@ private[nebflow] object PortalTunnelTestSupport:
   private final class RecordingRelaySocket extends WebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
     override def request(n: Long): Unit = ()
+
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[WebSocket] =
       sent.add(data.toString)
       CompletableFuture.completedFuture(this)
+
     override def sendBinary(data: ByteBuffer, last: Boolean): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPing(message: ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPong(message: ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(statusCode: Int, reason: String): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
     override def abort(): Unit = ()
@@ -105,9 +110,10 @@ private[nebflow] object PortalTunnelTestSupport:
         res = decodeOpenResult(fake, rid).get
         _ = if res.accepted then
           framesToSend.foreach(msg => bridge.enqueueFrame(WsFrame(rid, "text", msg.getBytes(UTF_8), fin = true)))
-        _ <- if res.accepted && expectedReplyCount > 0 then
-          waitUntil(5.seconds)(IO(decodeTextFrames(fake, rid).size >= expectedReplyCount)).void
-        else IO.unit
+        _ <-
+          if res.accepted && expectedReplyCount > 0 then
+            waitUntil(5.seconds)(IO(decodeTextFrames(fake, rid).size >= expectedReplyCount)).void
+          else IO.unit
         _ <- fiber.cancel *> bridge.teardown()
         textFrames = decodeTextFrames(fake, rid)
       yield (res, textFrames)
