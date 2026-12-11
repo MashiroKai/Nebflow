@@ -296,6 +296,38 @@ try {
       }
       await settle(s.page, 120);
 
+      // ── L7：尺寸只跟窗口走（作者令「让它的尺寸只能根据窗口背景调整时而变化」）──
+      // 视口收窄后，列宽必须跟着窗口重新落定（而不是被内容宽度钉住），且横轴判据照旧。
+      const narrow = cfg.width - (cfg.touch ? 55 : 416);
+      await s.page.setViewportSize({ width: narrow, height: cfg.height });
+      await settle(s.page, 250);
+      const resized = await s.page.evaluate(() => {
+        const col = document.querySelector('.ask-col');
+        const colwrap = document.querySelector('.ask-colwrap');
+        if (!col || !colwrap) return null;
+        col.scrollLeft = 220;
+        const colAfter = col.scrollLeft;
+        col.scrollLeft = 0;
+        const r = col.getBoundingClientRect();
+        return {
+          iw: window.innerWidth,
+          colW: Math.round(r.width), colCw: col.clientWidth, colSw: col.scrollWidth, colAfter,
+          wrapCw: colwrap.clientWidth, wrapSw: colwrap.scrollWidth,
+          docSw: document.documentElement.scrollWidth,
+        };
+      });
+      if (!resized) record(cfg, 'resize leg: no column');
+      else {
+        // 窗口变窄 ⇒ 列宽同步变窄（内容宽度不得成为下限）
+        if (!(resized.colCw < m.col.cw - 10)) record(cfg, 'column did not follow the narrower viewport', resized);
+        if (resized.colSw > resized.colCw + 1) record(cfg, 'resized: column overflows horizontally', resized);
+        if (resized.colAfter !== 0) record(cfg, 'resized: column scrollable', resized);
+        if (resized.wrapSw > resized.wrapCw + 1) record(cfg, 'resized: column shell overflow', resized);
+        if (resized.docSw > resized.iw) record(cfg, 'resized: page overflow', resized);
+      }
+      await s.page.setViewportSize({ width: cfg.width, height: cfg.height });
+      await settle(s.page, 200);
+
       if (cfg.shot) {
         // 「用户横拖之后」的实拍：把列 reset 到 0 再赋值 300（= 手指划出去那一下），
         // 改前列会真的停在 300（内容左偏、右缘露出空白 = 作者 IMG_2497 的现场），
