@@ -7,6 +7,7 @@ import { showToast } from './modal.js';
 import { copyToClipboard } from './clipboard.js';
 import { createIconsIn } from './utils.js';
 import { setCanvasBrExtraFab, syncBrFabGroup } from './askDock.js';
+import { isMdHtmlFile, isPdfFile } from './mdHtmlGate.js';
 import {
   setSelectionToolbarHandler,
   explainSelection,
@@ -683,19 +684,44 @@ function ensureFabMounted() {
   setCanvasBrExtraFab(notesFabBtn);
 }
 
+let readerPanelOpen = false;
+
+function isMobilePageOk() {
+  if (!document.body.classList.contains('mobile-layer')) return true;
+  const nav = /** @type {any} */ (window).__nfMobileNav;
+  return !!(nav && nav.top === 'canvas');
+}
+
+function isNoteableEntry(entry, pane) {
+  const docPath = entry && (entry.absPath || entry.filePath);
+  if (!docPath) return false;
+  if (!(isMdHtmlFile(docPath) || isPdfFile(docPath))) return false;
+  if (pane && pane.dataset && pane.dataset.diffMode === '1') return false;
+  return true;
+}
+
+function unmountFab() {
+  if (notesFabBtn) notesFabBtn.hidden = true;
+  setCanvasBrExtraFab(null);
+  syncBrFabGroup();
+  if (popoverEl) popoverEl.hidden = true;
+}
+
 async function syncActiveDocument() {
   const entry = activeCanvasEntry();
   const { docPath, pane } = getActiveDocInfo();
+  if (!isNoteableEntry(entry, pane) || readerPanelOpen || !isMobilePageOk()) {
+    currentDocPath = '';
+    currentPane = null;
+    updateFabBadge(0);
+    unmountFab();
+    return;
+  }
   currentDocPath = docPath;
   currentPane = pane;
   ensureFabMounted();
-  const notesSupported = Boolean(docPath && (!entry?.itemType || ['markdown', 'html', 'pdf'].includes(entry.itemType)));
-  if (notesFabBtn) notesFabBtn.hidden = !notesSupported;
+  if (notesFabBtn) notesFabBtn.hidden = false;
   syncBrFabGroup();
-  if (!notesSupported) {
-    updateFabBadge(0);
-    return;
-  }
   const notes = await fetchNotes(docPath);
   if (currentDocPath !== docPath) return;
   updateFabBadge(notes.length);
@@ -790,10 +816,19 @@ export function initCanvasNotes() {
     }
   });
 
-  // Re-hydrate on tab switch, PDF page render/zoom, Markdown render, HTML iframe ready
-  document.addEventListener('canvas-tab-switched', () => {
+  // Re-hydrate on tab switch/close, mobile nav, reader panel toggle, PDF page render/zoom, Markdown render, HTML iframe ready
+  const onTabOrViewChange = () => {
     hideToolbar();
     hideComposer();
+    if (popoverEl) popoverEl.hidden = true;
+    syncActiveDocument();
+  };
+  document.addEventListener('canvas-tab-switched', onTabOrViewChange);
+  document.addEventListener('canvas-tab-closed', onTabOrViewChange);
+  document.addEventListener('nf:mobile-nav', onTabOrViewChange);
+  document.addEventListener('nf-reader-panel-toggle', (e) => {
+    const d = (/** @type {CustomEvent<{open?: boolean}>} */ (e)).detail;
+    readerPanelOpen = !!(d && d.open);
     syncActiveDocument();
   });
   document.addEventListener('nf:mobile-nav', (e) => {
