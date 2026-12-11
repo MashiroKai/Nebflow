@@ -4997,6 +4997,10 @@ body.mobile-layer #settings-modal select {
 /* F 批 2026-11-17（下拉统一）：触控行同档上移到包裹层（trigger 蒙在同格，
    select 的 min-height 撑格即已保高；此条给格本身兜底对齐）。 */
 body.mobile-layer #settings-modal .nf-select { min-height: var(--mtap); width: 100%; }
+body.mobile-layer #settings-modal .set-row .set-row-ctrl > .nf-select.settings-safety-default-picker {
+  width: auto;
+  max-width: 100%;
+}
 
 /* 后台任务合并面板：密度行 → 44 触控行 + 16 内距。 */
 body.mobile-layer #bg-dropdown .bg-task-row {
@@ -6009,7 +6013,7 @@ body.mobile-layer :is(.about-info, #config-editor, .config-actions .btn-save,
   font-size: var(--mfs-min);
 }
 /* 用量面/设置面里靠 id 或内联档写死的两处读数（探针点名） */
-body.mobile-layer :is(#nf-cache-usage, #schedule-off-hint, #stt-status-hint, #model-chain-hint) {
+body.mobile-layer :is(#nf-cache-usage, #schedule-off-hint, #stt-status-hint) {
   font-size: var(--mfs-min);
 }
 /* 工具卡正文（聊天流 .ds-tool-card 族）：--ds-fs-meta 11 / hint 12 → 13 可读档；

@@ -706,7 +706,7 @@ function toggleModelInfoPopover(btn, title, bodyText) {
     if (ev.key === 'Escape') closeModelInfoPopover();
   };
   const onResize = () => closeModelInfoPopover();
-  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
 
@@ -714,7 +714,7 @@ function toggleModelInfoPopover(btn, title, bodyText) {
     el: pop,
     btn,
     cleanup: () => {
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
     },
@@ -739,6 +739,9 @@ function settingsModelCard(title, id, status, infoText = '') {
     infoBtn.textContent = 'i';
     infoBtn.setAttribute('aria-label', t('model.infoLabel', { label: title }));
     infoBtn.setAttribute('aria-expanded', 'false');
+    infoBtn.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+    });
     infoBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1791,7 +1794,8 @@ function closeModelPanel() {
 
 /**
  * Mount the Global Default Permission Mode selector inside Settings (`#safety-default-section-body`).
- * Uses `.mp-settings-role-panel` + centered `.mp-info-btn` popover + `createStandSelect` (no native `<select>`).
+ * Uses a single `.set-row` (left title + inline `.mp-info-btn`, right `createStandSelect` capsule),
+ * matching the General section rows (`语言` / `思考模式`).
  * @param {HTMLElement|null} container
  * @returns {() => void}
  */
@@ -1799,15 +1803,19 @@ export function mountSafetyDefaultSection(container) {
   if (!container) return () => {};
   container.textContent = '';
 
-  const block = document.createElement('div');
-  block.className = 'mp-roleblock mp-settings-role-panel';
+  const group = document.createElement('div');
+  group.className = 'set-group';
 
-  const headRow = document.createElement('div');
-  headRow.className = 'mp-role-head-row';
-  const label = document.createElement('label');
-  label.className = 'mp-role-head mp-role-name';
-  label.textContent = t('settings.safetyDefaultLabel');
-  headRow.appendChild(label);
+  const row = document.createElement('div');
+  row.className = 'set-row settings-safety-default-row';
+
+  const labelWrap = document.createElement('span');
+  labelWrap.className = 'set-row-label set-row-label-with-info';
+
+  const labelText = document.createElement('span');
+  labelText.className = 'set-row-title';
+  labelText.textContent = t('settings.safetyDefaultLabel');
+  labelWrap.appendChild(labelText);
 
   const infoBtn = document.createElement('button');
   infoBtn.type = 'button';
@@ -1815,13 +1823,16 @@ export function mountSafetyDefaultSection(container) {
   infoBtn.textContent = 'i';
   infoBtn.setAttribute('aria-expanded', 'false');
   infoBtn.setAttribute('aria-label', t('settings.safetyDefaultInfoTitle'));
+  infoBtn.addEventListener('pointerdown', (ev) => {
+    ev.stopPropagation();
+  });
   infoBtn.addEventListener('click', (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     toggleModelInfoPopover(infoBtn, t('settings.safetyDefaultInfoTitle'), t('settings.safetyDefaultInfoBody'));
   });
-  headRow.appendChild(infoBtn);
-  block.appendChild(headRow);
+  labelWrap.appendChild(infoBtn);
+  row.appendChild(labelWrap);
 
   const initialMode = ['confirm-edits', 'auto-edits', 'auto-all'].includes(state.defaultSafetyMode)
     ? state.defaultSafetyMode
@@ -1830,7 +1841,7 @@ export function mountSafetyDefaultSection(container) {
         : 'confirm-edits');
 
   const pickerHost = document.createElement('div');
-  pickerHost.className = 'settings-safety-default-host';
+  pickerHost.className = 'set-row-ctrl settings-safety-default-host';
   const picker = createStandSelect({
     multiple: false,
     searchable: false,
@@ -1861,14 +1872,10 @@ export function mountSafetyDefaultSection(container) {
     },
   });
   pickerHost.appendChild(picker.el);
-  block.appendChild(pickerHost);
+  row.appendChild(pickerHost);
 
-  const hint = document.createElement('div');
-  hint.className = 'set-row-hint';
-  hint.textContent = t('settings.safetyDefaultHint');
-  block.appendChild(hint);
-
-  container.appendChild(block);
+  group.appendChild(row);
+  container.appendChild(group);
 
   let disposed = false;
   fetch('/api/safety', { headers: authHeaders() })
