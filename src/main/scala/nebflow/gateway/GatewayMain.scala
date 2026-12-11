@@ -2741,6 +2741,35 @@ object GatewayMain extends IOApp:
                                                           )
                                                         )
                                                         dispatcher.unsafeRunAndForget(scheduledTaskService.start())
+                                                        // ── 账本双库片 1d：重启自愈接线（2026-12-10 作者令）──
+                                                        // 结构化库**已存在**时，启动后对水位线之后的未提炼窗口
+                                                        // 补跑（有界：单次 ≤500 行、窗口幂等、失败留痕不阻断启动）。
+                                                        // 首次全量回填走 `stand memory-db backfill`（近期优先），
+                                                        // 不走此路；库不存在 = 冷启动零 LLM 开销。
+                                                        if os.exists(
+                                                            nebflow.core.memory.StructuredMemoryStore.dbPathOf(
+                                                              nebflow.shared.PathUtil.dataRoot
+                                                            )
+                                                          )
+                                                        then
+                                                          dispatcher.unsafeRunAndForget(
+                                                            nebflow.llm.memory.SmallLlmMemoryExtractor
+                                                              .recoverUnextractedFromRecall(
+                                                                nebflow.shared.PathUtil.dataRoot,
+                                                                nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
+                                                                  sharedResourcesWithBridge.providerRegistry,
+                                                                  None,
+                                                                  None
+                                                                )
+                                                              )
+                                                              .handleErrorWith(e =>
+                                                                IO(
+                                                                  logger.warn(
+                                                                    s"[memory-extract] boot recovery failed: ${e.getMessage}"
+                                                                  )
+                                                                )
+                                                              )
+                                                          )
                                                         val eventTaskService =
                                                           new nebflow.core.eventtask.EventTaskService(
                                                             sharedResourcesWithBridge.dispatcher,

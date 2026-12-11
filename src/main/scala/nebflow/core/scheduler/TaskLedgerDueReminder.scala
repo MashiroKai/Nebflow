@@ -18,6 +18,9 @@ import java.util.UUID
  *
  * 纪律（对齐合流设计 §4.1 & 审核意见 11/12）：
  * - 扫描 `dueTime`（T-7d / T-3d / T-0 / overdue）、`nextCheckAt`、`staleAfter`；
+ * - **引擎兜底（四刀·③，2026-12-10 作者令）**：open 且无推进证据（`lastEvidenceAt`
+ *   缺失或早于 30 天窗口）的条目派生 `stale-evidence` 档位——不依赖 agent 自设
+ *   `staleAfter`，历史淤积条目也能进核验面；
  * - 重要度（`importance`）高者置顶，单轮最多注入 `maxItems` 条，避免历史 open 任务刷屏；
  * - **消警不绑 `<report>`**：主代理更新账本（`lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` /
  *   关闭或完成）即自动消警；仅需作者拍板或知情时才在 `<report>` 中汇报。
@@ -60,12 +63,16 @@ object TaskLedgerDueReminder:
   val DefaultBackoffMs: Long = 24L * 3_600_000L
   private val DayMs: Long = 86_400_000L
 
+  /** 四刀·③（2026-12-10 作者令）：open 任务推进证据的超龄窗口（30 天，缺证据同判）。 */
+  val EvidenceStaleWindowMs: Long = 30L * DayMs
+
   enum DueTier(val code: String, val priority: Int):
     case Overdue extends DueTier("overdue", 6)
     case NextCheck extends DueTier("nextCheckAt", 5)
     case DueT0 extends DueTier("due-T0", 4)
     case DueT3d extends DueTier("due-T3d", 3)
     case DueT7d extends DueTier("due-T7d", 2)
+    case StaleEvidence extends DueTier("stale-evidence", 2)
     case Stale extends DueTier("stale", 1)
 
   private def tierPriority(code: String): Int =
@@ -119,7 +126,12 @@ object TaskLedgerDueReminder:
       }
       val nextCheckTier = t.nextCheckAt.collect { case nc if nowMs >= nc => DueTier.NextCheck }
       val staleTier = t.staleAfter.collect { case sa if nowMs >= sa => DueTier.Stale }
-      List(dueTier, nextCheckTier, staleTier).flatten.maxByOption(_.priority)
+      // 四刀·③（2026-12-10 作者令）：引擎兜底——open 且推进证据缺失或超龄（默认 30 天）
+      // 即派生 stale-evidence 档位，不依赖 agent 自设 staleAfter。
+      val evidenceStaleTier =
+        if t.lastEvidenceAt.exists(_ >= nowMs - EvidenceStaleWindowMs) then None
+        else Some(DueTier.StaleEvidence)
+      List(dueTier, nextCheckTier, staleTier, evidenceStaleTier).flatten.maxByOption(_.priority)
 
   /**
    * 纯评估函数：

@@ -623,6 +623,9 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(e1.branch, Some("feat/x"))
     assertEquals(e1.phase, Some("design"))
     assertEquals(e1.importance, Some(5))
+    // 四刀·①（2026-12-10 作者令）：create 即记账——证据与 staleAfter 缺省就位
+    assert(e1.lastEvidenceAt.isDefined, "create must default lastEvidenceAt=now")
+    assert(e1.staleAfter.isDefined, "create must default staleAfter=now+7d")
 
     val upd = s.updateSync(id, phase = Some("implement"), blocker = Some("waiting sbt"), commit = Some("abc1234"))
     assert(upd.isRight, upd)
@@ -630,6 +633,8 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(e2.phase, Some("implement"))
     assertEquals(e2.blocker, Some("waiting sbt"))
     assertEquals(e2.commit, Some("abc1234"))
+    // 四刀·②（2026-12-10 作者令）：显式 update 触碰证据（主人来过 = 证据）
+    assert(e2.lastEvidenceAt.isDefined, "update must touch lastEvidenceAt")
 
     // Clear optional string with empty string and importance with 0
     val clr = s.updateSync(id, blocker = Some(""), importance = Some(0))
@@ -649,7 +654,7 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(e4.branch, Some("feat/x"))
     assertEquals(e4.delegateAddress, Some("delegate:del-1"))
     assertEquals(e4.commit, Some("def5678"))
-    assertEquals(e4.lastEvidenceAt, None, "implicit recordEvidenceSync must not advance lastEvidenceAt")
+    assertEquals(e4.lastEvidenceAt, e3.lastEvidenceAt, "implicit recordEvidenceSync must not advance lastEvidenceAt")
 
     // Explicit verification advances lastEvidenceAt
     val evExplicit = s.recordExplicitVerificationSync(id, phase = Some("review"), verifiedAt = now)

@@ -278,8 +278,104 @@ object StructuredMemoryStore:
     families: List[FamilyCount],
     growth24hVersions: Int,
     growth24hCurrent: Int,
-    nowMs: Long
+    nowMs: Long,
+    heartbeat: Heartbeat = Heartbeat()
   )
+
+  // ── 提炼心跳（四缺口·③，2026-12-10 作者令）──────────────────────────────
+  //
+  // 「上线 ≠ 在跑」的可观测面。提炼管线的失败路径本有 extraction-failures.jsonl
+  // 留痕，但「从未被触发」与「健康空转」在读数上无法区分（生产根曾出现 0 字节库 +
+  // 零失败文件 = 入口从未点火的实况）。此后每次真实提炼尝试（无论成败）都落一行
+  // 心跳；`stand memory-db stats` 读出最近一次尝试/成功/失败——**零心跳 = 管线从未
+  // 触发**，一眼可断。
+  //
+  // 写面 best-effort：Try 包裹、绝不向提炼主流程抛异常。跨进程（gateway 与 CLI
+  // 回填）并发为 last-writer-wins：心跳不是账本，计数允许少记，不允许静默丟文件。
+
+  final case class Heartbeat(
+    lastAttemptAt: Option[Long] = None,
+    lastSuccessAt: Option[Long] = None,
+    lastFailureAt: Option[Long] = None,
+    lastFailureKind: Option[String] = None,
+    attempts: Long = 0L,
+    successes: Long = 0L,
+    failures: Long = 0L
+  )
+
+  private val heartbeatLock = new Object
+
+  def heartbeatPath(dataRoot: os.Path): os.Path = dirOf(dataRoot) / "extraction-heartbeat.json"
+
+  /** 记一次提炼心跳（kind = "attempt" | "success" | "failure"）。best-effort，吞异常。 */
+  def recordHeartbeat(
+    dataRoot: os.Path,
+    kind: String,
+    failureKind: Option[String] = None,
+    nowMs: Long = System.currentTimeMillis()
+  ): Unit = heartbeatLock.synchronized {
+    scala.util
+      .Try {
+        val prev = readHeartbeat(dataRoot)
+        val next = kind match
+          case "attempt" => prev.copy(lastAttemptAt = Some(nowMs), attempts = prev.attempts + 1L)
+          case "success" => prev.copy(lastSuccessAt = Some(nowMs), successes = prev.successes + 1L)
+          case "failure" =>
+            prev.copy(
+              lastFailureAt = Some(nowMs),
+              lastFailureKind = failureKind.orElse(prev.lastFailureKind),
+              failures = prev.failures + 1L
+            )
+          case other =>
+            logger.warn(s"[structured-memory] unknown heartbeat kind '$other' ignored")
+            prev
+        if next != prev then
+          os.makeDir.all(dirOf(dataRoot))
+          val tmp = dirOf(dataRoot) / s".extraction-heartbeat.$nowMs.tmp"
+          os.write.over(tmp, heartbeatJson(next).noSpaces)
+          os.move(tmp, heartbeatPath(dataRoot), replaceExisting = true, createFolders = true)
+      }
+      .failed
+      .foreach(e => logger.warn(s"[structured-memory] heartbeat write failed: ${e.getMessage}"))
+  }
+
+  def readHeartbeat(dataRoot: os.Path): Heartbeat =
+    val p = heartbeatPath(dataRoot)
+    if !os.isFile(p) then Heartbeat()
+    else
+      scala.util
+        .Try(os.read(p))
+        .toOption
+        .flatMap(raw => io.circe.parser.parse(raw).toOption)
+        .flatMap(decodeHeartbeat)
+        .getOrElse(Heartbeat())
+
+  private def heartbeatJson(h: Heartbeat): Json = JsonObject(
+    "lastAttemptAt" -> h.lastAttemptAt.asJson,
+    "lastSuccessAt" -> h.lastSuccessAt.asJson,
+    "lastFailureAt" -> h.lastFailureAt.asJson,
+    "lastFailureKind" -> h.lastFailureKind.asJson,
+    "attempts" -> h.attempts.asJson,
+    "successes" -> h.successes.asJson,
+    "failures" -> h.failures.asJson
+  ).asJson
+
+  private def decodeHeartbeat(j: Json): Option[Heartbeat] =
+    val c = j.hcursor
+    def optL(key: String): Option[Long] = c.get[Option[Long]](key).getOrElse(None)
+    def optS(key: String): Option[String] = c.get[Option[String]](key).getOrElse(None)
+    def num(key: String): Long = optL(key).getOrElse(0L)
+    Some(
+      Heartbeat(
+        lastAttemptAt = optL("lastAttemptAt"),
+        lastSuccessAt = optL("lastSuccessAt"),
+        lastFailureAt = optL("lastFailureAt"),
+        lastFailureKind = optS("lastFailureKind"),
+        attempts = num("attempts"),
+        successes = num("successes"),
+        failures = num("failures")
+      )
+    )
 
   // ── 单一写入口 ─────────────────────────────────────────────────────────
 
@@ -988,6 +1084,8 @@ object StructuredMemoryStore:
     val db = dbPathOf(dataRoot)
     val now = System.currentTimeMillis()
     def sizeOf(p: os.Path): Long = if os.isFile(p) then os.size(p) else 0L
+    // 心跳独立于库文件：库不存在也可能有心跳（提炼尝试失败于建库前），照读。
+    val hb = readHeartbeat(dataRoot)
     val base = Volume(
       dbPath = db.toString,
       dbBytes = sizeOf(db),
@@ -1001,7 +1099,8 @@ object StructuredMemoryStore:
       families = Nil,
       growth24hVersions = 0,
       growth24hCurrent = 0,
-      nowMs = now
+      nowMs = now,
+      heartbeat = hb
     )
     if !os.isFile(db) then base
     else
@@ -1043,6 +1142,14 @@ object StructuredMemoryStore:
       if v.families.isEmpty then "- (empty)"
       else
         v.families.sortBy(_.family).map(f => s"${f.family}=${f.current}/${f.superseded}/${f.versions}").mkString(", ")
+    val hb = v.heartbeat
+    val extractionLine =
+      if hb.attempts == 0L then "extraction heartbeat: NEVER ATTEMPTED (pipeline never fired)"
+      else
+        val iso = (ms: Option[Long]) => ms.map(m => java.time.Instant.ofEpochMilli(m).toString).getOrElse("-")
+        s"extraction heartbeat: attempts=${hb.attempts} successes=${hb.successes} failures=${hb.failures}" +
+          s" lastAttempt=${iso(hb.lastAttemptAt)} lastSuccess=${iso(hb.lastSuccessAt)}" +
+          s" lastFailure=${iso(hb.lastFailureAt)}${hb.lastFailureKind.map(k => s" ($k)").getOrElse("")}"
     List(
       s"db: ${v.dbPath}",
       s"bytes: main=${v.dbBytes} wal=${v.walBytes} shm=${v.shmBytes}",
@@ -1050,7 +1157,8 @@ object StructuredMemoryStore:
       s"windows: ${v.windows}",
       s"entries: current=${v.currentTotal} superseded=${v.supersededTotal} versions=${v.versionsTotal}",
       s"families(current/superseded/versions): $fam",
-      s"growth24h(current/versions): ${v.growth24hCurrent}/${v.growth24hVersions} (now=${v.nowMs})"
+      s"growth24h(current/versions): ${v.growth24hCurrent}/${v.growth24hVersions} (now=${v.nowMs})",
+      extractionLine
     ).mkString("\n")
 
   def volumeJson(v: Volume): Json =
@@ -1080,6 +1188,15 @@ object StructuredMemoryStore:
       "growth24h" -> JsonObject(
         "current" -> v.growth24hCurrent.asJson,
         "versions" -> v.growth24hVersions.asJson
+      ).asJson,
+      "heartbeat" -> JsonObject(
+        "attempts" -> v.heartbeat.attempts.asJson,
+        "successes" -> v.heartbeat.successes.asJson,
+        "failures" -> v.heartbeat.failures.asJson,
+        "lastAttemptAt" -> v.heartbeat.lastAttemptAt.asJson,
+        "lastSuccessAt" -> v.heartbeat.lastSuccessAt.asJson,
+        "lastFailureAt" -> v.heartbeat.lastFailureAt.asJson,
+        "lastFailureKind" -> v.heartbeat.lastFailureKind.asJson
       ).asJson,
       "nowMs" -> v.nowMs.asJson
     ).asJson

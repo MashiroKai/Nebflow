@@ -100,7 +100,11 @@ object CommandRegistry:
       ProfileCommand,
       ChangeCommand,
       BotsCommand,
-      ProjectsCommand
+      ProjectsCommand,
+      // 账本清淤专项（作者令 2026-12-10）：append-only 一行 —— `task-ledger`
+      // （统一账本 open 淤积扫描与批量闭环 dredge；默认 dry-run，actor=dredge 留痕）。
+      // 与 TaskLedgerDueReminder 的 stale-evidence 兜底互补：提醒管增量，清淤管存量。
+      TaskLedgerCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

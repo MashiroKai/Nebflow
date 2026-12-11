@@ -357,6 +357,7 @@ class TaskLedgerStore private ():
           _ <- checkParent(store, None, parent).toLeft(())
           nextId = nextNumId(store)
           now = nowStr
+          nowMs = System.currentTimeMillis()
           entry = Entry(
             id = nextId.toString,
             title = title.trim,
@@ -379,8 +380,10 @@ class TaskLedgerStore private ():
             dueTime = dueTime,
             importance = importance,
             nextCheckAt = nextCheckAt,
-            lastEvidenceAt = lastEvidenceAt,
-            staleAfter = staleAfter
+            // 四刀·①（2026-12-10 作者令）：开账即记账——create 当刻就是第一份推进证据，
+            // staleAfter 缺省 7 天（承诺的核验时限）；显式传参仍以传参为准。
+            lastEvidenceAt = lastEvidenceAt.orElse(Some(nowMs)),
+            staleAfter = staleAfter.orElse(Some(nowMs + StaleAfterDefaultMs))
           )
           _ <-
             writeSync(store.copy(tasks = store.tasks :+ entry, nextId = nextId))
@@ -575,6 +578,7 @@ class TaskLedgerStore private ():
               newParent = parentId.map(_.trim).filter(_.nonEmpty).orElse(existing.parentId)
               _ <- checkParent(store, Some(existing), parentId.map(_.trim).filter(_.nonEmpty)).toLeft(())
               now = nowStr
+              nowMs = System.currentTimeMillis()
               updated = existing.copy(
                 title = title.map(_.trim).filter(_.nonEmpty).getOrElse(existing.title),
                 assignee = assignee match
@@ -604,7 +608,10 @@ class TaskLedgerStore private ():
                   case Some(v) => Some(v)
                   case None => existing.importance,
                 nextCheckAt = mergeOptLong(existing.nextCheckAt, nextCheckAt),
-                lastEvidenceAt = mergeOptLong(existing.lastEvidenceAt, lastEvidenceAt),
+                // 四刀·②（2026-12-10 作者令）：任何显式 update 都是「主人来过」的证据——
+                // 缺省推进 lastEvidenceAt=now；显式传参仍以传参为准。引擎侧探针/心跳走
+                // recordEvidenceSync，不经过此门，其「探针不得推进证据」纪律不变。
+                lastEvidenceAt = lastEvidenceAt.orElse(Some(nowMs)),
                 staleAfter = mergeOptLong(existing.staleAfter, staleAfter),
                 updatedAt = Some(now)
               )
@@ -1200,6 +1207,9 @@ object TaskLedgerStore:
 
   /** Terminal-entry retention (cleaned up lazily on `create`). */
   val TerminalTtlDays: Long = 30L
+
+  /** 四刀·①（2026-12-10 作者令）：create 未显式设 staleAfter 时的缺省核验时限（7 天）。 */
+  val StaleAfterDefaultMs: Long = 7L * 86_400_000L
 
   /**
    * The note-timeline line the Mail revive path appends on a revived task (Mail
