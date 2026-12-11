@@ -434,7 +434,8 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
             "device" -> peer.deviceName.asJson,
             "paths" -> Json.arr(src.toString.asJson),
             "remotePath" -> dst.toString.asJson,
-            "transferId" -> tid.asJson
+            "transferId" -> tid.asJson,
+            "timeout" -> 10000.asJson
           ),
           ctx,
           svc2,
