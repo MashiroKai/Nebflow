@@ -5,6 +5,7 @@
 import state from './state.js';
 import { t } from './i18n.js';
 import { smartScroll, isNearBottom } from './utils.js';
+import { cancelSettleBottom } from './chat/settleBottom.js';
 import { mintTickets, reMintAll, stripCredentialParams, nfFilePathsIn, injectTickets } from './nfTicket.js';
 import {
   parseHandoffReceiptPayload,
@@ -89,20 +90,122 @@ function extractThemeVars(themeCSS) {
  *  reachable. The parent re-arms the fuse via _nfCardRemeasure when the card
  *  width changes (only the parent knows; any viewport-bound anchor inside
  *  the frame would itself move with the clamp). */
+function findScrollableParent(el) {
+  let p = el && el.parentElement;
+  while (p && p !== document.body && p !== document.documentElement) {
+    try {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && p.scrollHeight > p.clientHeight + 1) {
+        return p;
+      }
+    } catch (e) {}
+    p = p.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
 function buildHeightScript(id) {
   return `<script>
 (function(){
   var id=${id};
-  var last=0,step=0,delta=0,tripped=false;
+  var last=0,step=0,delta=0,lastTs=0,tripped=false,wrapping=false,rafPending=false;
   var FUSE_TRIPS=8;
+  function hasHScrollAncestor(el,stopAt){
+    var p=el.parentElement;
+    while(p&&p!==stopAt&&p!==document.body&&p!==document.documentElement){
+      if(p.classList&&p.classList.contains('nf-card-hscroll')) return true;
+      try{
+        var cs=getComputedStyle(p);
+        if(cs.overflowX==='auto'||cs.overflowX==='scroll') return true;
+      }catch(e){}
+      p=p.parentElement;
+    }
+    return false;
+  }
+  function wrapHScroll(el){
+    if(!el||!el.parentNode) return;
+    if(el.classList&&el.classList.contains('nf-card-hscroll')) return;
+    var root=document.getElementById('nf-wrap')||document.body;
+    if(hasHScrollAncestor(el,root)){
+      var p=el.parentElement;
+      while(p&&p!==root&&p!==document.body){
+        try{
+          var cs=getComputedStyle(p);
+          if(cs.overflowX==='auto'||cs.overflowX==='scroll'){
+            p.style.maxWidth='100%';
+            p.style.webkitOverflowScrolling='touch';
+            if(!p.style.touchAction) p.style.touchAction='pan-x pan-y';
+            break;
+          }
+        }catch(e){}
+        p=p.parentElement;
+      }
+      return;
+    }
+    var box=document.createElement('div');
+    box.className='nf-card-hscroll';
+    el.parentNode.insertBefore(box,el);
+    box.appendChild(el);
+  }
+  function scanLayout(){
+    if(wrapping) return;
+    wrapping=true;
+    try{
+      var root=document.getElementById('nf-wrap')||document.body;
+      if(!root) return;
+      var targets=root.querySelectorAll('table,pre');
+      for(var i=0;i<targets.length;i++) wrapHScroll(targets[i]);
+      var maxW=root.clientWidth;
+      if(maxW>0){
+        var blocks=root.querySelectorAll('div,section,article,figure,blockquote,ul,ol,svg,canvas');
+        for(var j=0;j<blocks.length;j++){
+          var b=blocks[j];
+          if(b.id==='nf-wrap'||(b.classList&&b.classList.contains('nf-card-hscroll'))) continue;
+          if(hasHScrollAncestor(b,root)) continue;
+          if(b.scrollWidth>maxW+2){
+            var childOverflows=false;
+            var ch=b.children;
+            for(var k=0;k<ch.length;k++){
+              if(ch[k].scrollWidth>maxW+2){childOverflows=true;break;}
+            }
+            if(!childOverflows) wrapHScroll(b);
+          }
+        }
+      }
+      var all=root.querySelectorAll('*');
+      for(var m=0;m<all.length;m++){
+        var el=all[m];
+        var tag=el.tagName;
+        if(tag==='TEXTAREA'||tag==='SELECT'||tag==='INPUT') continue;
+        if(el.classList&&el.classList.contains('nf-card-hscroll')) continue;
+        try{
+          var oy=getComputedStyle(el).overflowY;
+          if(oy==='auto'||oy==='scroll'){
+            el.style.setProperty('overflow-y','visible','important');
+            if(el.scrollHeight>el.clientHeight+2){
+              el.style.setProperty('max-height','none','important');
+              el.style.setProperty('height','auto','important');
+            }
+          }
+        }catch(e){}
+      }
+    }finally{
+      wrapping=false;
+    }
+  }
   function measure(){
-    return document.body.scrollHeight||document.documentElement.scrollHeight;
+    var wrap=document.getElementById('nf-wrap');
+    var wh=wrap?Math.ceil(Math.max(wrap.scrollHeight,wrap.getBoundingClientRect().height)):0;
+    var bh=document.body?document.body.scrollHeight:0;
+    return Math.max(wh,bh)||document.documentElement.scrollHeight;
   }
   function send(){
     if(tripped) return;
     try{
+      scanLayout();
       var h=measure();
-      if(last>0&&h>last){
+      var now=Date.now();
+      if(last>0&&h>last&&(now-lastTs)<150){
         var d=h-last;
         if(d<200&&delta>0&&Math.abs(d-delta)<=Math.max(1,0.02*delta)){
           step++;
@@ -112,8 +215,6 @@ function buildHeightScript(id) {
         delta=d;
         if(step>=FUSE_TRIPS){
           tripped=true;
-          document.body.style.height=h+'px';
-          document.body.style.overflow='auto';
           parent.postMessage({_nfCardH:h,id:id},"*");
           parent.postMessage({_nfCardFused:true,id:id},"*");
           return;
@@ -121,15 +222,21 @@ function buildHeightScript(id) {
       }else{
         step=1;delta=0;
       }
-      last=h;
+      last=h;lastTs=now;
       parent.postMessage({_nfCardH:h,id:id},"*");
     }catch(e){}
   }
+  function scheduleSend(){
+    if(rafPending) return;
+    rafPending=true;
+    requestAnimationFrame(function(){
+      rafPending=false;
+      send();
+    });
+  }
   window.addEventListener('message',function(e){
     if(e.data&&e.data._nfCardRemeasure&&e.data.id===id){
-      tripped=false;last=0;step=0;delta=0;
-      document.body.style.height='';
-      document.body.style.overflow='';
+      tripped=false;last=0;step=0;delta=0;lastTs=0;
       setTimeout(send,30);
     }
     if(e.data&&e.data._nfThemeVars){
@@ -139,7 +246,57 @@ function buildHeightScript(id) {
       setTimeout(send,50);
     }
   });
-  new ResizeObserver(send).observe(document.body);
+  window.addEventListener('wheel',function(e){
+    if(e.ctrlKey||e.metaKey) return;
+    var absX=Math.abs(e.deltaX||0),absY=Math.abs(e.deltaY||0);
+    if(absX>absY){
+      var hs=e.target&&e.target.closest?e.target.closest('.nf-card-hscroll'):null;
+      if(hs&&hs.scrollWidth>hs.clientWidth) return;
+    }
+    if(e.deltaY!==0){
+      e.preventDefault();
+      parent.postMessage({_nfCardWheel:{deltaX:e.deltaX||0,deltaY:e.deltaY,deltaMode:e.deltaMode||0},id:id},'*');
+    }
+  },{passive:false,capture:true});
+  var tStartX=0,tStartY=0,tLastY=0,tAxis='';
+  window.addEventListener('touchstart',function(e){
+    if(!e.touches||e.touches.length!==1){tAxis='';return;}
+    tStartX=e.touches[0].clientX;
+    tStartY=e.touches[0].clientY;
+    tLastY=tStartY;
+    tAxis='';
+    parent.postMessage({_nfCardTouch:{phase:'start'},id:id},'*');
+  },{passive:true,capture:true});
+  window.addEventListener('touchmove',function(e){
+    if(!e.touches||e.touches.length!==1) return;
+    var x=e.touches[0].clientX,y=e.touches[0].clientY;
+    if(!tAxis){
+      var dx=Math.abs(x-tStartX),dy=Math.abs(y-tStartY);
+      if(dx>6||dy>6) tAxis=dy>=dx?'y':'x';
+    }
+    if(tAxis==='y'){
+      var dyMove=tLastY-y;
+      tLastY=y;
+      if(dyMove!==0) parent.postMessage({_nfCardTouch:{phase:'move',deltaY:dyMove},id:id},'*');
+    }else{
+      tLastY=y;
+    }
+  },{passive:true,capture:true});
+  new ResizeObserver(scheduleSend).observe(document.body);
+  var nfWrap=document.getElementById('nf-wrap');
+  if(nfWrap) new ResizeObserver(scheduleSend).observe(nfWrap);
+  new MutationObserver(function(){
+    if(wrapping) return;
+    scheduleSend();
+  }).observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true});
+  window.addEventListener('load',scheduleSend);
+  document.addEventListener('load',function(ev){
+    var tg=ev.target;
+    if(tg&&(tg.tagName==='IMG'||tg.tagName==='SVG')) scheduleSend();
+  },true);
+  if(document.fonts&&document.fonts.ready){
+    document.fonts.ready.then(scheduleSend);
+  }
   send();setTimeout(send,100);setTimeout(send,500);setTimeout(send,2000);
 })();
 </script>`;
@@ -148,11 +305,43 @@ function buildHeightScript(id) {
 /** Track which iframes have received their first height measurement. */
 const _firstHeightDone = new Set();
 
-/** Listen for height messages from card iframes. */
+/** Listen for height, wheel, and touch passthrough messages from card iframes. */
 window.addEventListener('message', (e) => {
+  if (e.data && e.data._nfCardWheel) {
+    const iframe = /** @type {HTMLIFrameElement|null} */ (document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`));
+    if (iframe) {
+      const scroller = findScrollableParent(iframe);
+      if (scroller) {
+        cancelSettleBottom(scroller);
+        const { deltaY, deltaMode } = e.data._nfCardWheel;
+        const dy = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * scroller.clientHeight : deltaY;
+        scroller.scrollTop += dy;
+      }
+    }
+    return;
+  }
+  if (e.data && e.data._nfCardTouch) {
+    const iframe = /** @type {HTMLIFrameElement|null} */ (document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`));
+    if (iframe) {
+      const scroller = findScrollableParent(iframe);
+      if (scroller) {
+        const typedFrame = /** @type {{_nfTouchLastTop?: number}} */ (/** @type {unknown} */ (iframe));
+        if (e.data._nfCardTouch.phase === 'start') {
+          cancelSettleBottom(scroller);
+          typedFrame._nfTouchLastTop = scroller.scrollTop;
+        } else if (e.data._nfCardTouch.phase === 'move') {
+          if (scroller.scrollTop === typedFrame._nfTouchLastTop) {
+            scroller.scrollTop += e.data._nfCardTouch.deltaY;
+          }
+          typedFrame._nfTouchLastTop = scroller.scrollTop;
+        }
+      }
+    }
+    return;
+  }
   // Runaway-fuse trip notice (see buildHeightScript): the frame froze its own
-  // height and switched to internal scrolling. Mark the iframe so the wrap's
-  // width observer knows to re-arm it when the card re-flows.
+  // height. Mark the iframe so the wrap's width observer knows to re-arm it
+  // when the card re-flows.
   if (e.data && e.data._nfCardFused) {
     const fused = document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`);
     if (fused) (/** @type {{_nfFused?: boolean}} */ (fused))._nfFused = true;
@@ -443,7 +632,7 @@ function renderHtmlCard(container, html, title, warnings) {
   // either expired before the card was ever shown (lazy iframes) or was
   // replayed across mounts (T2, both forbidden). The credential now enters at
   // exactly one point: `injectFileTickets(processedHtml, tickets)` below.
-  const srcdocHead = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg);color:var(--color-text);overflow:hidden;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}svg text{font-size:min(max(14px,100%),5vw);}img{max-width:100%;height:auto;}</style>${mediaFallbackScript}</head><body><div id="nf-wrap" style="width:100%">`;
+  const srcdocHead = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg);color:var(--color-text);width:100%;max-width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;touch-action:pan-y;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}svg text{font-size:min(max(14px,100%),5vw);}img{max-width:100%;height:auto;}.nf-card-hscroll{display:block;width:100%;max-width:100%!important;min-width:0;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x pan-y;}.nf-card-hscroll>table,.nf-card-hscroll>pre{min-width:100%;margin:0;}</style>${mediaFallbackScript}</head><body><div id="nf-wrap" style="width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden;height:auto;min-height:0;">`;
   // localLinkNavScript(): the card's half of the local-link channel (parent
   // half = bindLocalLinkBridge below). Inside #nf-wrap's sibling position so
   // the height script's measurement of the wrapper is unaffected.
@@ -459,7 +648,7 @@ function renderHtmlCard(container, html, title, warnings) {
   // closes above) is untouched, and it changes no existing message:
   // `_nfCardH` / `_nfCardFused` / `_nfThemeVars` / `_nfOpenLocalFile` keep
   // their shape.
-  const srcdocTail = `</div>${localLinkNavScript()}${imgClickScript()}${heightScript}</body></html>`;
+  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${heightScript}</body></html>`;
   /** @param {Map<string, string>} [tickets] */
   const buildSrcdoc = (tickets) =>
     srcdocHead + injectTickets(processedHtml, tickets || new Map()) + srcdocTail;
