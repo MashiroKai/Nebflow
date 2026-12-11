@@ -1669,15 +1669,25 @@ private[gateway] object PresenceRoutes:
           else
             sharedResources.agentRegistry.get.flatMap { reg =>
               nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
+                val recOpt = reg.get(id)
+                val waitingIO = nebflow.core.tools.BgTaskRegistry.waitingBySession.map { bySession =>
+                  if bySession.getOrElse(id, Nil).nonEmpty then Some("bg-task")
+                  else if recOpt.exists(_.outstandingSubagents > 0) then Some("subagent")
+                  else if recOpt.exists(_.status == nebflow.actor.AgentStatus.WaitingForUser) then Some("ask-host")
+                  else if recOpt.exists(_.status == nebflow.actor.AgentStatus.Waiting) then Some("standby")
+                  else None
+                }
                 nebflow.core.delegate.DelegateCard
                   .load(
                     id,
                     tid => sharedResources.subAgentTaskStore.findByTaskId(tid),
                     IO.pure(
                       nebflow.core.delegate.DelegateLiveness
-                        .verdictOf(reg.get(id), adopted.contains(id))
+                        .verdictOf(recOpt, adopted.contains(id))
                         .running
-                    )
+                    ),
+                    usageSummary = sharedResources.usageRecordStore.sessionUsage(id),
+                    liveWaiting = waitingIO
                   )
                   .flatMap {
                     case None =>

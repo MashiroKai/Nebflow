@@ -136,4 +136,101 @@ class DelegateCardSpec extends FunSuite:
     assertEquals(a.length, 32)
   }
 
+  // ── ⑦ 等待 / 冻结 / 待恢复区分（不把正常等待误标为待恢复）──────────────────
+
+  test("liveWaiting reads waiting (not interrupted or pending-recovery)") {
+    val r = DelegateCard.readingOf(
+      reportStatus = None,
+      taskStatus = Some("running"),
+      liveRunning = false,
+      verdict = None,
+      liveWaiting = true,
+      frozen = false
+    )
+    assertEquals(r.status, DelegateCard.Status.Waiting)
+    assertEquals(r.source, DelegateCard.Source.AgentRegistry)
+  }
+
+  test("pending-recovery task row reads pending-recovery only when not live") {
+    val r = DelegateCard.readingOf(
+      reportStatus = None,
+      taskStatus = Some("pending-recovery"),
+      liveRunning = false,
+      verdict = None,
+      liveWaiting = false,
+      frozen = false
+    )
+    assertEquals(r.status, DelegateCard.Status.PendingRecovery)
+    assertEquals(r.source, DelegateCard.Source.TaskRow)
+  }
+
+  test("frozen record without live actor reads frozen") {
+    val r = DelegateCard.readingOf(
+      reportStatus = None,
+      taskStatus = None,
+      liveRunning = false,
+      verdict = None,
+      liveWaiting = false,
+      frozen = true
+    )
+    assertEquals(r.status, DelegateCard.Status.Frozen)
+    assertEquals(r.source, DelegateCard.Source.Record)
+  }
+
+  // ── ⑧ cardJson 元数据（model / diffStats / tokenUsage / waitingReason）──
+
+  test("cardJson includes model, diffStats, tokenUsage, waitingReason and stays backward-compatible") {
+    val rec = DelegateRegistry.Record(
+      id = "delegate-test-meta",
+      executor = "nebflow",
+      cwd = "/tmp",
+      project = Some("stand"),
+      projectBinding = None,
+      taskId = None,
+      parentSessionId = "sess-root",
+      title = "test-meta",
+      createdAt = 1000L,
+      externalModel = Some("external-fallback-model")
+    )
+    val usage = nebflow.core.SessionUsageSummary(
+      model = Some("claude-sonnet-4"),
+      inputTokens = 12100L,
+      outputTokens = 6300L,
+      cacheReadTokens = 4000L,
+      cacheWriteTokens = 500L,
+      totalTokens = 18400L,
+      rounds = 3
+    )
+    val diff = DelegateWorkReport.DiffSummary(additions = 42L, deletions = 9L, files = 3, source = "worktree")
+    val json = DelegateCard.cardJson(
+      rec = rec,
+      task = None,
+      liveRunning = false,
+      verdict = None,
+      archived = false,
+      model = usage.model,
+      diffStats = Some(diff),
+      tokenUsage = Some(usage),
+      liveWaiting = true,
+      waitingReason = Some("bg-task")
+    )
+    val c = json.hcursor
+    assertEquals(c.get[String]("status").toOption, Some("waiting"))
+    assertEquals(c.get[String]("waitingReason").toOption, Some("bg-task"))
+    assertEquals(c.get[String]("model").toOption, Some("claude-sonnet-4"))
+    assertEquals(c.downField("diffStats").get[Long]("additions").toOption, Some(42L))
+    assertEquals(c.downField("diffStats").get[Long]("deletions").toOption, Some(9L))
+    assertEquals(c.downField("diffStats").get[Int]("files").toOption, Some(3))
+    assertEquals(c.downField("tokenUsage").get[Long]("totalTokens").toOption, Some(18400L))
+    assertEquals(c.downField("tokenUsage").get[Long]("inputTokens").toOption, Some(12100L))
+    assertEquals(c.downField("tokenUsage").get[Long]("outputTokens").toOption, Some(6300L))
+
+    // Legacy / absent metadata: externalModel fallback works and null fields don't error
+    val legacyJson = DelegateCard.cardJson(rec, None, liveRunning = false, None, archived = false)
+    val lc = legacyJson.hcursor
+    assertEquals(lc.get[String]("model").toOption, Some("external-fallback-model"))
+    assert(lc.downField("diffStats").focus.exists(_.isNull))
+    assert(lc.downField("tokenUsage").focus.exists(_.isNull))
+  }
+
 end DelegateCardSpec

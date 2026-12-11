@@ -291,4 +291,84 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(second.totalInput, 600L)
   }
 
+  test("sessionUsage incrementally aggregates per-session tokens and tracks latest model") {
+    val dir = os.temp.dir()
+    val s = store(dir)
+    assertEquals(s.sessionUsage("delegate-1").unsafeRunSync(), None)
+
+    s.record(
+      LlmUsageRecord(
+        timestamp = 1000L,
+        provider = "anthropic",
+        model = "claude-sonnet-4",
+        agent = "Delegate",
+        sessionId = Some("delegate-1"),
+        inputTokens = 1000,
+        outputTokens = 400,
+        cacheReadTokens = 200,
+        cacheWriteTokens = 50
+      )
+    ).unsafeRunSync()
+    s.record(
+      LlmUsageRecord(
+        timestamp = 2000L,
+        provider = "openai",
+        model = "gpt-5",
+        agent = "Other",
+        sessionId = Some("delegate-2"),
+        inputTokens = 500,
+        outputTokens = 100,
+        cacheReadTokens = 0,
+        cacheWriteTokens = 0
+      )
+    ).unsafeRunSync()
+
+    val first = s.sessionUsage("delegate-1").unsafeRunSync()
+    assertEquals(
+      first,
+      Some(
+        SessionUsageSummary(
+          model = Some("claude-sonnet-4"),
+          inputTokens = 1000L,
+          outputTokens = 400L,
+          cacheReadTokens = 200L,
+          cacheWriteTokens = 50L,
+          totalTokens = 1400L,
+          rounds = 1
+        )
+      )
+    )
+
+    // Append another round for delegate-1 with a new model
+    s.record(
+      LlmUsageRecord(
+        timestamp = 3000L,
+        provider = "google",
+        model = "gemini-4-neon",
+        agent = "Delegate",
+        sessionId = Some("delegate-1"),
+        inputTokens = 2000,
+        outputTokens = 600,
+        cacheReadTokens = 300,
+        cacheWriteTokens = 0
+      )
+    ).unsafeRunSync()
+
+    val second = s.sessionUsage("delegate-1").unsafeRunSync()
+    assertEquals(
+      second,
+      Some(
+        SessionUsageSummary(
+          model = Some("gemini-4-neon"),
+          inputTokens = 3000L,
+          outputTokens = 1000L,
+          cacheReadTokens = 500L,
+          cacheWriteTokens = 50L,
+          totalTokens = 4000L,
+          rounds = 2
+        )
+      )
+    )
+  }
+
 end UsageRecordStoreSpec

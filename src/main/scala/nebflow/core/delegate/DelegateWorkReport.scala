@@ -19,6 +19,8 @@ object DelegateWorkReport:
    */
   final case class FileDiffStat(path: String, added: Long, removed: Long)
 
+  final case class DiffSummary(additions: Long, deletions: Long, files: Int, source: String)
+
   final case class MergeDiffStat(
     commit: String,
     added: Long,
@@ -271,6 +273,52 @@ object DelegateWorkReport:
       case ci if ci.parents.lengthCompare(2) >= 0 => (ci.sha, ci.parents.head)
     }
 
+  /**
+   * Read-only diff stats for a delegate receipt card (fail-soft).
+   * Priority:
+   *   1. Declared merge commit (`mergeDiffStat(rec)`), if already merged;
+   *   2. Dedicated worktree / baseSha diff (`git diff --numstat <base>` or `HEAD`
+   *      when `worktree` is present), covering committed + uncommitted changes.
+   * Returns `None` when non-git, read-only (0/0), or no isolated worktree/base.
+   */
+  def worktreeDiffStat(rec: DelegateRegistry.Record): Option[DiffSummary] =
+    Try {
+      mergeDiffStat(rec)
+        .filter(m => m.added > 0 || m.removed > 0 || m.files.nonEmpty)
+        .map(m => DiffSummary(m.added, m.removed, m.files.size, "merge"))
+        .orElse {
+          val wtOpt = rec.worktree.map(_.trim).filter(_.nonEmpty)
+          val baseOpt = rec.baseSha.map(_.trim).filter(_.nonEmpty).orElse(rec.baseBranch.map(_.trim).filter(_.nonEmpty))
+          if wtOpt.isEmpty && rec.baseSha.forall(_.trim.isEmpty) then None
+          else
+            val repo = os.Path(wtOpt.getOrElse(rec.cwd))
+            if !os.exists(repo) || !GitWorktrees.isGitRepo(repo) then None
+            else
+              val refOpt = baseOpt.orElse(Option.when(wtOpt.isDefined)("HEAD"))
+              refOpt.flatMap { ref =>
+                val res = os
+                  .proc("git", "-C", repo.toString, "diff", "--numstat", ref)
+                  .call(check = false, mergeErrIntoOut = true)
+                if res.exitCode != 0 then None
+                else
+                  val (added, removed, files) = parseNumstatOutput(res.out.trim())
+                  Option.when(added > 0 || removed > 0 || files.nonEmpty)(
+                    DiffSummary(added, removed, files.size, "worktree")
+                  )
+              }
+        }
+    }.getOrElse(None)
+
+  private def parseNumstatOutput(raw: String): (Long, Long, List[FileDiffStat]) =
+    val files = raw.linesIterator.flatMap { line =>
+      line.split('\t').toList match
+        case adds :: dels :: pathParts
+            if pathParts.nonEmpty && adds.forall(_.isDigit) && dels.forall(_.isDigit) =>
+          Some(FileDiffStat(pathParts.mkString("\t"), adds.toLong, dels.toLong))
+        case _ => None // binary（`- -`）/ 畸形行不计
+    }.toList
+    (files.map(_.added).sum, files.map(_.removed).sum, files)
+
   /** `git diff --numstat from..to` 的逐文件统计与总计（基工作区视角）。fail-soft。 */
   private def numstat(repo: os.Path, from: String, to: String): Option[(Long, Long, List[FileDiffStat])] =
     Try {
@@ -278,19 +326,7 @@ object DelegateWorkReport:
         .proc("git", "-C", repo.toString, "diff", "--numstat", s"$from..$to")
         .call(check = false, mergeErrIntoOut = true)
       if res.exitCode != 0 then None
-      else
-        val files = res.out
-          .trim()
-          .linesIterator
-          .flatMap { line =>
-            line.split('\t').toList match
-              case adds :: dels :: pathParts
-                  if pathParts.nonEmpty && adds.forall(_.isDigit) && dels.forall(_.isDigit) =>
-                Some(FileDiffStat(pathParts.mkString("\t"), adds.toLong, dels.toLong))
-              case _ => None // binary（`- -`）/ 畸形行不计
-          }
-          .toList
-        Some((files.map(_.added).sum, files.map(_.removed).sum, files))
+      else Some(parseNumstatOutput(res.out.trim()))
     }.getOrElse(None)
 
 end DelegateWorkReport

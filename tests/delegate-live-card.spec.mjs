@@ -4,7 +4,7 @@ import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 
 const WEB_ROOT = resolve('src/main/resources/web');
-const EVIDENCE_DIR = resolve('../../tmp/delegate-live-card-20261209/evidence');
+const EVIDENCE_DIR = resolve('../../tmp/delegate-receipt-card-model-diff-token-20261210/evidence');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -293,7 +293,7 @@ test('live WS state sync, click-to-open detail popup, and desktop screenshots', 
   });
   await expect(card1.locator('.nf-dc-phase')).toHaveText('生成回复中…');
 
-  // 4) agentFrozen -> 待恢复, then agentResumed -> 运行中
+  // 4) agentFrozen -> 已暂停 (neutral, not 待恢复), then agentResumed -> 运行中
   sendWs({
     type: 'agentFrozen',
     sessionId: 'sess-1',
@@ -301,7 +301,7 @@ test('live WS state sync, click-to-open detail popup, and desktop screenshots', 
     reason: '等待人工确认',
   });
   await expect(card2).toHaveAttribute('data-status', 'frozen');
-  await expect(card2.locator('.nf-dc-status')).toHaveText('待恢复');
+  await expect(card2.locator('.nf-dc-status')).toHaveText('已暂停');
   await expect(card2.locator('.nf-dc-phase')).toContainText('等待人工确认');
 
   // 5) agentDone (completed) on card1, agentDone (failed) on card2
@@ -555,6 +555,267 @@ test('mobile viewport (390x844) dark & light themes with zero horizontal overflo
     document.documentElement.setAttribute('data-theme', 'light');
   });
   await page.screenshot({ path: join(EVIDENCE_DIR, 'mobile-light-cards.png') });
+
+  await context.close();
+});
+
+test('displays model, diffStats (+N -M), tokenUsage, calm bg-task waiting, throttling, and 3-viewport screenshots', async ({
+  browser,
+}) => {
+  const now = Date.now();
+  const cardsDb = {
+    'delegate-meta-1': {
+      found: true,
+      id: 'delegate-meta-1',
+      name: '回执卡片增强',
+      project: 'stand',
+      status: 'completed',
+      resultSummary: '已补齐模型、diff 统计与 token 消耗展示',
+      model: 'anthropic/claude-sonnet-4',
+      diffStats: { additions: 128, deletions: 34, files: 5 },
+      tokenUsage: {
+        inputTokens: 12100,
+        outputTokens: 6300,
+        cacheReadTokens: 4200,
+        totalTokens: 18400,
+        rounds: 4,
+      },
+      createdAt: now - 2474000,
+      completedAt: now,
+    },
+    'delegate-readonly-1': {
+      found: true,
+      id: 'delegate-readonly-1',
+      name: '架构巡检与调研',
+      project: 'PsCube',
+      status: 'completed',
+      resultSummary: '只读排查完成，无工作区改动',
+      model: 'gemini-4-neon',
+      diffStats: { additions: 0, deletions: 0, files: 0 },
+      tokenUsage: {
+        inputTokens: 3200,
+        outputTokens: 800,
+        totalTokens: 4000,
+        rounds: 1,
+      },
+      createdAt: now - 45000,
+      completedAt: now,
+    },
+    'delegate-legacy-1': {
+      found: true,
+      id: 'delegate-legacy-1',
+      name: '历史旧记录兼容',
+      project: 'core',
+      status: 'completed',
+      resultSummary: '任务已完成',
+      createdAt: now - 60000,
+      completedAt: now,
+    },
+    'delegate-waiting-1': {
+      found: true,
+      id: 'delegate-waiting-1',
+      name: '后台任务等待中',
+      project: 'stand',
+      status: 'waiting',
+      waitingReason: 'bg-task',
+      model: 'claude-sonnet-4',
+      tokenUsage: {
+        inputTokens: 5100,
+        outputTokens: 900,
+        totalTokens: 6000,
+        rounds: 2,
+      },
+      createdAt: now - 120000,
+    },
+  };
+
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  const { sendWs } = await setupAppRoutes(page, { delegateCards: cardsDb });
+  await page.goto(srv.baseUrl + '/');
+  await page.waitForSelector('#chat');
+  await page.waitForTimeout(300);
+
+  await page.evaluate(
+    async ({ c1, c2, c3, c4 }) => {
+      const { restoreFromBackendHistory } = await import('/js/persistence.js');
+      const state = (await import('/js/state.js')).default;
+      state.activeSessionId = 'sess-1';
+      await restoreFromBackendHistory(
+        [
+          { type: 'user', content: '请检查回执卡片的模型、diff 统计、token 消耗与等待状态' },
+          {
+            type: 'tool',
+            label: 'Delegate',
+            summary: '回执卡片增强',
+            content: c1,
+            isError: false,
+            input: JSON.stringify({ name: '回执卡片增强', project: 'stand', task: '实现回执卡片增强' }),
+          },
+          {
+            type: 'tool',
+            label: 'Delegate',
+            summary: '架构巡检与调研',
+            content: c2,
+            isError: false,
+            input: JSON.stringify({ name: '架构巡检与调研', project: 'PsCube', task: '只读排查' }),
+          },
+          {
+            type: 'tool',
+            label: 'Delegate',
+            summary: '历史旧记录兼容',
+            content: c3,
+            isError: false,
+            input: JSON.stringify({ name: '历史旧记录兼容', project: 'core', task: '兼容旧记录' }),
+          },
+          {
+            type: 'tool',
+            label: 'Delegate',
+            summary: '后台任务等待中',
+            content: c4,
+            isError: false,
+            input: JSON.stringify({ name: '后台任务等待中', project: 'stand', task: '等待后台子任务' }),
+          },
+        ],
+        { sessionId: 'sess-1' }
+      );
+    },
+    {
+      c1: makeDelegateContent('delegate-meta-1', '回执卡片增强', 'stand'),
+      c2: makeDelegateContent('delegate-readonly-1', '架构巡检与调研', 'PsCube'),
+      c3: makeDelegateContent('delegate-legacy-1', '历史旧记录兼容', 'core'),
+      c4: makeDelegateContent('delegate-waiting-1', '后台任务等待中', 'stand'),
+    }
+  );
+
+  // 1) Completed card with model + diffStats + tokenUsage
+  const metaCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-meta-1"]');
+  await expect(metaCard).toHaveAttribute('data-status', 'completed');
+  await expect(metaCard.locator('.nf-dc-model')).toHaveText('claude-sonnet-4');
+  await expect(metaCard.locator('.nf-dc-diff-add')).toHaveText('+128');
+  await expect(metaCard.locator('.nf-dc-diff-del')).toHaveText('-34');
+  await expect(metaCard.locator('.nf-dc-tokens')).toHaveText('18.4k tok');
+  await expect(metaCard.locator('.nf-dc-tokens')).toHaveAttribute('title', /12,100.*6,300.*18,400/);
+
+  // 2) Read-only card: has model + tokenUsage, NO +0 -0 diff noise
+  const roCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-readonly-1"]');
+  await expect(roCard).toHaveAttribute('data-status', 'completed');
+  await expect(roCard.locator('.nf-dc-model')).toHaveText('gemini-4-neon');
+  await expect(roCard.locator('.nf-dc-tokens')).toHaveText('4k tok');
+  await expect(roCard.locator('.nf-dc-diff')).toHaveCount(0);
+
+  // 3) Legacy card: no model/diff/token -> graceful 2-line fallback (no .nf-dc-meta)
+  const legacyCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-legacy-1"]');
+  await expect(legacyCard).toHaveAttribute('data-status', 'completed');
+  await expect(legacyCard.locator('.nf-dc-meta')).toHaveCount(0);
+
+  // 4) Waiting on background task: shows 等待后台 (NEVER 待恢复), neutral pill (not amber/red)
+  const waitCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-waiting-1"]');
+  await expect(waitCard).toHaveAttribute('data-status', 'waiting');
+  await expect(waitCard.locator('.nf-dc-status')).toHaveText('等待后台');
+  await expect(waitCard.locator('.nf-dc-phase')).toHaveText('正在等待后台任务完成');
+
+  // Even when activeAgents arrives with freeze: { frozen: false } and bgWaitingCount: 2,
+  // it must stay waiting / 等待后台 and NEVER flip to frozen / 待恢复!
+  sendWs({
+    type: 'activeAgents',
+    agents: [
+      {
+        sessionId: 'delegate-waiting-1',
+        status: 'Waiting',
+        bgWaitingCount: 2,
+        freeze: { frozen: false, reasonWire: '', kindWire: '' },
+      },
+    ],
+  });
+  await page.waitForTimeout(100);
+  await expect(waitCard).toHaveAttribute('data-status', 'waiting');
+  await expect(waitCard.locator('.nf-dc-status')).toHaveText('等待后台');
+
+  const waitPillColor = await waitCard
+    .locator('.nf-dc-status')
+    .evaluate((el) => getComputedStyle(el).color);
+  // Neutral muted text, NOT amber (#d97706 = rgb(217, 119, 6)) or red (#dc2626 = rgb(220, 38, 38))
+  expect(waitPillColor).not.toBe('rgb(217, 119, 6)');
+  expect(waitPillColor).not.toBe('rgb(220, 38, 38)');
+
+  // 5) Throttling check: burst of streaming tool/delta frames on waiting->running card
+  // does not synchronously repaint on every frame
+  sendWs({ type: 'agentStart', sessionId: 'sess-1', nodeSessionId: 'delegate-waiting-1' });
+  await expect(waitCard).toHaveAttribute('data-status', 'running');
+  await page.evaluate(() => {
+    window.__dcMutations = 0;
+    const target = document.querySelector(
+      '.nf-delegate-card[data-delegate-id="delegate-waiting-1"] .nf-dc-phase'
+    );
+    const obs = new MutationObserver(() => {
+      window.__dcMutations += 1;
+    });
+    obs.observe(target, { childList: true, characterData: true, subtree: true });
+    window.__dcObs = obs;
+  });
+  for (let i = 0; i < 10; i++) {
+    sendWs({
+      type: 'agentToolStart',
+      sessionId: 'sess-1',
+      nodeSessionId: 'delegate-waiting-1',
+      label: `Tool${i}`,
+    });
+  }
+  await page.waitForTimeout(200);
+  const immediateMutations = await page.evaluate(() => window.__dcMutations);
+  expect(immediateMutations).toBeLessThanOrEqual(1);
+  await page.waitForTimeout(1600);
+  await expect(waitCard.locator('.nf-dc-phase')).toHaveText('正在调用 Tool9');
+  await page.evaluate(() => window.__dcObs?.disconnect());
+
+  // Restore waiting state for clean 3-viewport screenshots
+  sendWs({
+    type: 'activeAgents',
+    agents: [
+      {
+        sessionId: 'delegate-waiting-1',
+        status: 'Waiting',
+        bgWaitingCount: 2,
+        freeze: { frozen: false },
+      },
+    ],
+  });
+  await expect(waitCard).toHaveAttribute('data-status', 'waiting');
+
+  // Desktop Light 1440x900
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(150);
+  const desktopLightOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(desktopLightOverflow).toBe(false);
+  await page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-1440x900.png') });
+
+  // Desktop Dark 1440x900
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(150);
+  const desktopDarkOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(desktopDarkOverflow).toBe(false);
+  await page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-1440x900.png') });
+
+  // Mobile 390x844
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(async () => {
+    const { navigateTo } = await import('/js/mobile/navController.js').catch(() => ({}));
+    if (typeof navigateTo === 'function') navigateTo('chat');
+  });
+  await page.waitForTimeout(250);
+  await expect(metaCard).toBeVisible();
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(mobileOverflow).toBe(false);
+  await page.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390x844.png') });
 
   await context.close();
 });

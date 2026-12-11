@@ -43,6 +43,9 @@ object DelegateCard:
   /** 卡片状态值域（wire 形；前端只做文案映射，禁自行推导状态）。 */
   enum Status(val wire: String):
     case Running extends Status("running")
+    case Waiting extends Status("waiting")
+    case Frozen extends Status("frozen")
+    case PendingRecovery extends Status("pending-recovery")
     case Interrupted extends Status("interrupted")
     case Restarting extends Status("restarting")
     case Completed extends Status("completed")
@@ -81,29 +84,44 @@ object DelegateCard:
     liveRunning: Boolean,
     verdict: Option[String]
   ): Reading =
+    readingOf(reportStatus, taskStatus, liveRunning, verdict, liveWaiting = false, frozen = false)
+
+  def readingOf(
+    reportStatus: Option[String],
+    taskStatus: Option[String],
+    liveRunning: Boolean,
+    verdict: Option[String],
+    liveWaiting: Boolean,
+    frozen: Boolean
+  ): Reading =
     val task = taskStatus.map(_.trim).filter(_.nonEmpty)
     task match
       case Some(s) if TerminalTaskStatuses.contains(s) =>
         Reading(Status.ofWire(s).getOrElse(Status.Unknown), Source.TaskRow)
       case _ =>
-        if liveRunning then Reading(Status.Running, Source.AgentRegistry)
+        if liveWaiting then Reading(Status.Waiting, Source.AgentRegistry)
+        else if liveRunning then Reading(Status.Running, Source.AgentRegistry)
         else
           task match
             case Some("restarting") => Reading(Status.Restarting, Source.TaskRow)
+            case Some("pending-recovery") => Reading(Status.PendingRecovery, Source.TaskRow)
+            case Some("frozen") => Reading(Status.Frozen, Source.TaskRow)
             case Some("running") => Reading(Status.Interrupted, Source.TaskRow)
             case _ =>
-              reportStatus.map(_.trim).filter(_.nonEmpty) match
-                case Some("finish") => Reading(Status.Completed, Source.Record)
-                case Some("merge") => Reading(Status.ReadyToMerge, Source.Record)
-                case Some("standby") => Reading(Status.Standby, Source.Record)
-                case Some("blocked") => Reading(Status.Blocked, Source.Record)
-                case _ =>
-                  verdict.map(_.trim).filter(_.nonEmpty) match
-                    case Some("completed") => Reading(Status.Completed, Source.Verdict)
-                    case Some("ready-to-merge") => Reading(Status.ReadyToMerge, Source.Verdict)
-                    case Some("blocked") => Reading(Status.Blocked, Source.Verdict)
-                    case Some("failed") => Reading(Status.Failed, Source.Verdict)
-                    case _ => Reading(Status.Unknown, Source.None_)
+              if frozen then Reading(Status.Frozen, Source.Record)
+              else
+                reportStatus.map(_.trim).filter(_.nonEmpty) match
+                  case Some("finish") => Reading(Status.Completed, Source.Record)
+                  case Some("merge") => Reading(Status.ReadyToMerge, Source.Record)
+                  case Some("standby") => Reading(Status.Standby, Source.Record)
+                  case Some("blocked") => Reading(Status.Blocked, Source.Record)
+                  case _ =>
+                    verdict.map(_.trim).filter(_.nonEmpty) match
+                      case Some("completed") => Reading(Status.Completed, Source.Verdict)
+                      case Some("ready-to-merge") => Reading(Status.ReadyToMerge, Source.Verdict)
+                      case Some("blocked") => Reading(Status.Blocked, Source.Verdict)
+                      case Some("failed") => Reading(Status.Failed, Source.Verdict)
+                      case _ => Reading(Status.Unknown, Source.None_)
 
   /** 失败/阻塞原因首行（任务行 lastError/terminalReason → 判词 reason → 记录 detail）。 */
   def firstLineOf(candidates: List[Option[String]]): String =
@@ -137,11 +155,17 @@ object DelegateCard:
     task: Option[SubAgentTask],
     liveRunning: Boolean,
     verdict: Option[Json],
-    archived: Boolean
+    archived: Boolean,
+    model: Option[String] = None,
+    diffStats: Option[DelegateWorkReport.DiffSummary] = None,
+    tokenUsage: Option[nebflow.core.SessionUsageSummary] = None,
+    liveWaiting: Boolean = false,
+    waitingReason: Option[String] = None,
+    frozen: Boolean = false
   ): Json =
     val verdictVerdict = verdict.flatMap(_.hcursor.get[String]("verdict").toOption)
     val verdictReason = verdict.flatMap(_.hcursor.get[String]("reason").toOption).map(_.trim).filter(_.nonEmpty)
-    val reading = readingOf(rec.reportStatus, task.map(_.status), liveRunning, verdictVerdict)
+    val reading = readingOf(rec.reportStatus, task.map(_.status), liveRunning, verdictVerdict, liveWaiting, frozen)
     val brief = task.map(_.prompt).getOrElse("")
     val errorFirstLine = firstLineOf(
       List(
@@ -154,6 +178,25 @@ object DelegateCard:
       )
     )
     val completedAt = task.flatMap(_.completedAt)
+    val resolvedModel = model.map(_.trim).filter(_.nonEmpty).orElse(rec.externalModel.map(_.trim).filter(_.nonEmpty))
+    val diffJson = diffStats.map { d =>
+      Json.obj(
+        "additions" -> d.additions.asJson,
+        "deletions" -> d.deletions.asJson,
+        "files" -> d.files.asJson,
+        "source" -> d.source.asJson
+      )
+    }
+    val usageJson = tokenUsage.map { u =>
+      Json.obj(
+        "inputTokens" -> u.inputTokens.asJson,
+        "outputTokens" -> u.outputTokens.asJson,
+        "cacheReadTokens" -> u.cacheReadTokens.asJson,
+        "cacheWriteTokens" -> u.cacheWriteTokens.asJson,
+        "totalTokens" -> u.totalTokens.asJson,
+        "rounds" -> u.rounds.asJson
+      )
+    }
     Json.obj(
       "found" -> true.asJson,
       "id" -> rec.id.asJson,
@@ -179,14 +222,20 @@ object DelegateCard:
       "briefChars" -> brief.length.asJson,
       "briefPresent" -> brief.nonEmpty.asJson,
       "taskRowPresent" -> task.isDefined.asJson,
-      "verdict" -> verdict.getOrElse(Json.Null)
+      "verdict" -> verdict.getOrElse(Json.Null),
+      "model" -> resolvedModel.asJson,
+      "diffStats" -> diffJson.asJson,
+      "tokenUsage" -> usageJson.asJson,
+      "waitingReason" -> waitingReason.map(_.trim).filter(_.nonEmpty).asJson
     )
 
   /** 卡片查询（IO 装配点；路由只做参数校验与 HTTP 语义）。None = 查无记录（404 面）。 */
   def load(
     id: String,
     taskRows: String => IO[Option[SubAgentTask]],
-    liveRunning: IO[Boolean]
+    liveRunning: IO[Boolean],
+    usageSummary: IO[Option[nebflow.core.SessionUsageSummary]] = IO.pure(None),
+    liveWaiting: IO[Option[String]] = IO.pure(None)
   ): IO[Option[Json]] =
     if !DelegateRegistry.validId(id) then IO.pure(None)
     else
@@ -214,8 +263,28 @@ object DelegateCard:
             try DelegateVisibility.readOf(id).historyWindow
             catch case _: Throwable => false
           }
-          (taskRows(id), liveRunning, verdictIO, archivedIO)
-            .mapN { (task, live, verdict, archived) => Some(cardJson(rec, task, live, verdict, archived)) }
+          val diffIO = IO.blocking(DelegateWorkReport.worktreeDiffStat(rec))
+          (taskRows(id), liveRunning, verdictIO, archivedIO, usageSummary, diffIO, liveWaiting)
+            .mapN { (task, live, verdict, archived, usage, diff, waitingReasonOpt) =>
+              val resolvedModel = usage.flatMap(_.model).orElse(rec.externalModel)
+              val isWaiting = waitingReasonOpt.exists(_.trim.nonEmpty)
+              val isFrozen = rec.frozenSince.isDefined
+              Some(
+                cardJson(
+                  rec,
+                  task,
+                  live,
+                  verdict,
+                  archived,
+                  model = resolvedModel,
+                  diffStats = diff,
+                  tokenUsage = usage,
+                  liveWaiting = isWaiting,
+                  waitingReason = waitingReasonOpt,
+                  frozen = isFrozen
+                )
+              )
+            }
         // 🔴 读盘异常**不**折成 None（None 的 HTTP 语义是 404 = 记录已清理，卡片会落
         // 「引用未能解析」——那是**撒谎**）。异常照旧冒泡 ⇒ 500 ⇒ 前端「暂时读不到」。
       }

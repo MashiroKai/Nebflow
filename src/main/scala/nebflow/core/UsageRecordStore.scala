@@ -84,6 +84,21 @@ case class UsageAggregate(
 object UsageAggregate:
   given Encoder[UsageAggregate] = deriveEncoder
 
+/** Per-session accumulated LLM usage and latest model (for delegate receipt cards). */
+case class SessionUsageSummary(
+  model: Option[String],
+  inputTokens: Long,
+  outputTokens: Long,
+  cacheReadTokens: Long,
+  cacheWriteTokens: Long,
+  totalTokens: Long,
+  rounds: Int
+)
+
+object SessionUsageSummary:
+  given Encoder[SessionUsageSummary] = deriveEncoder
+  given Decoder[SessionUsageSummary] = deriveDecoder
+
 /**
  * File-based append-only store for LlmUsageRecord.
  *
@@ -140,6 +155,8 @@ class UsageRecordStore(baseDir: os.Path):
    * point for future per-agent activity features.
    */
   private val lastSeen = new java.util.concurrent.ConcurrentHashMap[String, Long]()
+  private val sessionCache = new java.util.concurrent.ConcurrentHashMap[String, SessionUsageSummary]()
+  private val sessionWatermark = new AtomicLong(0L)
 
   private def logPath: os.Path = baseDir / "usage-records.jsonl"
 
@@ -205,6 +222,67 @@ class UsageRecordStore(baseDir: os.Path):
         .lines(logPath)
         .flatMap(line => decode[LlmUsageRecord](line).toOption)
         .toList
+  }
+
+  /**
+   * Incremental per-session token usage + latest model summary.
+   * Scans only bytes appended after `sessionWatermark`; resets cleanly if the
+   * ledger is absent or truncated.
+   */
+  def sessionUsage(sessionId: String): IO[Option[SessionUsageSummary]] = readGuard {
+    if sessionId == null || sessionId.trim.isEmpty then None
+    else if !os.exists(logPath) then
+      if sessionWatermark.get() > 0L then
+        sessionCache.clear()
+        sessionWatermark.set(0L)
+      None
+    else
+      val size = sourceSize
+      val start =
+        if size < sessionWatermark.get() then
+          sessionCache.clear()
+          sessionWatermark.set(0L)
+          0L
+        else sessionWatermark.get()
+      if size > start then
+        val (_, consumedEnd) = scanLines(logPath, start, -1L) { (_, _, recOpt) =>
+          recOpt.foreach { r =>
+            r.sessionId.map(_.trim).filter(_.nonEmpty).foreach { sid =>
+              val modelOpt = Option(r.model).map(_.trim).filter(_.nonEmpty)
+              sessionCache.compute(
+                sid,
+                (_, prev) =>
+                  if prev == null then
+                    val in = math.max(0L, r.inputTokens.toLong)
+                    val out = math.max(0L, r.outputTokens.toLong)
+                    SessionUsageSummary(
+                      model = modelOpt,
+                      inputTokens = in,
+                      outputTokens = out,
+                      cacheReadTokens = math.max(0L, r.cacheReadTokens.toLong),
+                      cacheWriteTokens = math.max(0L, r.cacheWriteTokens.toLong),
+                      totalTokens = in + out,
+                      rounds = 1
+                    )
+                  else
+                    val in = prev.inputTokens + math.max(0L, r.inputTokens.toLong)
+                    val out = prev.outputTokens + math.max(0L, r.outputTokens.toLong)
+                    SessionUsageSummary(
+                      model = modelOpt.orElse(prev.model),
+                      inputTokens = in,
+                      outputTokens = out,
+                      cacheReadTokens = prev.cacheReadTokens + math.max(0L, r.cacheReadTokens.toLong),
+                      cacheWriteTokens = prev.cacheWriteTokens + math.max(0L, r.cacheWriteTokens.toLong),
+                      totalTokens = in + out,
+                      rounds = prev.rounds + 1
+                    )
+              )
+            }
+          }
+        }
+        sessionWatermark.set(consumedEnd)
+      end if
+      Option(sessionCache.get(sessionId))
   }
 
   /**
