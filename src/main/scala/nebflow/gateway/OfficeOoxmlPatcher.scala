@@ -267,7 +267,10 @@ private[gateway] object OfficeOoxmlPatcher:
           grouped.foreach { case (sheetIdx, sheetEdits) =>
             val targetPath = sheetMap.getOrElse(sheetIdx, s"xl/worksheets/sheet${sheetIdx + 1}.xml")
             val sheetBytes = entries
-              .getOrElse(targetPath, throw new IllegalArgumentException(s"Sheet index $sheetIdx ($targetPath) not found"))
+              .getOrElse(
+                targetPath,
+                throw new IllegalArgumentException(s"Sheet index $sheetIdx ($targetPath) not found")
+              )
             val doc = parseXml(sheetBytes)
             val sheetData = firstElementByLocal(doc.getDocumentElement, "sheetData")
               .getOrElse(throw new IllegalStateException(s"Missing sheetData in $targetPath"))

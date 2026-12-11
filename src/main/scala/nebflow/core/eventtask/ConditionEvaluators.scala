@@ -121,7 +121,9 @@ object GitTipChangeEvaluator extends TaskConditionEvaluator:
             IO.pure(ConditionOutcome(ConditionVerdict.Unmet, Some(prev)))
           case Some(prev) =>
             logger.info(s"git-tip sentinel fired for task $taskId: ${prev.take(12)} -> ${tip.take(12)}")
-            IO.pure(ConditionOutcome(ConditionVerdict.Met, Some(tip), Some(s"$branch: ${prev.take(12)} -> ${tip.take(12)}")))
+            IO.pure(
+              ConditionOutcome(ConditionVerdict.Met, Some(tip), Some(s"$branch: ${prev.take(12)} -> ${tip.take(12)}"))
+            )
       case Left(err) =>
         logger
           .warn(s"git-tip probe failed — treated as unmet: $err")

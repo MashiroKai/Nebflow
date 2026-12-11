@@ -72,7 +72,8 @@ private[gateway] object CanvasNotesRoutes:
               else
                 val colorOpt = c.downField("color").as[Option[String]].toOption.flatten
                 val noteOpt =
-                  if c.downField("note").succeeded then Some(c.downField("note").as[Option[String]].toOption.flatten.getOrElse(""))
+                  if c.downField("note").succeeded then
+                    Some(c.downField("note").as[Option[String]].toOption.flatten.getOrElse(""))
                   else None
                 IO.blocking(CanvasNotesStore.update(rawPath, id, colorOpt, noteOpt)).flatMap {
                   case Left(err) => mapError(err)

@@ -125,8 +125,7 @@ object CanvasNotesStore:
       val segments = trimmed.split("[/\\\\]")
       if segments.exists(seg => seg == ".." || seg == ".") then
         Left(StoreError.InvalidPath("path traversal segments are not allowed"))
-      else if !isAcceptedAbsolutePath(trimmed) then
-        Left(StoreError.InvalidPath("path must be an absolute path"))
+      else if !isAcceptedAbsolutePath(trimmed) then Left(StoreError.InvalidPath("path must be an absolute path"))
       else if segments.exists(seg => CredentialSegmentPattern.matches(seg)) then
         Left(StoreError.ForbiddenPath("credential path is forbidden"))
       else Right(trimmed)
@@ -142,7 +141,9 @@ object CanvasNotesStore:
   private def readNotesUnlocked(file: os.Path): Vector[CanvasNote] =
     if !os.isFile(file) then Vector.empty
     else
-      io.circe.parser.parse(os.read(file)).toOption
+      io.circe.parser
+        .parse(os.read(file))
+        .toOption
         .flatMap(_.hcursor.downField("notes").as[Vector[CanvasNote]].toOption)
         .getOrElse(Vector.empty)
 
@@ -219,9 +220,13 @@ object CanvasNotesStore:
       validColorOpt <- colorOpt match
         case Some(c) =>
           val norm = c.trim.toLowerCase
-          Either.cond(ValidColors.contains(norm), Some(norm), StoreError.InvalidColor(s"unsupported highlight color: $c"))
+          Either.cond(
+            ValidColors.contains(norm),
+            Some(norm),
+            StoreError.InvalidColor(s"unsupported highlight color: $c")
+          )
         case None => Right(None)
-      res <- {
+      res <-
         val key = docKeyFor(cleanPath)
         val file = sidecarFile(key)
         val lock = lockFor(key)
@@ -246,7 +251,6 @@ object CanvasNotesStore:
               writeNotesUnlocked(file, cleanPath, updated)
               Right((next, updated))
         finally lock.unlock()
-      }
     yield res
 
   def delete(rawPath: String, id: String): Either[StoreError, Vector[CanvasNote]] =
