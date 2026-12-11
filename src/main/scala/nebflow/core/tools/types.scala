@@ -15,13 +15,26 @@ final class ToolExecutionIdentity private[tools] (val agentName: String, val rol
 object ToolExecutionIdentity:
   private val seal = new Object
 
+  /**
+   * 会话层面的执行身份（引擎执行门 2026-12-11 放行批）。角色集合是**会话层面**，
+   * 不是特权等级：`root`（Nebula 主会话，depth 0）/ `temp`（临时会话，depth 0）/
+   * `bot`（用户可见 bot 及 delegate / ask / gitviz 会话，depth 0）/
+   * `subagent`（depth > 0 的子智能体会话，名字无固定值）。
+   *
+   * 身份本身**不授权任何工具**：每个 trusted-identity 工具各自声明认哪些层面
+   * （[[Tool.allowsTempSessionIdentity]] / [[Tool.allowsBotSessionIdentity]] /
+   * [[Tool.allowsSubagentIdentity]]），未声明的工具仍只认 root——subagent 拿到身份
+   * 不等于拿到全部高危工具。
+   */
   private[nebflow] def issue(agentName: String, role: String): ToolExecutionIdentity =
+    val named = agentName.trim.nonEmpty
     val validRoot = agentName == RootAgentIdentity.Name && role == "root"
     val validTemp = agentName == "temp" && role == "temp"
-    val validBot = role == "bot" && agentName.trim.nonEmpty
+    val validBot = role == "bot" && named
+    val validSubagent = role == "subagent" && named
     require(
-      validRoot || validTemp || validBot,
-      "only the Nebula root, bot, or temp session may receive a trusted execution identity"
+      validRoot || validTemp || validBot || validSubagent,
+      "an execution identity is minted only for a session layer: root (Nebula), temp, bot, or subagent"
     )
     new ToolExecutionIdentity(agentName, role, seal)
   private[tools] def isAuthentic(identity: ToolExecutionIdentity): Boolean = identity.seal eq seal
@@ -245,6 +258,23 @@ case class ToolContext(
       depth == 0
 
   /**
+   * **子智能体会话层面**（2026-12-11 放行批 ②）：depth > 0 的子智能体会话在**引擎侧**
+   * 领到的身份，发放单点 = `AgentSessionExecution`（身份名 = 该会话的 effective
+   * agentDef.name，故此处按名字一致复核，与 root 腿同款 fail-closed）。
+   *
+   * 本判据**不**继承任何上层会话的特权：它是独立角色，只有逐名声明
+   * [[Tool.allowsSubagentIdentity]] 的工具才认它——其余 trusted-identity 工具
+   * （生成图 / AskUserQuestion / 桌面六动词等）对 subagent 的保护边界逐字不变。
+   */
+  def isTrustedSubagentExecution: Boolean =
+    hasTrustedExecutionIdentity &&
+      depth > 0 &&
+      (for
+        identity <- executionIdentity
+        defn <- agentDef
+      yield identity.role == "subagent" && identity.agentName == defn.name).getOrElse(false)
+
+  /**
    * 「Nebula 本体根会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.agent.AgentCore.isRootAgent]]
    * （同一份实现的第二个求值面；第一个 = 定义期挑 schema 变体）。**禁**在此
    * 重写 `name=="Nebula" && depth==0`（判红：spec 的静态断言）。
@@ -300,6 +330,33 @@ trait Tool:
 
   /** Whether this trusted-identity tool is also permitted in user-facing bot sessions (`role = "bot"`). */
   def allowsBotSessionIdentity: Boolean = false
+
+  /**
+   * Whether this trusted-identity tool is also permitted in subagent sessions
+   * (`depth > 0`, [[ToolExecutionIdentity]] role `subagent`). Default `false`:
+   * a subagent identity is **not** inherited authority — every high-risk tool
+   * keeps its existing protection boundary unless it opts in here explicitly.
+   */
+  def allowsSubagentIdentity: Boolean = false
+
+  /**
+   * **执行身份准入单点**（工具 × 会话层面，2026-12-11 放行批）：引擎执行门
+   * （`AgentSessionExecution.executeToolInner`）与单测共用同一条判据，禁写第二份。
+   *
+   * 未声明 [[requiresTrustedExecutionIdentity]] 的工具恒准入（默认零变化）。声明了的
+   * 工具：root 会话恒准入；`temp` / `bot` / `subagent` 三个层面**逐角色显式 opt-in**，
+   * 角色之间互不继承（bot 会话里 spawn 出的 subagent 只按 subagent 腿判，不顶替
+   * 上层 bot 的授权）。信封两个轴（身份真实性 + depth）仍由 `isTrusted*Execution`
+   * 各自 fail-closed。
+   */
+  def admitsExecutionIdentity(ctx: ToolContext): Boolean =
+    if !requiresTrustedExecutionIdentity then true
+    else
+      ctx.isTrustedRootExecution ||
+      (allowsTempSessionIdentity && ctx.isTrustedTempExecution) ||
+      (allowsBotSessionIdentity && ctx.isTrustedBotExecution) ||
+      (allowsSubagentIdentity && ctx.isTrustedSubagentExecution)
+
   def summarize(input: JsonObject): String
   def summarizeResult(input: JsonObject, result: String): String
   def maxResultSizeChars: Int = Defaults.DefaultMaxResultSizeChars

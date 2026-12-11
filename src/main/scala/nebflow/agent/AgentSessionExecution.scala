@@ -1720,6 +1720,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
       isTempSession <- BotIdentityResolver.isTempSession(state.sessionId, resources.sessionStore)
+      // 会话形态身份（单点现读一次，授权面与执行身份发放面共用同一份读数——
+      // 禁在两处各判一次，否则同一个 turn 里两份判据可能漂移）。
+      delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId)
+      askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId)
+      askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId)
       allowedTools =
         if effectiveDef.maxTurns.exists(max => state.currentTurnId >= max) then Set.empty[String]
         else
@@ -1733,9 +1738,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
             flowNodeSession = state.flowNodeId.isDefined,
             isDispatcher = state.isDispatcher,
-            delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
-            askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
-            askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
+            delegateSession = delegateSession,
+            askSession = askSession,
+            askGitViz = askGitViz,
             tempSession = isTempSession,
             delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
             sessionId = state.sessionId
@@ -2010,21 +2015,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           val sessions = resources.sessionStore.executionAuthorityRoot
           List(sessions, sessions.getParent.resolve("subagent-tasks"))
         else Nil,
-        executionIdentity =
-          if depth == 0 && effectiveDef.name == nebflow.actor.RootAgentIdentity.Name then
-            Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "root"))
-          else if depth == 0 && effectiveDef.name == BotIdentityResolver.TempSessionAgentName then
-            Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "temp"))
-          else if depth == 0 && (botRecordOpt.isDefined || state.isDispatcher || isUserFacingStandaloneBot(
-              effectiveDef,
-              depth,
-              state.isFlowNode,
-              nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
-              nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
-              nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId)
-            ))
-          then Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "bot"))
-          else None,
+        // 执行身份（2026-12-11 放行批）：角色抉择单点 = `toolExecutionIdentityRole`——
+        // 会话层面全放行（temp / bot（含 ask / gitviz / 分发器）/ depth>0 的 subagent），
+        // 授权仍在工具侧逐角色 opt-in。无层面命中 ⇒ None（fail-closed）。
+        executionIdentity = toolExecutionIdentityRole(
+          effectiveDef.name,
+          depth,
+          isTempSession,
+          botRecordOpt.isDefined,
+          state.isDispatcher,
+          isUserFacingStandaloneBot(
+            effectiveDef,
+            depth,
+            state.isFlowNode,
+            delegateSession,
+            askSession,
+            askGitViz
+          ),
+          askSession,
+          askGitViz,
+          delegateSession
+        ).map(role => nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, role)),
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools),
         botId = botRecordOpt.map(_.id)
@@ -3482,11 +3493,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   private def executeToolInner(call: ToolCall, ctx: ToolContext): IO[ToolExecResult] =
     ToolRegistry.lookupTool(call.name) match
-      case Some(tool)
-          if tool.requiresTrustedExecutionIdentity &&
-            !(ctx.isTrustedRootExecution ||
-              (tool.allowsTempSessionIdentity && ctx.isTrustedTempExecution) ||
-              (tool.allowsBotSessionIdentity && ctx.isTrustedBotExecution)) =>
+      // 身份准入单点 = `Tool.admitsExecutionIdentity`（工具 × 会话层面；本处不再
+      // 复制判据）：root 恒准入，temp / bot / subagent 逐角色 opt-in。
+      case Some(tool) if !tool.admitsExecutionIdentity(ctx) =>
         IO.pure(
           ToolExecResult(
             s"Tool ${tool.name} requires a trusted execution identity; access denied.",
@@ -4167,8 +4176,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
     val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
     val baseResult =
-      if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
-      else if askSession then nebflow.core.ask.AskSessions.AllowedTools
+      // 九动词全会话层面放行批（2026-12-11）：Canvas Ask / GitViz 的**封闭工具面**照旧，
+      // 只并入挂载态引擎授权（`pluginEngineGrant`）——未挂载 ⇒ 空集 ⇒ 逐字节零变化；
+      // 挂了 browser-use 才有九动词名字可调（否则身份门放行了也没有名字送达）。
+      if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools ++ pluginEngineGrant
+      else if askSession then nebflow.core.ask.AskSessions.AllowedTools ++ pluginEngineGrant
       else if tempSession then
         val ledgerServerIds = nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
         val ledgerMcpTools =
@@ -4191,6 +4203,38 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 
   end buildAllowedToolSet
+
+  /**
+   * **执行身份角色抉择单点**（2026-12-11 作者令 ①②；纯函数，发放点与单测共用）。
+   *
+   * 会话层面 → 身份角色（[[nebflow.core.tools.ToolExecutionIdentity.issue]] 的合法域）：
+   *   - `root`：Nebula 主会话（depth 0）；
+   *   - `temp`：临时会话（depth 0，sessionKind = temp / 名字 = temp）；
+   *   - `bot`：用户可见会话层面（depth 0：bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate 会话）；
+   *   - `subagent`：depth > 0 的一切子会话（delegate / subagent / blocking subagent / 邮件唤醒 agent ——
+   *     delegate 的 `childDepth = parentDepth + 1 ≥ 1`，故 delegate 恒走本腿）。
+   *
+   * 角色**本身不授权**：它只是执行身份的分类，工具各自 opt-in 认哪些层面
+   * （`Tool.allowsTempSessionIdentity` / `allowsBotSessionIdentity` / `allowsSubagentIdentity`）。
+   * 无任一层面命中 ⇒ None（该会话的工具调用拿不到执行身份，trusted-identity 工具对它 fail-closed）。
+   */
+  private[agent] def toolExecutionIdentityRole(
+    agentName: String,
+    depth: Int,
+    tempSession: Boolean,
+    botRecordPresent: Boolean,
+    dispatcher: Boolean,
+    userFacingBot: Boolean,
+    askSession: Boolean,
+    askGitViz: Boolean,
+    delegateSession: Boolean
+  ): Option[String] =
+    if depth == 0 && agentName == nebflow.actor.RootAgentIdentity.Name then Some("root")
+    else if depth == 0 && (tempSession || agentName == BotIdentityResolver.TempSessionAgentName) then Some("temp")
+    else if depth == 0 && (botRecordPresent || dispatcher || userFacingBot || askSession || askGitViz || delegateSession)
+    then Some("bot")
+    else if depth > 0 then Some("subagent")
+    else None
 
   private[agent] def isUserFacingStandaloneBot(
     agentDef: AgentDef,

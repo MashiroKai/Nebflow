@@ -17,7 +17,12 @@ import java.nio.file.{Files, Paths}
  * 默认工具面」）：九动词**不在** builtins 与 RootExclusiveTools；由 seed 插件 browser-use 的
  * `org.nebflow/engine-tools` 声明经 PluginMcpManager 前缀来源（`plugin_browser-use_engine`）
  * 挂载进会话——授权 = 项目派发挂载该插件。工具实现与 BrowserSessions 基座仍在引擎内。
- * 工具内侧守卫 BrowserPolicy.callerAllowed 只留身份基本校验（挂载即授权；凭据红线在 fill）。
+ *
+ * 会话层面（2026-12-11 作者令 ①」九动词放行所有会话层面」）：执行身份门对 temp / bot
+ * （含 delegate / ask / gitviz）与 subagent（depth > 0）逐角色放行——浏览器动作是
+ * 「挂载即授权」的能力面，不该被会话形态卡死。第九动词侧的身份基本校验只剩「是不是
+ * 引擎会话」（非空 sessionId，见 [[BrowserPolicy.callerAllowed]]），不再有「是否 Nebula
+ * 根」的特权腿（③）。凭据红线不在此处——见 fill。
  *
  * 凭据红线：fill 拒绝 password 字段与 `secret:` 保留语法；回执不回显输入值；错误文案不含页面内容。
  * ═══════════════════════════════════════════════════════════════════════════ */
@@ -25,8 +30,16 @@ import java.nio.file.{Files, Paths}
 /** 九动词共用基座：身份闸 → 会话名校验 → 阻塞执行 → 错误收口为 ToolError。 */
 abstract class BrowserVerbTool extends Tool:
 
-  /** 引擎身份证明（executionIdentity）才能调用，REST 直调不可达。 */
+  /**
+   * 引擎身份证明（executionIdentity）才能调用，REST 直调不可达；会话层面不与
+   * 「是否 Nebula 根」绑定——temp / bot（delegate / ask / gitviz）/ subagent 全部
+   * 放行（后台被拒的 `Tool browser_state requires a trusted execution identity`
+   * 即本门，2026-12-11 作者令）。
+   */
   override def requiresTrustedExecutionIdentity: Boolean = true
+  override def allowsTempSessionIdentity: Boolean = true
+  override def allowsBotSessionIdentity: Boolean = true
+  override def allowsSubagentIdentity: Boolean = true
 
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 160 then result.take(157) + "..." else result
@@ -54,7 +67,7 @@ abstract class BrowserVerbTool extends Tool:
 
   protected def guarded(input: JsonObject, ctx: ToolContext)(body: String => String): IO[Either[ToolError, String]] =
     val session = sessionOf(input)
-    if !BrowserPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId) then
+    if !BrowserPolicy.callerAllowed(ctx.sessionId) then
       IO.pure(
         Left(
           ToolError(

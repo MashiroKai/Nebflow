@@ -271,12 +271,14 @@ class BrowserVerbsSpec extends CatsEffectSuite:
     assertEquals(BrowserPolicy.parseRef("e1 "), None)
   }
 
-  test("身份基本校验（插件分发裁定）：Nebula 根或带会话身份即过；匿名直调 fail-closed") {
-    assert(BrowserPolicy.callerAllowed(isNebulaRoot = true, sessionId = None))
-    assert(BrowserPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("delegate-abc")))
-    assert(BrowserPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("node-7")))
-    assert(!BrowserPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("   ")))
-    assert(!BrowserPolicy.callerAllowed(isNebulaRoot = false, sessionId = None))
+  test("身份基本校验（插件分发裁定）：带会话身份的引擎会话即过；匿名直调 fail-closed") {
+    // 判据域收口（2026-12-11 ③）：不再有「是否 Nebula 根」特权腿——本判据只问
+    // 「有没有引擎会话身份」，会话层面（root / temp / bot / subagent）一视同仁。
+    assert(BrowserPolicy.callerAllowed(Some("delegate-abc")))
+    assert(BrowserPolicy.callerAllowed(Some("node-7")))
+    assert(BrowserPolicy.callerAllowed(Some("temp-1a2b")))
+    assert(!BrowserPolicy.callerAllowed(Some("   ")))
+    assert(!BrowserPolicy.callerAllowed(None))
   }
 
   test("URL 脱敏：查询串整段替换，无查询串原样") {
@@ -455,7 +457,7 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   }
 
   test("授权（纵深）：挂载态授予的九动词对非引擎身份守卫仍只留身份基本校验（匿名拒）") {
-    assert(!BrowserPolicy.callerAllowed(isNebulaRoot = false, sessionId = None))
+    assert(!BrowserPolicy.callerAllowed(None))
   }
 
   // ══════════ 5. 调用面 fail-closed ══════════
@@ -467,7 +469,7 @@ class BrowserVerbsSpec extends CatsEffectSuite:
       agentDef = agentName.map(n => AgentDef(name = n, description = "", tools = Nil))
     )
 
-  test("调用面：匿名直调（无会话身份且非 Nebula 根）→ BROWSER_FORBIDDEN，不触碰浏览器") {
+  test("调用面：匿名直调（无会话身份）→ BROWSER_FORBIDDEN，不触碰浏览器") {
     BrowserClickTool.call(JsonObject("ref" -> "e1".asJson), ctxOf(Some("general"), None)).map { res =>
       assert(res.isLeft)
       assert(res.left.toOption.get.message.contains("BROWSER_FORBIDDEN"))
@@ -475,10 +477,12 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   }
 
   test("调用面：会话名非法 → 显式拒绝（路径字符不得进入注册表文件名）") {
-    BrowserStateTool.call(JsonObject("session" -> "../x".asJson), ctxOf(Some("Nebula"), None)).map { res =>
-      assert(res.isLeft)
-      assert(res.left.toOption.get.message.contains("invalid session name"))
-    }
+    BrowserStateTool
+      .call(JsonObject("session" -> "../x".asJson), ctxOf(Some("Nebula"), Some("root-session-1")))
+      .map { res =>
+        assert(res.isLeft)
+        assert(res.left.toOption.get.message.contains("invalid session name"))
+      }
   }
 
   test("凭据守卫先于会话查找：fill 输入不存在的 secret 引用即刻统一拒绝，不回显、不尝试连接浏览器") {
@@ -486,7 +490,7 @@ class BrowserVerbsSpec extends CatsEffectSuite:
     BrowserFillTool
       .call(
         JsonObject("ref" -> "e1".asJson, "text" -> "secret:cubu-no-such-secret-xyz".asJson),
-        ctxOf(Some("Nebula"), None)
+        ctxOf(Some("Nebula"), Some("root-session-1"))
       )
       .map { res =>
         assert(res.isLeft)

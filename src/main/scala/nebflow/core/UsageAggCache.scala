@@ -137,8 +137,7 @@ object UsageAggCache:
     else
       val lower = s.toLowerCase
       if AuxiliarySiteIds.contains(lower) then Some(lower)
-      else if lower.startsWith("delegate-card:") then
-        Some(nebflow.llm.kernel.KernelCallSites.DelegateCardDigest.id)
+      else if lower.startsWith("delegate-card:") then Some(nebflow.llm.kernel.KernelCallSites.DelegateCardDigest.id)
       else None
 
   private def classifyAgentOrSessionToken(raw: String): Option[String] =
