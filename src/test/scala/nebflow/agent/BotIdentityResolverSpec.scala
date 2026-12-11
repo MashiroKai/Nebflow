@@ -123,6 +123,11 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(tempPrompt.contains("non-modification tasks"))
     assert(tempPrompt.contains("#<project>"))
     assert(!tempPrompt.contains("prioritize handing it off"))
+    assert(tempPrompt.contains("uicard"))
+    assert(tempPrompt.contains("mermaid"))
+    assert(tempPrompt.contains("Markdown tables"))
+    assert(tempPrompt.contains("plain, simple"))
+    assert(tempPrompt.contains("说人话"))
   }
 
   test("buildBotAllowedToolSet includes GenerateImage when imagegenEnabled=true and omits it when false") {

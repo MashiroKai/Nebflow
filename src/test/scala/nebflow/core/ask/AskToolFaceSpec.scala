@@ -82,6 +82,39 @@ final class AskToolFaceSpec extends munit.FunSuite:
     assert(prompt.contains("转交是可选的"))
   }
 
+  test("F6 Canvas Ask and Ask prompts require default plain visual output") {
+    val canvasPrompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "context")
+    assert(canvasPrompt.contains("uicard"))
+    assert(canvasPrompt.contains("mermaid"))
+    assert(canvasPrompt.contains("Markdown 表格"))
+    assert(canvasPrompt.contains("朴实"))
+    assert(canvasPrompt.contains("说人话"))
+
+    val gitVizPrompt = AskGitVizPrompt.build(
+      AskBinding(
+        id = "ask-gitviz-test",
+        file = "/repo/stand",
+        fileName = "stand",
+        createdAt = 1L,
+        mainSessionId = "main",
+        kind = AskBinding.KindGitViz
+      )
+    )
+    assert(gitVizPrompt.contains("uicard"))
+    assert(gitVizPrompt.contains("mermaid"))
+    assert(gitVizPrompt.contains("Markdown 表格"))
+    assert(gitVizPrompt.contains("朴实"))
+    assert(gitVizPrompt.contains("说人话"))
+
+    val askMsg = AskService.buildAskReminder("这段话是什么意思？")
+    val askText = askMsg.content.left.getOrElse("")
+    assert(askText.contains("uicard"))
+    assert(askText.contains("mermaid"))
+    assert(askText.contains("Markdown tables"))
+    assert(askText.contains("plain, simple"))
+    assert(askText.contains("说人话"))
+  }
+
   /* Superseded historical prompt assertions retained for provenance:
   test("F5 Ask prompt derives the tool list from the registry and states both hard constraints") {
     val prompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "context")

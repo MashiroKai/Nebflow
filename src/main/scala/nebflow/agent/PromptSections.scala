@@ -373,6 +373,7 @@ object PromptSections:
       |    1. The user **explicitly requests** handing off to a Bot or mentions `@<Bot>` to take over; OR
       |    2. The task requires **modifying code/files, executing implementation and test delivery, deploying/releasing, long-running background orchestration, or write permissions / exclusive plugins** owned by a project/resident Bot.
       |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
+      |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =
