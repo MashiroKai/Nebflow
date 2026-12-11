@@ -12,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
-const evidenceDir = process.env.CAPTURE_EVIDENCE === '1'
-  ? 'D:/stand/stand/.stand/tmp/desktop-official-site-exit-20261209/evidence'
-  : null;
+const evidenceDir = process.env.EVIDENCE_DIR
+  || (process.env.CAPTURE_EVIDENCE === '1'
+    ? 'D:/stand/stand/.stand/tmp/task-4502-bc32d19f/evidence'
+    : null);
 
 async function boot(page, { mobile = false, dark = false, locale = 'zh-CN', enrollIsolated = false } = {}) {
   await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
@@ -96,48 +97,50 @@ test('desktop logged-in avatar menu offers Open website via officialSite single 
 });
 
 for (const dark of [false, true]) {
-  test(`desktop settings header shows Brand Logo linking to HOME_URL (${dark ? 'dark' : 'light'})`, async ({ page }) => {
+  test(`desktop settings footer shows Stand Logo next to version info linking to HOME_URL and removes header button (${dark ? 'dark' : 'light'})`, async ({ page }) => {
     await boot(page, { mobile: false, dark, locale: 'zh-CN', enrollIsolated: false });
     await page.locator('#settings-btn').click();
     await expect(page.locator('#settings-overlay')).toHaveClass(/on/);
 
-    const brandHome = page.locator('#settings-brand-home');
-    await expect(brandHome).toBeVisible();
-    await expect(brandHome).toHaveAttribute('href', 'https://mystand.space');
-    await expect(brandHome).toHaveAttribute('target', '_blank');
+    // Top-right header button must be removed
+    await expect(page.locator('#settings-brand-home')).toHaveCount(0);
 
-    // Verify no overlap between close button, centered title pill, and right brand logo
+    // Bottom version info area must show clickable Stand Logo linking to HOME_URL
+    const aboutLogo = page.locator('#settings-about-brand-home');
+    await aboutLogo.scrollIntoViewIfNeeded();
+    await expect(aboutLogo).toBeVisible();
+    await expect(aboutLogo).toHaveAttribute('href', 'https://mystand.space');
+    await expect(aboutLogo).toHaveAttribute('target', '_blank');
+    await expect(aboutLogo).toHaveAttribute('rel', /noopener/);
+    await expect(aboutLogo).toHaveAttribute('rel', /noreferrer/);
+
     const boxes = await page.evaluate(() => {
-      const close = document.getElementById('settings-modal-close')?.getBoundingClientRect();
-      const title = document.getElementById('settings-modal-title')?.getBoundingClientRect();
-      const brand = document.getElementById('settings-brand-home')?.getBoundingClientRect();
-      const light = document.querySelector('#settings-brand-home .settings-brand-logo-light');
-      const darkImg = document.querySelector('#settings-brand-home .settings-brand-logo-dark');
+      const link = document.getElementById('settings-about-brand-home');
+      const r = link?.getBoundingClientRect();
+      const light = link?.querySelector('.about-brand-logo-light');
+      const darkImg = link?.querySelector('.about-brand-logo-dark');
       return {
-        close: close ? { left: close.left, right: close.right } : null,
-        title: title ? { left: title.left, right: title.right } : null,
-        brand: brand ? { left: brand.left, right: brand.right, width: brand.width, height: brand.height } : null,
+        link: r ? { width: r.width, height: r.height } : null,
         lightVisible: light ? getComputedStyle(light).display !== 'none' : false,
         darkVisible: darkImg ? getComputedStyle(darkImg).display !== 'none' : false,
       };
     });
-    expect(boxes.close && boxes.title && boxes.brand).toBeTruthy();
-    expect(boxes.close.right).toBeLessThanOrEqual(boxes.title.left);
-    expect(boxes.title.right).toBeLessThanOrEqual(boxes.brand.left);
-    expect(boxes.brand.width).toBeGreaterThanOrEqual(36);
-    expect(boxes.brand.height).toBeGreaterThanOrEqual(36);
+    expect(boxes.link).toBeTruthy();
+    expect(boxes.link.width).toBeGreaterThanOrEqual(20);
+    expect(boxes.link.height).toBeGreaterThanOrEqual(20);
     expect(boxes.lightVisible).toBe(!dark);
     expect(boxes.darkVisible).toBe(dark);
 
     await shot(page, `desktop-settings-brand-${dark ? 'dark' : 'light'}.png`);
   });
 
-  test(`mobile 390x844 settings page has zero overflow and preserves meFace website exit (${dark ? 'dark' : 'light'})`, async ({ page }) => {
+  test(`mobile 390x844 settings page has zero overflow and shows footer Stand Logo (${dark ? 'dark' : 'light'})`, async ({ page }) => {
     await boot(page, { mobile: true, dark, locale: 'zh-CN', enrollIsolated: false });
     await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
     await page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="settings"]').click();
     await expect(page.locator('#settings-content')).toBeVisible();
-    await expect(page.locator('#settings-brand-home')).toBeHidden();
+    await expect(page.locator('#settings-brand-home')).toHaveCount(0);
+    await expect(page.locator('#settings-about-brand-home')).toBeVisible();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);

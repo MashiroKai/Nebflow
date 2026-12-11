@@ -226,41 +226,76 @@ for (const scheme of ['light', 'dark']) {
       await openDocInCanvas(page, '/dev-a/alpha.md');
       await expect(page.locator('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]')).toHaveCount(1);
 
-      // Open profile/device overlay
+      // 1. Open top-left avatar menu: no raw i18n keys, includes device switcher
       await page.locator('#activity-avatar').click();
-      await page.waitForSelector('#settings-profile-overlay:not([hidden])', { timeout: 10000 });
-      await page.waitForSelector('#settings-profile-devices .pd-device-row', { timeout: 10000 });
-
-      const overlay = page.locator('#settings-profile-overlay');
-      await expect(overlay.locator('[data-device-signout]')).toHaveCount(0);
+      const menu = page.locator('.fm-context-menu[role="menu"]');
+      await expect(menu).toBeVisible({ timeout: 10000 });
+      await expect(menu).not.toContainText('activity.openOfficialSite');
+      await expect(menu.getByRole('menuitem', { name: '个人主页' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: '打开官网' })).toBeVisible();
 
       // Current device: dev-a
-      const rowA = overlay.locator('.pd-device-row[data-device-id="dev-a"]');
-      await expect(rowA).toHaveClass(/is-current/);
-      await expect(rowA).toHaveAttribute('aria-current', 'true');
+      const rowA = menu.locator('[data-device-id="dev-a"]');
+      await expect(rowA).toHaveAttribute('data-device-current', '1');
+      await expect(rowA).toHaveAttribute('aria-checked', 'true');
       await expect(rowA).toHaveAttribute('data-device-switchable', '0');
-      await expect(rowA.locator('.pd-device-badge')).toBeVisible();
 
       // Online peer: dev-b
-      const rowB = overlay.locator('.pd-device-row[data-device-id="dev-b"]');
-      await expect(rowB).toHaveClass(/is-switchable/);
+      const rowB = menu.locator('[data-device-id="dev-b"]');
       await expect(rowB).toHaveAttribute('data-device-switchable', '1');
-      await expect(rowB).toHaveAttribute('role', 'button');
 
       // Offline peer: dev-c
-      const rowC = overlay.locator('.pd-device-row[data-device-id="dev-c"]');
-      await expect(rowC).toHaveClass(/is-offline/);
+      const rowC = menu.locator('[data-device-id="dev-c"]');
       await expect(rowC).toHaveAttribute('aria-disabled', 'true');
       await expect(rowC).toHaveAttribute('data-device-switchable', '0');
 
-      // Solid opaque surface & zero bleed-through / clipping on desktop profile modal
+      await saveShot(page, `desktop-avatar-menu-1440-${scheme}.png`);
+
+      // Clicking current device or offline device must NOT switch
+      await rowA.click({ force: true });
+      await expect(menu).toBeVisible();
+      expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
+
+      await rowC.click({ force: true });
+      await expect(menu).toBeVisible();
+      expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
+
+      // 2. Open personal profile modal: device switcher removed, centered hero + settings-style groups
+      await menu.getByRole('menuitem', { name: '个人主页' }).click();
+      await page.waitForSelector('#settings-profile-overlay:not([hidden])', { timeout: 10000 });
+      const overlay = page.locator('#settings-profile-overlay');
+      await expect(overlay.locator('#settings-profile-devices')).toHaveCount(0);
+      await expect(overlay.locator('.pd-device-row')).toHaveCount(0);
+      await expect(overlay.locator('.sp-hero .sp-avatar-frame')).toBeVisible();
+      await expect(overlay.locator('.set-card')).toHaveCount(2);
+      await expect(overlay.locator('#settings-profile-memory .md-doc-toolbar')).toHaveCount(0);
+      const sourceFab = overlay.locator('#sp-memory-source-fab');
+      const saveFab = overlay.locator('#sp-memory-save-fab');
+      await expect(sourceFab).toBeVisible();
+      await expect(saveFab).toBeVisible();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'false');
+      await sourceFab.click();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'true');
+      await sourceFab.click();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'false');
+
+      // Solid opaque surface, centered header title + left close button, & centered hero alignment
       const modalSurface = await page.evaluate(() => {
         const ov = document.getElementById('settings-profile-overlay');
         const box = ov?.querySelector('.settings-profile-modal');
-        if (!ov || !box) return null;
+        const head = ov?.querySelector('.sp-modal-head');
+        const closeBtn = ov?.querySelector('#settings-profile-close');
+        const titleEl = ov?.querySelector('.sp-modal-title');
+        const hero = ov?.querySelector('.sp-hero');
+        const av = ov?.querySelector('.sp-avatar-frame');
+        if (!ov || !box || !head || !closeBtn || !titleEl || !hero || !av) return null;
         const ovCs = getComputedStyle(ov);
         const boxCs = getComputedStyle(box);
         const r = box.getBoundingClientRect();
+        const cr = closeBtn.getBoundingClientRect();
+        const tr = titleEl.getBoundingClientRect();
+        const hr = hero.getBoundingClientRect();
+        const ar = av.getBoundingClientRect();
         const hitCenter = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         const hitBottom = document.elementFromPoint(r.left + r.width / 2, r.bottom - 8);
         return {
@@ -268,9 +303,11 @@ for (const scheme of ['light', 'dark']) {
           ovZ: Number(ovCs.zIndex),
           bg: boxCs.backgroundColor,
           backdrop: boxCs.backdropFilter,
-          padBottom: parseFloat(boxCs.paddingBottom),
           centerInsideModal: !!hitCenter && box.contains(hitCenter),
           bottomInsideModal: !!hitBottom && box.contains(hitBottom),
+          heroAvatarOffset: Math.abs((ar.left + ar.width / 2) - (hr.left + hr.width / 2)),
+          closeLeftOfTitle: cr.right <= tr.left,
+          titleCenterOffset: Math.abs((tr.left + tr.width / 2) - (r.left + r.width / 2)),
         };
       });
       expect(modalSurface).not.toBeNull();
@@ -278,33 +315,30 @@ for (const scheme of ['light', 'dark']) {
       expect(modalSurface.ovZ).toBeGreaterThanOrEqual(10020);
       expect(modalSurface.bg).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
       expect(modalSurface.backdrop).toBe('none');
-      expect(modalSurface.padBottom).toBeGreaterThanOrEqual(16);
       expect(modalSurface.centerInsideModal).toBe(true);
       expect(modalSurface.bottomInsideModal).toBe(true);
+      expect(modalSurface.heroAvatarOffset).toBeLessThanOrEqual(2);
+      expect(modalSurface.closeLeftOfTitle).toBe(true);
+      expect(modalSurface.titleCenterOffset).toBeLessThanOrEqual(2);
 
-      await saveShot(page, `desktop-1440-${scheme}.png`);
-
-      // Clicking current device or offline device must NOT switch or close overlay
-      await rowA.click();
-      await expect(overlay).toBeVisible();
-      expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
-
-      await rowC.click();
-      await expect(overlay).toBeVisible();
-      expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
-
-      // Click online peer dev-b -> switches to dev-b, closes overlay, updates ?device=dev-b, isolates Canvas
-      await rowB.click();
+      await saveShot(page, `desktop-profile-1440-${scheme}.png`);
+      await page.locator('#settings-profile-close').click();
       await expect(overlay).toBeHidden();
+
+      // 3. Re-open avatar menu and click online peer dev-b -> switches to dev-b, updates ?device=dev-b, isolates Canvas
+      await page.locator('#activity-avatar').click();
+      await expect(menu).toBeVisible();
+      await menu.locator('[data-device-id="dev-b"]').click();
+      await expect(menu).toHaveCount(0);
       await page.waitForFunction(() => new URL(window.location.href).searchParams.get('device') === 'dev-b', null, { timeout: 10000 });
       await page.waitForFunction(() => !document.querySelector('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]'), null, { timeout: 10000 });
       await expect.poll(() => state.wsDevices).toContain('dev-b');
 
-      // Re-open overlay: dev-b is now current, dev-a is switchable
+      // Re-open avatar menu: dev-b is now current, dev-a is switchable
       await page.locator('#activity-avatar').click();
-      await page.waitForSelector('#settings-profile-overlay:not([hidden])', { timeout: 10000 });
-      await expect(overlay.locator('.pd-device-row[data-device-id="dev-b"]')).toHaveClass(/is-current/);
-      await expect(overlay.locator('.pd-device-row[data-device-id="dev-a"]')).toHaveClass(/is-switchable/);
+      await expect(menu).toBeVisible();
+      await expect(menu.locator('[data-device-id="dev-b"]')).toHaveAttribute('data-device-current', '1');
+      await expect(menu.locator('[data-device-id="dev-a"]')).toHaveAttribute('data-device-switchable', '1');
 
       expect(errors).toEqual([]);
       await context.close();
@@ -316,7 +350,7 @@ for (const scheme of ['light', 'dark']) {
   test.describe(`settings device switcher mobile 390x844 (${scheme})`, () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: scheme });
 
-    test(`zero horizontal overflow, collapses settings page cleanly on switch, and isolates Canvas (${scheme})`, async ({ browser }) => {
+    test(`zero horizontal overflow, workbench device switch sheet switches cleanly, and isolates Canvas (${scheme})`, async ({ browser }) => {
       const state = makeBackendState();
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: scheme });
       const { page, errors } = await setupConsolePage(context, state);
@@ -325,71 +359,49 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
       await openDocInCanvas(page, '/dev-a/alpha.md');
 
-      // Navigate to workbench -> me page
+      // 1. Navigate to workbench -> me page: verify device list is removed from me page
       await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
       await page.locator('.mobile-page[data-page="workbench"] .mf-me-entry').click();
       await page.waitForFunction(() => document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 15000 });
-      await page.waitForSelector('.mobile-page[data-page="me"] .pd-device-row', { timeout: 10000 });
-
       const mePage = page.locator('.mobile-page[data-page="me"]');
-      await expect(mePage.locator('[data-device-signout]')).toHaveCount(0);
+      await expect(mePage.locator('.pd-device-row')).toHaveCount(0);
+      await saveShot(page, `mobile-me-390-${scheme}.png`);
+      await page.locator('.mobile-page[data-page="me"] .mobile-back-btn').click();
+
+      // 2. In workbench, tap "切换设备控制台" row -> opens mobile device switch sheet
+      const switchRow = page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="device-switch"]');
+      await expect(switchRow).toBeVisible();
+      await saveShot(page, `mobile-workbench-390-${scheme}.png`);
+      await switchRow.tap();
+
+      const sheet = page.locator('#mobile-device-switch-overlay');
+      await expect(sheet).toBeVisible({ timeout: 10000 });
+      await page.waitForSelector('#mobile-device-switch-overlay .pd-device-row', { timeout: 10000 });
 
       // Zero horizontal overflow at 390px
       const overflow = await page.evaluate(() => {
         const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-        const body = document.querySelector('.mobile-page[data-page="me"] .mobile-page-body');
-        const bodyOverflow = body ? body.scrollWidth - body.clientWidth : 0;
-        return { docOverflow, bodyOverflow };
+        return { docOverflow };
       });
       expect(overflow.docOverflow).toBeLessThanOrEqual(0);
-      expect(overflow.bodyOverflow).toBeLessThanOrEqual(0);
 
-      const rowB = mePage.locator('.pd-device-row[data-device-id="dev-b"]');
-      const rowC = mePage.locator('.pd-device-row[data-device-id="dev-c"]');
-      await rowB.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(200);
+      const rowB = sheet.locator('.pd-device-row[data-device-id="dev-b"]');
+      const rowC = sheet.locator('.pd-device-row[data-device-id="dev-c"]');
+      await expect(sheet.locator('.pd-device-row[data-device-id="dev-a"]')).toHaveAttribute('data-device-current', '1');
+      await expect(rowB).toHaveAttribute('data-device-switchable', '1');
+      await expect(rowC).toHaveAttribute('aria-disabled', 'true');
 
-      // Mobile me page must be solid opaque, top-layered, with zero FAB bleed-through/overlap on devices/headings
-      const mobileLayerCheck = await page.evaluate(() => {
-        const me = document.querySelector('.mobile-page[data-page="me"]');
-        const body = me?.querySelector('.mobile-page-body');
-        if (!me || !body) return null;
-        const meCs = getComputedStyle(me);
-        const bodyCs = getComputedStyle(body);
-        const srcFab = me.querySelector('#me-memory-source-fab');
-        const saveFab = me.querySelector('#me-memory-save-fab');
-        const labels = [...me.querySelectorAll('.mf-hub-label')];
-        const memLabel = labels.find((el) => el.textContent?.includes('个人资料与记忆'));
-        const lr = memLabel ? memLabel.getBoundingClientRect() : null;
-        const hitLabel = lr ? document.elementFromPoint(lr.left + 20, lr.top + lr.height / 2) : null;
-        return {
-          bg: meCs.backgroundColor,
-          z: Number(meCs.zIndex),
-          padBottom: parseFloat(bodyCs.paddingBottom),
-          srcFabPointer: srcFab ? getComputedStyle(srcFab).pointerEvents : 'none',
-          saveFabPointer: saveFab ? getComputedStyle(saveFab).pointerEvents : 'none',
-          memLabelHitSelf: !memLabel || (!!hitLabel && (hitLabel === memLabel || memLabel.contains(hitLabel))),
-        };
-      });
-      expect(mobileLayerCheck).not.toBeNull();
-      expect(mobileLayerCheck.bg).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
-      expect(mobileLayerCheck.z).toBeGreaterThanOrEqual(2);
-      expect(mobileLayerCheck.padBottom).toBeGreaterThanOrEqual(150);
-      expect(mobileLayerCheck.srcFabPointer).toBe('none');
-      expect(mobileLayerCheck.saveFabPointer).toBe('none');
-      expect(mobileLayerCheck.memLabelHitSelf).toBe(true);
+      await saveShot(page, `mobile-device-switch-390-${scheme}.png`);
 
-      await saveShot(page, `mobile-390-${scheme}.png`);
-
-      // Tapping offline device keeps me page open and stays on dev-a
+      // Tapping offline device keeps sheet open and stays on dev-a
       await rowC.tap();
       await page.waitForTimeout(150);
-      await expect(mePage).toHaveClass(/live/);
+      await expect(sheet).toBeVisible();
       expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
 
-      // Tapping online peer dev-b collapses me page and enters target device console
+      // Tapping online peer dev-b closes sheet and enters target device console
       await rowB.tap();
-      await page.waitForFunction(() => !document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 10000 });
+      await expect(sheet).toBeHidden({ timeout: 10000 });
       await page.waitForFunction(() => new URL(window.location.href).searchParams.get('device') === 'dev-b', null, { timeout: 10000 });
       await page.waitForFunction(() => !document.querySelector('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]'), null, { timeout: 10000 });
       await expect.poll(() => state.wsDevices).toContain('dev-b');

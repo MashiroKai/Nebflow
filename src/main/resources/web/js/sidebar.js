@@ -173,7 +173,6 @@ export function openSettingsPanel(opts = {}) {
   const expandProviders = !!(opts && opts.expandProviders);
   const expandModels = !!(opts && opts.expandModels);
   window.__settingsDisclosure = { providers: expandProviders, models: expandModels };
-  syncSettingsBrandHome();
   ov?.classList.add('on');
   // B4：设置面板入层栈（本壳有 6 个打开入口：活动栏 / 命令面板 / 会话头 / 移动层，
   // 全部汇到本函数 ⇒ 单点接线）。Esc 仍由本模块既有 document keydown 收口。
@@ -280,26 +279,10 @@ export function switchToSession(sessionId) {
   if (typeof state.onPlanSessionChange === 'function') state.onPlanSessionChange(sessionId);
 }
 
-function syncSettingsBrandHome() {
-  const brandHome = document.getElementById('settings-brand-home');
-  if (!(brandHome instanceof HTMLAnchorElement)) return;
-  brandHome.href = getHomeUrl() || HOME_URL;
-  const label = `${brand.productName} · ${t('activity.openOfficialSite')}`;
-  brandHome.title = label;
-  brandHome.setAttribute('aria-label', label);
-  const lightImg = brandHome.querySelector('.settings-brand-logo-light');
-  if (lightImg instanceof HTMLImageElement && brand.logoUrl) lightImg.src = brand.logoUrl;
-  const darkImg = brandHome.querySelector('.settings-brand-logo-dark');
-  if (darkImg instanceof HTMLImageElement && (brand.logoDarkUrl || brand.logoUrl)) {
-    darkImg.src = brand.logoDarkUrl || brand.logoUrl || '';
-  }
-}
-
 export function initNavTabs() {
   // Settings lives in a centered modal (opened from the Activity Bar via
   // openSettingsPanel). Wire its close affordances here.
   const overlay = document.getElementById('settings-overlay');
-  syncSettingsBrandHome();
   document.getElementById('settings-modal-close')?.addEventListener('click', closeSettingsPanel);
   overlay?.addEventListener('click', (e) => {
     if (e.target === overlay) closeSettingsPanel();
@@ -1082,7 +1065,13 @@ export function renderSettings() {
          + 词面），与 .set-row 的「左标题右读数」同格。 -->
     ${setCard({ body: `
       <div class="about-info">
-        <div class="about-version">${brand.productName} ${escapeHtml(cleanVersion(state.serverVersion) || '...')}</div>
+        <div class="about-version-row">
+          <a id="settings-about-brand-home" class="about-brand-logo-link" href="${escapeHtml(getHomeUrl() || HOME_URL)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(`${brand.productName} · ${t('activity.openOfficialSite')}`)}" aria-label="${escapeHtml(`${brand.productName} · ${t('activity.openOfficialSite')}`)}">
+            <img class="about-brand-logo about-brand-logo-light" src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.productName)}">
+            <img class="about-brand-logo about-brand-logo-dark" src="${escapeHtml(brand.logoDarkUrl || brand.logoUrl)}" alt="${escapeHtml(brand.productName)}">
+          </a>
+          <div class="about-version">${brand.productName} ${escapeHtml(cleanVersion(state.serverVersion) || '...')}</div>
+        </div>
         <div class="about-conn">
           <span class="about-conn-label">${t('settings.connection')}</span>
           <span class="about-conn-value">${state.connected

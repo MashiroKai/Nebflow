@@ -3240,6 +3240,7 @@ export default {
   // 登录态的两条 activity bar 悬停文案（2026-09-16 登录入口批）：renderAvatar
   // 此前把它们写成中文字面量，会把 i18n 的 activity.login 覆盖掉。
   'activity.profile': '个人主页',
+  'activity.openOfficialSite': '打开官网',
   'activity.pairing': '配对中…',
   'activity.usage': '用量看板',
   'activity.agents': '智能体',
@@ -3935,7 +3936,13 @@ export default {
   'schedCard.errGeneric': '写入失败，改动未保存',
   // ── profile-multidevice 批（单页资料 / 只读身份 / 设备清单含逐设备退出）──
   'profile.deviceSection': '设备',
+  'profile.deviceConsole': '切换设备控制台',
   'profile.deviceCurrent': '本机',
+  'profile.deviceSwitch': '切换',
+  'profile.deviceSwitchTo': '切换到 {name}',
+  'profile.deviceUnavailable': '不可用',
+  'settings.profileAccountSection': '账号信息',
+  'settings.profileMemorySection': '个人资料与记忆',
   'profile.deviceSignOut': '退出',
   'profile.deviceSignOutCurrent': '退出本机登录',
   'profile.deviceOnline': '在线',

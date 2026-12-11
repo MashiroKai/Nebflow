@@ -888,55 +888,91 @@
 }
 #settings-profile-overlay[hidden] { display: none; }
 #settings-profile-overlay .settings-profile-modal {
-  width: 520px;
-  max-width: calc(100vw - 32px);
-  max-height: 86vh;
-  overflow-y: auto;
-  padding-bottom: var(--ds-space-5, 20px);
-  background: var(--ds-surface);
+  position: relative;
+  width: 560px;
+  max-width: calc(100vw - 48px);
+  max-height: 85vh;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  --fab-corner-bottom: 16px;
+  --fab-corner-left: 16px;
+  --fab-corner-right: 16px;
+  background: var(--ds-surface-sunken, var(--color-bg));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 #settings-profile-overlay .settings-profile-modal::before {
   display: none;
 }
-.sp-memory-card {
-  margin-top: var(--ds-space-1);
+body:not(.mobile-layer) #settings-profile-overlay .sp-modal-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  margin: 0;
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
 }
-.settings-profile-close {
-  float: right;
+body:not(.mobile-layer) #settings-profile-overlay .sp-modal-head > * {
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: var(--ds-radius-input);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font: inherit;
-  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 140px);
+  padding: 0 var(--ds-space-5, 20px);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title));
+  font-weight: var(--ds-panel-title-fw, 600);
+  line-height: 1;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
-.settings-profile-close:hover {
-  background: transparent;
-  border-color: transparent;
-  color: var(--color-text);
-  transform: scale(1.12);
+#settings-profile-overlay .sp-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--set-panel-pad-y, 16px) var(--set-panel-pad-x, 16px) var(--set-panel-pad-b, 20px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--set-group-gap, 14px);
+  box-sizing: border-box;
 }
-.settings-profile-close:active {
-  background: transparent;
-  border-color: transparent;
-  transform: scale(0.92);
+body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
+  padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  scroll-padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
-.settings-profile-close svg { width: 16px; height: 16px; }
+.sp-memory-card {
+  margin-top: 0;
+  padding: 0 var(--set-card-pad-x, 16px) var(--ds-space-1, 4px);
+}
 .sp-hero {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ds-space-1);
-  padding: 14px var(--ds-space-4) var(--ds-space-block-y);
+  gap: 6px;
+  padding: var(--ds-space-2, 8px) 0 var(--ds-space-2, 8px);
 }
 .sp-avatar-frame {
   position: relative;
@@ -945,11 +981,12 @@
   border-radius: 50%;
   overflow: hidden;
   flex: none;
-  background: transparent;
-  border: 1px solid var(--color-frame-input-border);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border-hairline, var(--color-frame-input-border));
   display: flex;
   align-items: center;
   justify-content: center;
+  margin-bottom: 4px;
 }
 .sp-avatar-logo {
   width: 40px;
@@ -968,9 +1005,9 @@
 }
 .sp-avatar-logo[hidden], .sp-avatar-photo[hidden] { display: none; }
 .sp-hero-name {
-  font-size: var(--ds-fs-title);
+  font-size: var(--ds-fs-title, 16px);
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--ds-text, var(--color-text));
   text-align: center;
   max-width: 100%;
   overflow: hidden;
@@ -978,8 +1015,8 @@
   white-space: nowrap;
 }
 .sp-hero-sub {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-secondary);
+  font-size: var(--ds-fs-hint, 12.5px);
+  color: var(--ds-text-muted, var(--color-text-secondary));
   text-align: center;
   max-width: 100%;
   overflow: hidden;
@@ -987,41 +1024,36 @@
   white-space: nowrap;
 }
 .sp-fields {
-  display: flex;
-  flex-direction: column;
-  padding: var(--ds-space-1) var(--ds-space-4) var(--ds-space-2);
+  padding: 0;
 }
 .sp-field {
-  display: flex;
-  align-items: baseline;
   justify-content: space-between;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-2) 0;
-  border-top: 1px solid var(--color-frame-border-light);
 }
-.sp-field:first-child { border-top: none; }
+.sp-fields .sp-field + .sp-field::before {
+  left: var(--set-row-pad-x);
+}
 .sp-label {
   font-size: var(--ds-fs-body);
-  color: var(--color-text-secondary);
+  color: var(--ds-text, var(--color-text));
   flex: none;
 }
 .sp-value {
   font-size: var(--ds-fs-body);
-  color: var(--color-text);
+  color: var(--ds-text-muted, var(--color-text-secondary));
   text-align: right;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 /* 无接口字段：值显「未知」并降一档墨色（禁把它画成可编辑/可用态）。 */
-.sp-field[data-sp-state='unavailable'] .sp-value { color: var(--color-text-muted); }
+.sp-field[data-sp-state='unavailable'] .sp-value { color: var(--ds-text-muted, var(--color-text-muted)); opacity: 0.72; }
 .sp-note {
   margin: 0;
-  padding: 0 var(--ds-space-4) var(--ds-space-2);
+  padding: 0 var(--set-card-pad-x, 16px);
   font-size: var(--ds-fs-hint);
   line-height: 17px;
-  color: var(--color-text-muted);
+  color: var(--ds-text-muted, var(--color-text-muted));
 }
-.sp-note-warn { padding-bottom: 14px; color: var(--color-text-secondary); }
+.sp-note-warn { padding-bottom: 0; color: var(--ds-text-secondary, var(--color-text-secondary)); }
 
 
 /* ── Config Cards (Providers) ──────────────────────────────────────────── */

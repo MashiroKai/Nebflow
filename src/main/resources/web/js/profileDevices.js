@@ -148,7 +148,7 @@ function svgNode(markup) {
  * @param {string} deviceId
  * @param {((dev: ProfileDevice) => void) | null} onSwitch
  */
-function switchToDevice(deviceId, onSwitch) {
+export function switchToDevice(deviceId, onSwitch) {
   const targetId = String(deviceId || '').trim();
   if (!targetId) return;
   const { current, peers } = getDeviceList();

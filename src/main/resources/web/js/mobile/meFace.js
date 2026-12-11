@@ -71,7 +71,6 @@ import { avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, f
 import { brand, getHomeUrl } from '../brand.js';
 import { createIconsIn } from '../utils.js';
 import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
-import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
 import { mountSharedPersonalMemory } from '../userMemoryEntry.js';
 import { mountCornerFabs } from './panelHeader.js';
 import { t } from '../i18n.js';
@@ -167,14 +166,6 @@ function buildMeHome(body, teardowns = [], nav = null) {
   //    GitHub 出句；读到时整句收起（hidden）。Google 行无解释小字（作者令 2026-11-21）。
   const gapNote = el(body, 'mf-me-gapnote');
   gapNote.hidden = true;
-
-  // ④ 设备清单（与桌面资料面同一份只读标记；标记由
-  //    profileDevices.buildDeviceList({ onSwitch: () => nav?.goHome?.() }) 单点产出，本面只做挂载 —— 零第二套 HTML 串）。
-  el(body, 'mf-hub-label mf-me-grouplabel').textContent = t('profile.deviceSection');
-  const devHost = el(body, 'mf-hub-rows mf-me-fields');
-  devHost.replaceChildren(buildDeviceList({ onSwitch: () => nav?.goHome?.() }));
-  ensureDeviceListLive(devHost);
-  paintDeviceList(devHost);
 
   el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('个人资料与记忆', 'Profile & Memory');
   const memHost = el(body, 'mf-hub-rows mf-me-fields');
@@ -278,15 +269,6 @@ function buildMeHome(body, teardowns = [], nav = null) {
     ensureIdentityLive();
   };
   paintCbs.add(paintIdentity);
-  paintCbs.add(() => {
-    // 设备集合变了才重建行（重建会吃掉正在进行的退出动作的禁用态）。
-    const wanted = deviceIdKey();
-    if (devHost.dataset.pdIds !== wanted) {
-      devHost.replaceChildren(buildDeviceList({ onSwitch: () => nav?.goHome?.() }));
-      devHost.dataset.pdIds = wanted;
-    }
-    paintDeviceList(devHost);
-  });
 }
 
 const BUILDERS = {
