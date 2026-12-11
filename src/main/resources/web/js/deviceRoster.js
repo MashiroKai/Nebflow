@@ -39,7 +39,12 @@ export async function getDeviceRoster() {
   const entry = {
     at: Date.now(),
     self: data?.device && typeof data.device.id === 'string'
-      ? { id: data.device.id, name: data.device.name || data.device.id }
+      ? {
+          id: data.device.id,
+          name: data.device.name || data.device.id,
+          platform: typeof data.device.platform === 'string' ? data.device.platform : '',
+          userDescription: typeof data.device.userDescription === 'string' ? data.device.userDescription : '',
+        }
       : null,
     peers: Array.isArray(data?.peers)
       ? data.peers
@@ -47,6 +52,8 @@ export async function getDeviceRoster() {
           .map((p) => ({
             id: p.deviceId,
             name: p.deviceName || p.deviceId,
+            platform: typeof p.platform === 'string' ? p.platform : '',
+            userDescription: typeof p.userDescription === 'string' ? p.userDescription : '',
             online: p.online === true,
             direct: p.directOnline === true,
           }))
@@ -55,6 +62,16 @@ export async function getDeviceRoster() {
   if (entry.self && entry.self.name) noteSelfName(entry.self.name);
   cache = entry;
   return entry;
+}
+
+/** 同步读取已缓存的设备花名册快照（未拉取过返回 null）。 */
+export function getDeviceRosterSnapshot() {
+  return cache;
+}
+
+/** 清除设备花名册缓存（例如收到 peerListChanged 推送后触发重拉）。 */
+export function invalidateDeviceRosterCache() {
+  cache = null;
 }
 
 // ── 本机设备显示名（设备角标本名批 2026-10-27 作者令）────────────────────

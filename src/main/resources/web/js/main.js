@@ -73,7 +73,7 @@ import { installTicketSelfHeal } from './nfTicketSelfHeal.js';
 installTicketSelfHeal();
 import { registerActionableProvider, notifyActionableChanged } from './actionable.js';
 import { getProjectsSnapshot, getProjectsListGen, preheatProjects, onProjectsArrival } from './mentionComplete.js';
-import { getBotsSnapshot, getBotsListGen, preheatBots, onBotsArrival } from './botComplete.js';
+import { getMentionTargetsSnapshot, getBotsListGen, preheatBots, onBotsArrival } from './botComplete.js';
 // 待办引用面（待办结构化批 2026-11-05）：`#` 待办引用补全 provider + 渲染侧待办
 // 清单 provider。两个模块都在这里 import 一次，引擎与渲染从此各有一份真源。
 import './todoComplete.js';
@@ -468,7 +468,7 @@ setMentionListProvider(() => ({ projects: getProjectsSnapshot(), gen: getProject
 preheatProjects();
 onProjectsArrival(() => { enhanceMentionSpansInDom(); });
 
-setBotMentionListProvider(() => ({ bots: getBotsSnapshot(), gen: getBotsListGen() }));
+setBotMentionListProvider(() => ({ bots: getMentionTargetsSnapshot(), gen: getBotsListGen() }));
 preheatBots();
 onBotsArrival(() => { enhanceMentionSpansInDom(); });
 

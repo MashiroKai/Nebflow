@@ -1938,6 +1938,33 @@ html[data-theme="dark"] .bubble.user .bot-mention-tag {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.26);
 }
+.bot-mention-tag[data-mention-kind="device"] {
+  background: rgba(14, 165, 233, 0.1);
+  border-color: rgba(14, 165, 233, 0.24);
+  color: #0369a1;
+  cursor: default;
+}
+html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(125, 211, 252, 0.3);
+  color: #7dd3fc;
+}
+.bubble.user .bot-mention-tag[data-mention-kind="device"] {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: inherit;
+}
+.bubble.user .bot-mention-tag .device-mention-icon {
+  color: inherit;
+}
+.bot-mention-tag .device-mention-icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 .bot-mention-avatar-img,
 .bot-mention-avatar-svg,
 .bot-mention-avatar-fallback {

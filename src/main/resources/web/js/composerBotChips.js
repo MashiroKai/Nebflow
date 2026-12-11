@@ -9,6 +9,7 @@
 
 import {
   createBotMentionAvatarElement,
+  createDeviceMentionIconElement,
   createFriendMentionAvatarElement,
   createGroupMentionAvatarElement,
   getMentionTargetsSnapshot,
@@ -170,7 +171,9 @@ export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) 
       ? createFriendMentionAvatarElement(bot.raw || bot, 18)
       : kind === 'group'
         ? createGroupMentionAvatarElement(bot.raw || bot, 18)
-        : createBotMentionAvatarElement(bot.raw || bot, 18);
+        : kind === 'device'
+          ? createDeviceMentionIconElement(bot.raw || bot, 18)
+          : createBotMentionAvatarElement(bot.raw || bot, 18);
     chip.appendChild(avatar);
 
     const label = document.createElement('span');
