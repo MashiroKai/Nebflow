@@ -568,17 +568,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       val slot = nebflow.core.ModelRoles.slotOfSessionId(state.sessionId, mode)
       val currentRunId = state.slotModelPin.filter(_ => state.slotModelRunActive).map(_.runId)
       def resolve(slotName: String): IO[Option[nebflow.core.SlotModelPin]] =
-        Option(resources.providerRegistry) match
-          case None => IO.pure(None)
-          case Some(reg) =>
-            reg
-              .resolveDisplayedModel(slotName, nebflow.core.ModelRoles.ownChainOfSlot(slotName))
-              .map { case (model, _) =>
-                Some(
-                  nebflow.core
-                    .SlotModelPin(slotName, Some(model), state.sessionId.getOrElse(""), System.currentTimeMillis())
-                )
-              }
+        AgentSessionExecution.resolveFreshSlotPin(resources.providerRegistry, state.sessionId, mode, slotName)
       state.slotModelPin.filter(p => state.slotModelRunActive && state.sessionId.contains(p.runId)) match
         case Some(pin) => IO.pure(Some(pin))
         case None if state.slotModelRunActive => IO.pure(None)
@@ -1354,26 +1344,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 可读原因由 ModelRoles 单点记 WARN（兜底不许吞真信息）。组合序未动。
               // 统一模型层：组合优先使用本次运行 slot pin；None 表示升级前运行，首次请求按当时配置补录。
               // 组合序只在 ModelDecision.composeAgentModel 出现一次。
-              agentModel = botRecordOpt match
-                case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
-                  BotIdentityResolver.resolveBotModel(bot, freshDef.model)
-                case _ =>
-                  val composed = nebflow.llm.ModelDecision
-                    .composeAgentModel(
-                      stateForLlm.sessionId,
-                      nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
-                      freshDef.model,
-                      effectivePin,
-                      runStateForRequest.slotModelPin
-                    )
-                    ._1
-                  if effectivePin.exists(_.ruleAssigned) then composed
-                  else
-                    ownerBotRecordOpt match
-                      case Some(ownerBot) if ownerBot.subagentModelRef.exists(_.trim.nonEmpty) =>
-                        BotIdentityResolver.resolveBotSubagentModel(ownerBot, composed)
-                      case _ => composed
-              ,
+              agentModel = AgentSessionExecution.resolveEffectiveAgentModel(
+                botRecordOpt = botRecordOpt,
+                ownerBotRecordOpt = ownerBotRecordOpt,
+                sessionId = stateForLlm.sessionId,
+                delegateMode = nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
+                baseModel = freshDef.model,
+                effectivePin = effectivePin,
+                slotModelPin = runStateForRequest.slotModelPin
+              ),
               // 派发钉链剔除账本（缺陷批 2026-11-06）：spawn 时因满载被链首扫描剔出的
               // 候选连原因随请求下发——进候选账本 seeded 层。没有它，这些候选既不在链上
               // 也没有原因 ⇒ `SILENTLY EXCLUDED`（现网实证 UTSC/glm-5.3-flash）。缺省 Nil。
@@ -4710,5 +4689,53 @@ private[agent] object AgentSessionExecution:
       eqv(x, y) ||
       (x.length >= 8 && eqv(x.take(8), y)) ||
       (y.length >= 8 && eqv(x, y.take(8)))
+
+  def resolveFreshSlotPin(
+    providerRegistry: nebflow.llm.ProviderRegistry,
+    sessionId: Option[String],
+    delegateMode: Option[String],
+    slotName: String
+  ): IO[Option[nebflow.core.SlotModelPin]] =
+    Option(providerRegistry) match
+      case None => IO.pure(None)
+      case Some(reg) =>
+        val slotChain = nebflow.core.ModelRoles.slotChainOf(sessionId, delegateMode)
+        reg
+          .resolveDisplayedModel(slotName, slotChain)
+          .map { case (model, _) =>
+            Some(
+              nebflow.core
+                .SlotModelPin(slotName, Some(model), sessionId.getOrElse(""), System.currentTimeMillis())
+            )
+          }
+
+  def resolveEffectiveAgentModel(
+    botRecordOpt: Option[BotRecord],
+    ownerBotRecordOpt: Option[BotRecord],
+    sessionId: Option[String],
+    delegateMode: Option[String],
+    baseModel: Option[AgentModelConfig],
+    effectivePin: Option[nebflow.llm.PinnedChain],
+    slotModelPin: Option[nebflow.core.SlotModelPin]
+  ): Option[AgentModelConfig] =
+    botRecordOpt match
+      case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
+        BotIdentityResolver.resolveBotModel(bot, baseModel)
+      case _ =>
+        val composed = nebflow.llm.ModelDecision
+          .composeAgentModel(
+            sessionId,
+            delegateMode,
+            baseModel,
+            effectivePin,
+            slotModelPin
+          )
+          ._1
+        if effectivePin.exists(_.ruleAssigned) then composed
+        else
+          ownerBotRecordOpt match
+            case Some(ownerBot) if ownerBot.subagentModelRef.exists(_.trim.nonEmpty) =>
+              BotIdentityResolver.resolveBotSubagentModel(ownerBot, composed)
+            case _ => composed
 
 end AgentSessionExecution
