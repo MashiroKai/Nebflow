@@ -1167,7 +1167,7 @@ export default {
   'subagents.freezeReasonWaitingNetwork': 'waiting for the network',
   'subagents.freezeReasonSchedule': 'work window',
   'subagents.status.done': 'Done',
-  'subagents.status.doneTainted': 'Done · with loss',
+  'subagents.status.doneTainted': 'Partially done',
   // Panel-tree batch (2026-10-29 ①): orphan-row origin chips (parent invisible,
   // row promoted top-level — "from …" attribution).
   'subagents.fromDelegate': 'from a finished delegate',

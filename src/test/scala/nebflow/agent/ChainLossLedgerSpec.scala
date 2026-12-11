@@ -177,7 +177,7 @@ class ChainLossLedgerSpec extends FunSuite:
         _ = assert(loss.members.head.lastErrorFirstLine.contains("restarting-barrier stall"))
 
         receipt = SubAgentTaskStore.formatChainLossReceipt(loss)
-        _ = assert(receipt.contains("已完成 · 有损耗"))
+        _ = assert(receipt.contains("部分完成"))
         _ = assert(receipt.contains("subagent-2f1759a4"))
 
         card = DelegateCard.cardJson(rec, Some(completed), liveRunning = false, verdict = None, archived = false)

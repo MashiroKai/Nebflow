@@ -1071,7 +1071,7 @@ object SubAgentTaskStore:
     raw.flatMap(_.linesIterator.map(_.trim).find(_.nonEmpty)).getOrElse("")
 
   def formatChainLossReceipt(summary: ChainLossSummary): String =
-    val header = s"\n[delegate-chain-loss] Completed with ${summary.count} lost child task(s) (已完成 · 有损耗):"
+    val header = s"\n[delegate-chain-loss] Completed with ${summary.count} lost child task(s) (部分完成):"
     val lines = summary.members.map { m =>
       val desc = if m.description.trim.nonEmpty then m.description.trim else m.taskId
       val err = if m.lastErrorFirstLine.nonEmpty then s" | reason: ${m.lastErrorFirstLine}" else ""

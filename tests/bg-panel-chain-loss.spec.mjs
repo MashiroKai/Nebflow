@@ -263,7 +263,7 @@ async function openBgPanel(page, mobile = false) {
   await page.waitForTimeout(200);
 }
 
-test('tainted done row displays warning tone and 已完成 · 有损耗 without expanding, while clean done row stays neutral', async ({ page }) => {
+test('tainted done row displays warning tone and 部分完成 without expanding, while clean done row stays neutral', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await bootApp(page, 'light', false);
   await openBgPanel(page);
@@ -275,9 +275,9 @@ test('tainted done row displays warning tone and 已完成 · 有损耗 without 
   await expect(taintedRow).toBeVisible();
   await expect(cleanRow).toBeVisible();
 
-  // Tainted row: warning tone (done-tainted) + "已完成 · 有损耗"
+  // Tainted row: warning tone (done-tainted) + "部分完成"
   await expect(taintedRow.locator('.bg-task-state')).toHaveAttribute('data-tone', 'done-tainted');
-  await expect(taintedRow.locator('.bg-task-ended.bg-task-ended-tainted')).toHaveText('已完成 · 有损耗');
+  await expect(taintedRow.locator('.bg-task-ended.bg-task-ended-tainted')).toHaveText('部分完成');
   const endedTitle = await taintedRow.locator('.bg-task-ended-tainted').getAttribute('title');
   expect(endedTitle || '').toContain('restarting-barrier stall');
   expect(endedTitle || '').toContain('Audit all corner FABs across CSS files');
