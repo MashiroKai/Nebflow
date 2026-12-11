@@ -457,6 +457,26 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
   ): IO[Either[SocialStoreError, List[MessageSummary]]] =
     listMessagesWithMedia(conversationId, after, limit).map(_.map(_.map(_.message)))
 
+  private def readStoredMessageRecord(conversationId: String, rs: java.sql.ResultSet): StoredMessageRecord =
+    val atts = Option(rs.getString("attachments_json"))
+      .filter(_.trim.nonEmpty)
+      .flatMap(raw => decode[List[AttachmentSummary]](raw).toOption)
+    val msg = MessageSummary(
+      id = rs.getLong("message_id"),
+      senderId = rs.getString("sender_id"),
+      kind = rs.getString("kind"),
+      body = rs.getString("body"),
+      createdAt = rs.getLong("created_at"),
+      attachments = atts,
+      origin = Option(rs.getString("origin")).filter(_.nonEmpty),
+      senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty)
+    )
+    StoredMessageRecord(
+      conversationId = conversationId,
+      message = msg,
+      mediaPath = Option(rs.getString("media_path")).filter(_.nonEmpty)
+    )
+
   def listMessagesWithMedia(
     conversationId: String,
     after: Long = 0L,
@@ -479,29 +499,42 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         val rs = ps.executeQuery()
         try
           val buf = List.newBuilder[StoredMessageRecord]
-          while rs.next() do
-            val atts = Option(rs.getString("attachments_json"))
-              .filter(_.trim.nonEmpty)
-              .flatMap(raw => decode[List[AttachmentSummary]](raw).toOption)
-            val msg = MessageSummary(
-              id = rs.getLong("message_id"),
-              senderId = rs.getString("sender_id"),
-              kind = rs.getString("kind"),
-              body = rs.getString("body"),
-              createdAt = rs.getLong("created_at"),
-              attachments = atts,
-              origin = Option(rs.getString("origin")).filter(_.nonEmpty),
-              senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty)
-            )
-            buf += StoredMessageRecord(
-              conversationId = conversationId,
-              message = msg,
-              mediaPath = Option(rs.getString("media_path")).filter(_.nonEmpty)
-            )
+          while rs.next() do buf += readStoredMessageRecord(conversationId, rs)
           buf.result()
         finally rs.close()
       finally ps.close()
     }.map(_.map(_.getOrElse(Nil)))
+
+  def listMessagesBeforeWithMedia(
+    conversationId: String,
+    before: Long,
+    limit: Int = 50
+  ): IO[Either[SocialStoreError, (List[StoredMessageRecord], Boolean)]] =
+    val boundedLimit = math.max(1, math.min(limit, 500))
+    withRead { conn =>
+      val ps = conn.prepareStatement(
+        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json, media_path
+          |FROM messages
+          |WHERE conversation_id = ? AND message_id < ?
+          |ORDER BY message_id DESC
+          |LIMIT ?
+          |""".stripMargin
+      )
+      try
+        ps.setString(1, conversationId)
+        ps.setLong(2, before)
+        ps.setInt(3, boundedLimit + 1)
+        val rs = ps.executeQuery()
+        try
+          val buf = List.newBuilder[StoredMessageRecord]
+          while rs.next() do buf += readStoredMessageRecord(conversationId, rs)
+          val descRows = buf.result()
+          val hasMore = descRows.size > boundedLimit
+          val pageAsc = descRows.take(boundedLimit).reverse
+          (pageAsc, hasMore)
+        finally rs.close()
+      finally ps.close()
+    }.map(_.map(_.getOrElse((Nil, false))))
 
   /**
    * Keyset-paginated message window (`around` | `before` | `after` | latest).

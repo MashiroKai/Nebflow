@@ -1,6 +1,10 @@
 // main.js 抽取(FE组件化批次七 2026-09-28):history 指示器族 模块(行为保持)。
-import { activeView } from '../chatView.js';
+import { chatViews, activeView } from '../chatView.js';
 import { t } from '../i18n.js';
+
+function targetPrimaryChat() {
+  return chatViews.primary?.dom?.chat || activeView?.dom?.chat;
+}
 
 // --- History pagination indicators ---
 function setLoaderContent(loader) {
@@ -24,7 +28,9 @@ function ensureHistoryLoader(chat) {
 }
 
 export function showHistoryLoader() {
-  const loader = ensureHistoryLoader(activeView.dom.chat);
+  const chat = targetPrimaryChat();
+  if (!chat) return;
+  const loader = ensureHistoryLoader(chat);
   setLoaderContent(loader);
   loader.style.visibility = 'visible';
 }
@@ -37,7 +43,9 @@ export function hideHistoryLoader() {
 }
 
 export function showHistoryEnd() {
-  const loader = ensureHistoryLoader(activeView.dom.chat);
+  const chat = targetPrimaryChat();
+  if (!chat) return;
+  const loader = ensureHistoryLoader(chat);
   const end = document.createElement('span');
   end.className = 'history-end';
   end.textContent = t('chat.noMoreMessages');
@@ -46,8 +54,10 @@ export function showHistoryEnd() {
 }
 
 export function clearHistoryIndicators() {
-  activeView.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
-  ensureHistoryLoader(activeView.dom.chat);
+  const chat = targetPrimaryChat();
+  if (!chat) return;
+  chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
+  ensureHistoryLoader(chat);
 }
 
 // --- 初载骨架卡（audit ②27，2026-10-25）→ 已整件退役（作者令 2026-11-05 12:28）---

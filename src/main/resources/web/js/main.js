@@ -202,8 +202,14 @@ const pendingLocalOlderPages = new Map();
 
 function sendOlderHistoryRequest(sid, beforeOffset) {
   const pv = chatViews.primary;
+  if (!pv?.pagination || !sid || pv.pagination.loading) return;
+  if (beforeOffset > 0) {
+    pv.pagination.loading = true;
+    showHistoryLoader();
+  }
   if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && beforeOffset > 0) {
     void getLocalBotHistoryPage(sid, 'before:' + beforeOffset).then((bHit) => {
+      if (pv.sessionId !== sid) return;
       if (bHit && bHit.pageFingerprint && Array.isArray(bHit.messages)) {
         pendingLocalOlderPages.set(sid + ':' + beforeOffset, bHit);
         fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset, knownFingerprint: bHit.pageFingerprint });
@@ -211,6 +217,7 @@ function sendOlderHistoryRequest(sid, beforeOffset) {
         fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset });
       }
     }).catch(() => {
+      if (pv.sessionId !== sid) return;
       fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset });
     });
     return;
@@ -2628,10 +2635,17 @@ onMessage('historyPage', (msg, view) => {
 
   if (msg.unchanged === true) {
     const olderKey = sid + ':' + ((msg.pageFingerprint && typeof msg.pageFingerprint.last === 'number') ? (msg.pageFingerprint.last + 1) : -1);
-    const localOlder = pendingLocalOlderPages.get(olderKey);
+    const reqOlderKey = requestedBefore != null ? (sid + ':' + requestedBefore) : null;
+    const localOlder = pendingLocalOlderPages.get(olderKey) || (reqOlderKey ? pendingLocalOlderPages.get(reqOlderKey) : null);
     if (localOlder && Array.isArray(localOlder.messages)) {
       pendingLocalOlderPages.delete(olderKey);
+      if (reqOlderKey) pendingLocalOlderPages.delete(reqOlderKey);
       msg = { ...msg, messages: localOlder.messages, _fromLocalEngine: true };
+    } else if (requestedBefore != null && requestedBefore > 0) {
+      if (reqOlderKey) pendingLocalOlderPages.delete(reqOlderKey);
+      view.pagination.loading = false;
+      fetchPrimaryHistory(view, sid, { limit: 50, beforeIndex: requestedBefore });
+      return;
     } else {
       if (view.dom?.chat && view.dom.chat.childElementCount === 0 && (msg.total || 0) > 0 && msg.requestedBeforeIndex == null) {
         view.pagination.pendingInitialLoad = true;
@@ -2912,7 +2926,7 @@ onMessage('historyAnchorResult', (msg, view) => {
     dispatchAnchor(true);
     return;
   }
-  const chat = activeView.dom.chat;
+  const chat = view.dom?.chat || activeView.dom.chat;
   cancelSettleBottom(chat);
   const paginationAtStart = view.pagination;
   const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());

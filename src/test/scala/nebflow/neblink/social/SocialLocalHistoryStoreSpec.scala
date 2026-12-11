@@ -376,4 +376,54 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
       assertEquals(refreshedGroups.map(_.groupId), List("g-1"))
       assertEquals(store.listRosterGroups().unsafeRunSync().map(_.map(_.groupId)), Right(List("g-1")))
     }
+
+  test("SLH-PAGINATION: listMessagesBeforeWithMedia paginates across sparse >4000 ID gaps without false hasMore=false"):
+    withTempRoot { root =>
+      val store = new SocialHistoryStore(() => root)
+      val msgs = List(
+        MessageSummary(1L, "u-1", "text", "oldest-1", 1000L),
+        MessageSummary(2L, "u-1", "text", "oldest-2", 2000L),
+        MessageSummary(3L, "u-1", "text", "oldest-3", 3000L),
+        MessageSummary(10001L, "u-1", "text", "recent-1", 10000L),
+        MessageSummary(10002L, "u-1", "text", "recent-2", 11000L),
+        MessageSummary(10003L, "u-1", "text", "recent-3", 12000L)
+      )
+      assert(store.upsertMessages("conv-sparse", "friend", "u-1", "Alice", msgs).unsafeRunSync().isRight)
+
+      val (p1, hasMore1) = store
+        .listMessagesBeforeWithMedia("conv-sparse", Long.MaxValue, limit = 3)
+        .unsafeRunSync()
+        .getOrElse(fail("p1 failed"))
+      assertEquals(p1.map(_.message.id), List(10001L, 10002L, 10003L))
+      assertEquals(hasMore1, true)
+
+      val (p2, hasMore2) = store
+        .listMessagesBeforeWithMedia("conv-sparse", p1.head.message.id, limit = 3)
+        .unsafeRunSync()
+        .getOrElse(fail("p2 failed"))
+      assertEquals(p2.map(_.message.id), List(1L, 2L, 3L))
+      assertEquals(hasMore2, false)
+
+      // Also verify limit=2 crosses the 10001 -> 3 gap cleanly
+      val (q1, qMore1) = store
+        .listMessagesBeforeWithMedia("conv-sparse", Long.MaxValue, limit = 2)
+        .unsafeRunSync()
+        .getOrElse(fail("q1 failed"))
+      assertEquals(q1.map(_.message.id), List(10002L, 10003L))
+      assertEquals(qMore1, true)
+
+      val (q2, qMore2) = store
+        .listMessagesBeforeWithMedia("conv-sparse", q1.head.message.id, limit = 2)
+        .unsafeRunSync()
+        .getOrElse(fail("q2 failed"))
+      assertEquals(q2.map(_.message.id), List(3L, 10001L))
+      assertEquals(qMore2, true)
+
+      val (q3, qMore3) = store
+        .listMessagesBeforeWithMedia("conv-sparse", q2.head.message.id, limit = 2)
+        .unsafeRunSync()
+        .getOrElse(fail("q3 failed"))
+      assertEquals(q3.map(_.message.id), List(1L, 2L))
+      assertEquals(qMore3, false)
+    }
 end SocialLocalHistoryStoreSpec

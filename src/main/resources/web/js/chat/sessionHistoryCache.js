@@ -302,7 +302,7 @@ export function appendCachedSessionHistory(sessionId, newMessages, newTotal, new
     entry.messages = combined;
   }
   entry.total = typeof newTotal === 'number' ? newTotal : entry.total + newMessages.length;
-  entry.hasMore = entry.offset > 0;
+  entry.hasMore = entry.offset > 0 || entry.total > entry.messages.length;
   if (newFingerprint) entry.pageFingerprint = newFingerprint;
   entry.updatedAt = Date.now();
   touchLru(sessionId, entry);

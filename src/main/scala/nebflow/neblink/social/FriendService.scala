@@ -2409,6 +2409,13 @@ final class FriendService(
   ): IO[Either[SocialStoreError, List[StoredMessageRecord]]] =
     historyStore.listMessagesWithMedia(conversationId, after, limit)
 
+  def listMessagesBeforeWithMedia(
+    conversationId: String,
+    before: Long,
+    limit: Int = 50
+  ): IO[Either[SocialStoreError, (List[StoredMessageRecord], Boolean)]] =
+    historyStore.listMessagesBeforeWithMedia(conversationId, before, limit)
+
   def deleteConversationHistory(conversationId: String): IO[Either[SocialStoreError, Int]] =
     historyStore.deleteConversationHistory(conversationId)
 

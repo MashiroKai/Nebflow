@@ -899,9 +899,20 @@ export async function searchSocialMessages(query, conversations) {
   return { hits, pages: conversations.length, truncated: true, failed: false };
 }
 
-export async function getMessages(conversationId, { after = 0, limit = 50 } = {}) {
-  const a = Math.max(0, Math.floor(Number(after) || 0));
+export async function getMessages(conversationId, { after = 0, before = null, limit = 50 } = {}) {
   const l = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
+  if (before !== null && before !== undefined) {
+    const b = Math.max(0, Math.floor(Number(before) || 0));
+    if (!MOCK) return req('GET', `/api/conversations/${encodeURIComponent(conversationId)}/messages?before=${b}&limit=${l}`);
+    await delay();
+    const m = mockStore();
+    const msgs = [...(m.messages[conversationId] || [])];
+    const numOf = (x) => (typeof x === 'number' ? x : parseInt(x, 10));
+    const older = msgs.filter(x => !isNaN(numOf(x.id)) && numOf(x.id) < b);
+    const hasMore = older.length > l;
+    return { messages: older.slice(-l), hasMore };
+  }
+  const a = Math.max(0, Math.floor(Number(after) || 0));
   if (!MOCK) return req('GET', `/api/conversations/${encodeURIComponent(conversationId)}/messages?after=${a}&limit=${l}`);
   await delay();
   const m = mockStore();

@@ -524,4 +524,49 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
         assertEquals(hasMore0, false)
     }
   }
+
+  test("pagination over pages packed with tool/system/compaction messages keeps hasMore=true and advances cursor") {
+    withStore { store =>
+      val sid = "packed-invisible-page"
+      val olderMsgs = (1 to 30).map(i => userMsg(i)).toList
+      val invisiblePage = (31 to 80).map { i =>
+        if i % 3 == 0 then
+          UiMessage.System(
+            "",
+            Some("chat.compacted"),
+            Some(io.circe.Json.obj("tokens" -> io.circe.Json.fromString(s"$i")))
+          )
+        else if i % 3 == 1 then
+          UiMessage.System(
+            "",
+            Some("slash.skillActivated"),
+            Some(io.circe.Json.obj("skillName" -> io.circe.Json.fromString(s"sk-$i")))
+          )
+        else UiMessage.Tool(s"Read($i)", s"read $i", s"content-$i", isError = false)
+      }.toList
+      val recentMsgs = (81 to 110).map(i => aiMsg(i)).toList
+      val allMsgs = olderMsgs ++ invisiblePage ++ recentMsgs
+      for
+        _ <- store.createSession("Invisible Page")
+        _ <- store.appendUiMessages(sid, allMsgs)
+        collected <-
+          def loop(before: Option[Int], acc: List[UiMessage], steps: Int): IO[(List[UiMessage], Int)] =
+            assert(steps < 20, "Pagination loop exceeded safety bound")
+            store.getHistoryPage(sid, limit = 30, beforeIndex = before).flatMap { case (page, total, offset, hasMore) =>
+              assertEquals(total, 110)
+              assertEquals(hasMore, offset > 0, s"hasMore must equal offset > 0 (offset=$offset)")
+              before.foreach(b => assert(offset < b, s"offset ($offset) must strictly advance below before ($b)"))
+              val nextAcc = page ++ acc
+              if hasMore then loop(Some(offset), nextAcc, steps + 1)
+              else IO.pure((nextAcc, offset))
+            }
+          loop(None, Nil, 0)
+      yield
+        val (allCollected, finalOffset) = collected
+        assertEquals(finalOffset, 0)
+        assertEquals(allCollected.size, 110)
+        assertEquals(allCollected.head, allMsgs.head)
+        assertEquals(allCollected.last, allMsgs.last)
+    }
+  }
 end SessionStoreHistorySpec

@@ -119,11 +119,14 @@ async function setupBrowserPage(browser, sid, dataset, initialCount) {
         setTimeout(() => {
           ws.send(JSON.stringify({
             type: 'historyPage',
+            status: 'ok',
             sessionId: sid,
             messages: slice,
             hasMore,
             offset,
             total: dataset.length,
+            ...(m.requestId ? { requestId: m.requestId } : {}),
+            ...(m.beforeIndex != null ? { requestedBeforeIndex: m.beforeIndex } : {}),
           }));
         }, 60);
       }
@@ -248,6 +251,58 @@ async function run() {
       ok('S2: short initial page with hasMore=true auto-loads older pages', wsLog.historyPage.length >= 2 && s2.hasFirst,
         `pages=${wsLog.historyPage.length}`);
       ok('S2: shows history-end only after reaching offset=0', s2.endText === '— 没有更多消息 —', `endText=${s2.endText}`);
+
+      await context.close();
+    }
+
+    // ── Scenario 3: Middle page packed with invisible/compacted system rows does not false-end ──
+    {
+      const older = makeMultiPageDataset(30); // indices 0..29 (contains User message #0)
+      const invisibleMiddle = Array.from({ length: 30 }, (_, i) => ({
+        type: 'system',
+        i18nKey: i % 2 === 0 ? 'chat.compacted' : 'slash.skillActivated',
+        params: { skillName: `sk-${i}` },
+      }));
+      const recent = makeMultiPageDataset(30).map((m, idx) =>
+        m.type === 'user' ? { ...m, text: `Recent user #${idx}`, timestamp: T0 + (60 + idx) * 60_000 }
+          : m.type === 'ai' ? { ...m, text: `Recent AI #${idx}`, timestamp: T0 + (60 + idx) * 60_000 }
+          : m
+      );
+      const dataset = [...older, ...invisibleMiddle, ...recent]; // 90 total, middle 30 produce 0 DOM rows
+      const { context, page, wsLog } = await setupBrowserPage(browser, 'invisible-mid-sid', dataset, 30);
+
+      // Scroll to top to trigger loading the invisible middle page (offset 30..59)
+      for (let round = 0; round < 4; round++) {
+        const hasEnd = await page.evaluate(() => {
+          const end = document.querySelector('#chat .history-end');
+          return !!end && getComputedStyle(end).visibility !== 'hidden';
+        });
+        if (hasEnd) break;
+        const prevPages = wsLog.historyPage.length;
+        await page.evaluate(() => {
+          const chat = document.getElementById('chat');
+          chat.scrollTop = 0;
+          chat.dispatchEvent(new Event('scroll'));
+        });
+        const t0 = Date.now();
+        while (Date.now() - t0 < 4000 && wsLog.historyPage.length === prevPages) {
+          await sleep(50);
+        }
+        await sleep(300);
+      }
+
+      const s3 = await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        const end = chat.querySelector('.history-end');
+        return {
+          hasFirst: (chat.textContent || '').includes('User message #0'),
+          endText: end ? end.textContent.trim() : null,
+        };
+      });
+      ok('S3: invisible middle page advances to real start (User message #0 present)', s3.hasFirst);
+      ok('S3: shows history-end only after passing invisible middle page to offset=0',
+        s3.endText === '— 没有更多消息 —' && wsLog.historyPage.some(p => p.offset === 30 && p.hasMore === true) && wsLog.historyPage.some(p => p.offset === 0 && p.hasMore === false),
+        JSON.stringify(wsLog.historyPage));
 
       await context.close();
     }

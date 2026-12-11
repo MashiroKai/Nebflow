@@ -634,36 +634,47 @@ private[gateway] object SocialRoutes:
               }
         }
 
-      /** Local-only keyset 分页拉消息。?after=N&limit=N */
+      /** Local-only keyset 分页拉消息。?after=N&limit=N（纯数组）或 ?before=N&limit=N（{messages, hasMore}）。 */
       case req @ GET -> Root / "conversations" / conversationId / "messages" =>
         withAuth(req) {
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
+              val beforeOpt = req.params.get("before").flatMap(_.toLongOption)
               val after = req.params.get("after").flatMap(_.toLongOption).getOrElse(0L)
               val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(50)
-              fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
-                case Left(err) =>
-                  InternalServerError(err.asStructuredJson)
-                case Right(records) =>
-                  val mediaRoot = fs.historyStore.currentMediaDir
-                  val enriched = records.map { rec =>
-                    val updatedAtts = rec.message.attachments.map(_.map { att =>
-                      nebflow.neblink.social.SocialMediaMirror.inspectLocalAttachment(
-                        rec.mediaPath,
-                        att,
-                        mediaRoot,
-                        conversationId
-                      ) match
-                        case nebflow.neblink.social.LocalMediaStatus.Available(_) =>
-                          att.copy(state = "mirrored")
-                        case nebflow.neblink.social.LocalMediaStatus.Missing(reason) =>
-                          att.copy(state = s"placeholder:$reason")
-                    })
-                    rec.message.copy(attachments = updatedAtts)
+              def enrichRecords(records: List[nebflow.neblink.social.StoredMessageRecord]) =
+                val mediaRoot = fs.historyStore.currentMediaDir
+                records.map { rec =>
+                  val updatedAtts = rec.message.attachments.map(_.map { att =>
+                    nebflow.neblink.social.SocialMediaMirror.inspectLocalAttachment(
+                      rec.mediaPath,
+                      att,
+                      mediaRoot,
+                      conversationId
+                    ) match
+                      case nebflow.neblink.social.LocalMediaStatus.Available(_) =>
+                        att.copy(state = "mirrored")
+                      case nebflow.neblink.social.LocalMediaStatus.Missing(reason) =>
+                        att.copy(state = s"placeholder:$reason")
+                  })
+                  rec.message.copy(attachments = updatedAtts)
+                }
+              beforeOpt match
+                case Some(before) =>
+                  fs.listMessagesBeforeWithMedia(conversationId, before, limit).flatMap {
+                    case Left(err) =>
+                      InternalServerError(err.asStructuredJson)
+                    case Right((records, hasMore)) =>
+                      Ok(Json.obj("messages" -> enrichRecords(records).asJson, "hasMore" -> hasMore.asJson))
                   }
-                  Ok(enriched.asJson)
-              }
+                case None =>
+                  fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
+                    case Left(err) =>
+                      InternalServerError(err.asStructuredJson)
+                    case Right(records) =>
+                      Ok(enrichRecords(records).asJson)
+                  }
         }
 
       /** Local-authoritative conversation history delete (no server round-trip). */

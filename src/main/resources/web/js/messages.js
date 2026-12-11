@@ -2521,29 +2521,30 @@ export async function openConversation(conversationId, rowEl) {
   // 否则就成了「用转圈掩盖慢」。
   showFlowLoading();
 
-  // ⑨ 冷路径（无缓存）：= 今天的行为，一次尾窗拉取（M6 冷缓存不倒退基线）。
-  // Initial window: anchor on the conversation list's cached newest message id
-  // and take one window backwards (after = anchor - WINDOW). Missing anchor
-  // (fresh/empty conversation) → from 0, which is then the entire history.
-  const anchor = Number(conv.lastMessage && conv.lastMessage.id);
-  const after = Number.isFinite(anchor) && anchor > HISTORY_WINDOW ? anchor - HISTORY_WINDOW : 0;
+  // ⑨ 冷路径（无缓存）：直接按 keyset `before = MAX_SAFE_INTEGER` 取最新一页并由服务端返回真实 `hasMore`（不再按 `anchor - 200` 猜窗）。
   let msgs = [];
-  try { msgs = await api.getMessages(conversationId, { after, limit: HISTORY_WINDOW }); } catch { /* empty */ }
+  let coldHasMore = null;
+  try {
+    const res = await api.getMessages(conversationId, { before: Number.MAX_SAFE_INTEGER, limit: HISTORY_WINDOW });
+    if (res && !Array.isArray(res) && Array.isArray(res.messages)) {
+      msgs = res.messages;
+      coldHasMore = !!res.hasMore;
+    } else if (Array.isArray(res)) {
+      msgs = res;
+    }
+  } catch { /* empty */ }
   if (openConvId !== conversationId) return; // replaced meanwhile
   chatMsgs = filterClearedMessages(conversationId, msgs);
   oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
-  // ②-7 方案 A「不自证不显示」：`oldestLoadedId > 1` 只是「表级自增号不等于 1」，
-  // **不构成**「本会话还有更早」的证明（他人会话占号 ⇒ 判据恒真 = 按钮常亮的
-  // 病灶）。这里先一律不渲染按钮，交给后台探针探到更早再插入。
-  hasMoreHistory = false;
+  hasMoreHistory = coldHasMore !== null ? coldHasMore : false;
   renderMessages(chatMsgs);
   seedUnreadOnOpen(conv);          // unreadjump 批：开窗基线 → 未读游标（含跨会话跳转）
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
-  // 确定态 ①：本会话第一条 id = 表首 id(1) ⇒ 确定没有更早，探针无需发。
-  // 否则后台探针（与首屏解耦：气泡已渲染，按钮命中后再插入）。
-  if (chatMsgs.length && oldestLoadedId > 1) {
+  if (coldHasMore === true) {
+    insertLoadMoreRowAnchored();
+  } else if (coldHasMore === null && chatMsgs.length && oldestLoadedId > 1) {
     probeOlderHistory(conversationId, oldestLoadedId);
   }
   persistConversation(conv);
@@ -5568,34 +5569,24 @@ function appendMessages(msgs) {
 }
 
 // ── 加载更早消息（keyset id-window backward walk）────────
-/** 后台探针（②-7 方案 A）：从 oldestLoadedId-1 起按 HISTORY_WINDOW 步回退，找
- *  任何 id < oldestLoadedId 的消息。命中 ⇒ 确定有更早 ⇒ 插入按钮行；一路空窗
- *  退到 after == 0 ⇒ 确定没有更早 ⇒ 不渲染。steps 上限沿既有 20 步：号段稀疏
- *  时可能在退到 0 之前用尽上限（= 未定态）——未定态**一律不渲染**（「不自证
- *  不显示」的安全方向）。纯客户端，零后端改动；与首屏解耦（气泡先出）。 */
+/** 后台探针：单次 `before: fromId, limit: 1` 精确判定是否还有更早消息（零盲扫、不受跨会话 ID 稀疏间隔影响）。 */
 async function probeOlderHistory(convId, fromId) {
-  let after = Math.max(0, fromId - 1 - HISTORY_WINDOW);
-  let steps = 0;
-  while (steps < 20) {
-    let fetched = [];
-    try { fetched = await api.getMessages(convId, { after, limit: PROBE_LIMIT }); }
-    catch (e) {
-      // W18（§3.3）：探针失败**保持「不显示」**（不自证不显示，行为不变）——但低噪留痕
-      // （`debug` 档：探针本身是后台行为，失败是常态，不该刷 warn）。
-      console.debug(`[fm] probeOlderHistory 探针取数失败（保持不显示）conversationId=${convId} `
-        + `messageId=<none> reason=probe_fetch_failed after=${after} step=${steps} err=${e && e.message}`);
-      return;
-    }
-    if (openConvId !== convId || !modalEls) return; // 会话已换/窗已关
-    if ((fetched || []).some(m => Number(m.id) < fromId)) {
-      hasMoreHistory = true;
-      insertLoadMoreRowAnchored();
-      return;
-    }
-    if (after <= 0) { hasMoreHistory = false; return; } // 确定态：退到 0 仍空
-    after = Math.max(0, after - HISTORY_WINDOW);
-    steps++;
+  let res;
+  try {
+    res = await api.getMessages(convId, { before: fromId, limit: PROBE_LIMIT });
+  } catch (e) {
+    console.debug(`[fm] probeOlderHistory 探针取数失败（保持不显示）conversationId=${convId} `
+      + `messageId=<none> reason=probe_fetch_failed before=${fromId} err=${e && e.message}`);
+    return;
   }
+  if (openConvId !== convId || !modalEls) return; // 会话已换/窗已关
+  const fetched = Array.isArray(res) ? res : (Array.isArray(res?.messages) ? res.messages : []);
+  if (fetched.some(m => Number(m.id) < fromId)) {
+    hasMoreHistory = true;
+    insertLoadMoreRowAnchored();
+    return;
+  }
+  hasMoreHistory = false;
 }
 
 /** 插入按钮行并补偿滚动高度 —— 探针命中可能在用户阅读中途到达，按钮行会改变
@@ -5640,8 +5631,9 @@ async function loadOlderMessages() {
   try {
     let fetched = [];
     let fresh = [];
-    let after = Math.max(0, oldestLoadedId - 1 - HISTORY_WINDOW);
-    let steps = 0;
+    let cursor = oldestLoadedId;
+    let rounds = 0;
+    let serverHasMore = false;
     const existing = new Set(chatMsgs.map(x => String(x.id)));
     const pageKey = `before:${oldestLoadedId}`;
     let hitBEngine = false;
@@ -5653,13 +5645,29 @@ async function loadOlderMessages() {
         hitBEngine = fresh.length > 0;
       }
     }
-    while (!hitBEngine && steps < 20) {
-      fetched = await api.getMessages(convId, { after, limit: HISTORY_WINDOW });
+    while (!hitBEngine && cursor > 0 && rounds < 20) {
+      const res = await api.getMessages(convId, { before: cursor, limit: HISTORY_WINDOW });
       if (openConvId !== convId) return; // modal replaced mid-flight
-      fresh = (fetched || []).filter(m => !existing.has(String(m.id)));
-      if (fresh.length > 0 || after <= 0) break;
-      after = Math.max(0, after - HISTORY_WINDOW);
-      steps++;
+      if (res && !Array.isArray(res) && Array.isArray(res.messages)) {
+        fetched = res.messages;
+        serverHasMore = !!res.hasMore;
+      } else {
+        fetched = Array.isArray(res) ? res : [];
+        serverHasMore = fetched.length >= HISTORY_WINDOW;
+      }
+      fresh = fetched.filter(m => !existing.has(String(m.id)));
+      if (fresh.length > 0) break;
+      if (!serverHasMore || fetched.length === 0) {
+        serverHasMore = false;
+        break;
+      }
+      const oldestInBatch = Number(fetched[0].id);
+      if (!Number.isFinite(oldestInBatch) || oldestInBatch >= cursor) {
+        serverHasMore = false;
+        break;
+      }
+      cursor = oldestInBatch;
+      rounds++;
     }
     if (openConvId !== convId || !modalEls) return;
     if (fresh.length) {
@@ -5674,15 +5682,18 @@ async function loadOlderMessages() {
       chatMsgs = fresh.concat(chatMsgs);
       oldestLoadedId = Number(chatMsgs[0].id) || oldestLoadedId;
       prependMessages(fresh);
-      if (oldestLoadedId > 1) {
-        // id 1 是表首（确定无更早）；否则继续探针判定，绝不按「id ≠ 1」自证。
-        hasMoreHistory = true;
-        await probeOlderHistory(convId, oldestLoadedId);
+      if (hitBEngine) {
+        if (oldestLoadedId > 1) {
+          hasMoreHistory = true;
+          await probeOlderHistory(convId, oldestLoadedId);
+        } else {
+          hasMoreHistory = false;
+        }
       } else {
-        hasMoreHistory = false;
+        hasMoreHistory = serverHasMore;
       }
-    } else {
-      // 退到 after == 0 仍全是已加载消息（或窗口耗尽）→ 确定态：没有更早了。
+    } else if (!serverHasMore) {
+      // 仅当服务端明确返回 hasMore=false 时才收口，绝不因局部重名或稀疏间隔误判到底
       hasMoreHistory = false;
     }
   } catch {
