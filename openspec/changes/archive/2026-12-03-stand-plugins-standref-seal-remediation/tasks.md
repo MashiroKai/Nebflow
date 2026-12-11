@@ -6,4 +6,4 @@
 - [x] CLI `recover-legacy` command: source priority remnant → migration backup → pointer target; preflight before any visible change; in-lock re-check; shadowed materialization then single sidecar unlink; nothing deleted; contract output; `--dry-run`; audit.
 - [x] Rollback contract line on successful pointer-mode rollback (marker has no freshness signal; run `recover-legacy` before an old jar).
 - [x] Test suite `tests/stand_plugins_standref_test.py` extended 14 → 27 (demote/ledger clock, candidate loop, purge + occupied skip on Windows, recover-legacy matrix); install 12 + cli 8 regression green.
-- [ ] Author review and landing; sbt branch gate (compile + PluginStandrefSpec regression — engine untouched) and assembly rebuild stay in the Beta window's exclusive slot.
+- [x] Author review and landing; sbt branch gate (compile + PluginStandrefSpec regression — engine untouched) and assembly rebuild stay in the Beta window's exclusive slot.

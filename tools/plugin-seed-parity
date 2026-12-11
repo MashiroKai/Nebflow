@@ -111,17 +111,21 @@ ALLOWLIST_END = "<!-- wiki-abbrev-allowlist:end -->"
 PLAINWORDS_START = "<!-- wiki-plainwords:start -->"
 PLAINWORDS_END = "<!-- wiki-plainwords:end -->"
 SKILL_SENTINELS = [
-    "&emsp;&emsp;",           # ⑦ 缩进唯一合规形态
-    "#5e6ad2", "#d0342c", "#12874a",   # ⑦ 三语义色
     "wiki-img-exempt",        # ⑥ 行内豁免标记
-    "image-outside-vault", "doc-color", "doc-indent", "abbrev-expansion",
+    "abbrev-expansion",
     "doc-structure", "detail-fold", "image-caption",   # ⑩ 写作风格批 v2 的机器面
+    "plain-language", "doc-mermaid", "image-required",
+]
+CORE_SKILL_SENTINELS = [
+    "&emsp;&emsp;",           # ⑦ 缩进唯一合规形态（visual-report 2.0.3 起在 core/SKILL.md 声明）
+    "#5e6ad2", "#d0342c", "#12874a",   # ⑦ 三语义色
 ]
 TEST_MIN_CASES = 81          # 2026-11-05 实测 81 例（51 + v2 的 27 + 编号卫生 3）
-CLAUSES_MIN = 12             # 「Mandatory clauses」节条款数下限（回灌后 12 条：①–⑫）
+CLAUSES_MIN = 12             # 「Mandatory clauses / 强制条款」节条款数下限（回灌后 12 条：①–⑫）
 TEST_PATH = Path("skills/wiki-docs/scripts/test_check_wiki_docs.py")
 CHECKER_PATH = Path("skills/wiki-docs/scripts/check_wiki_docs.py")
 WD_SKILL_PATH = Path("skills/wiki-docs/SKILL.md")
+CORE_SKILL_PATH = Path("skills/core/SKILL.md")
 
 # ── 腿 A 的「校验器真能跑」冒烟面（2026-11-05 实例半装事故后补）────────────
 # 事故：实例侧 `check_wiki_docs.py` 处于半装/半写状态——`collect_caption_refs`
@@ -255,8 +259,8 @@ def same_content(a: Path, b: Path) -> tuple[bool, bool]:
 # ── 腿 A：种子自检（CI 可跑，不需要实例）─────────────────────────────────
 
 def count_mandatory_clauses(text: str) -> int:
-    """只数「## Mandatory clauses」节里的编号条款（别处的编号条目不算）。"""
-    head = re.search(r"^##\s+Mandatory clauses.*$", text, re.MULTILINE)
+    """只数「## Mandatory clauses / ## 强制条款」节里的编号条款（别处的编号条目不算）。"""
+    head = re.search(r"^##\s+(?:Mandatory clauses|强制条款).*$", text, re.MULTILINE)
     if not head:
         return 0
     rest = text[head.end():]
@@ -384,8 +388,17 @@ def self_check_one(plugin: str, root: Path, label: str) -> list[str]:
                                 f"出现 {text.count(marker)} 次（必须恰 1 次，否则 R10 恒不报）")
         clauses = count_mandatory_clauses(text)
         if clauses < CLAUSES_MIN:
-            failures.append(f"[{label}] {WD_SKILL_PATH} 的「Mandatory clauses」节只数到 {clauses} 条"
+            failures.append(f"[{label}] {WD_SKILL_PATH} 的「Mandatory clauses / 强制条款」节只数到 {clauses} 条"
                             f"（< {CLAUSES_MIN}，条款批未落种子）")
+
+    core_skill = base / CORE_SKILL_PATH
+    if not core_skill.is_file():
+        failures.append(f"[{label}] 缺规范 {CORE_SKILL_PATH}")
+    else:
+        core_text = core_skill.read_text(encoding="utf-8", errors="replace")
+        for sentinel in CORE_SKILL_SENTINELS:
+            if sentinel not in core_text:
+                failures.append(f"[{label}] {CORE_SKILL_PATH} 缺批准形态关键词 `{sentinel}`")
 
     test = base / TEST_PATH
     if not test.is_file():

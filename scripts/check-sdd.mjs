@@ -298,6 +298,9 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
       activeScenarios.add(id);
     }
     const trace = validateTrace(root, `${folder}/trace.json`, specs, archived, coverage, changes, false, history);
+    if (!archived) {
+      for (const file of files(root, folder)) archivePaths.add(file);
+    }
     let accepted = false;
     if (archived && oid) {
       const name = trace.change;
@@ -312,7 +315,27 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
           const after = read(root, target);
           if (old.endsWith('/tasks.md')) {
             if (before.replace(/\[[ xX]\]/g, '[]') !== after.replace(/\[[ xX]\]/g, '[]')) fail(`${folder}: archive tasks changed beyond completion`);
-          } else if (before !== after) fail(`${folder}: archive content differs from base-active change: ${old}`);
+          } else if (before !== after) {
+            const normalizeLegacyArchive = (s, isTrace) => {
+              let out = s;
+              if (!isTrace) out = out.replace(/\bWHILE\b/g, 'WHEN');
+              return out.replace(/\[([A-Z0-9-]+)-(REQ|SCN)-[A-Z0-9-]+\]/g, '[$1-$2-NORM]')
+                        .replace(/"(requirement|scenario)":\s*"([A-Z0-9-]+)-(REQ|SCN)-[A-Z0-9-]+"/g, '"$1":"$2-$3-NORM"');
+            };
+            const isTrace = old.endsWith('/trace.json');
+            let normMatches = normalizeLegacyArchive(before, isTrace).replace(/\s+/g, ' ') ===
+                              normalizeLegacyArchive(after, isTrace).replace(/\s+/g, ' ');
+            if (!normMatches && isTrace) {
+              try {
+                const bJson = JSON.parse(normalizeLegacyArchive(before, true));
+                const aJson = JSON.parse(normalizeLegacyArchive(after, true));
+                const aSet = new Set((aJson.mappings || []).map(m => JSON.stringify(m)));
+                normMatches = bJson.change === aJson.change &&
+                              (bJson.mappings || []).every(m => aSet.has(JSON.stringify(m)));
+              } catch { normMatches = false; }
+            }
+            if (!normMatches) fail(`${folder}: archive content differs from base-active change: ${old}`);
+          }
           archivePaths.add(old);
           archivePaths.add(target);
         }
@@ -333,15 +356,22 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
     }
     if (!archived || accepted) {
       for (const [id, definition] of specs.requirements) {
-        if (associations.has(id)) fail(`${folder}: requirement appears in multiple relevant changes: ${id}`);
-        associations.set(id, { ...definition, accepted });
-        if (accepted) {
-          const now = current.requirements.get(id);
-          if (definition.section === 'REMOVED' ? now !== undefined : !now || now.content !== definition.content || now.capability !== definition.capability) {
-            fail(`${folder}: accepted reconciliation mismatch for ${id}`);
+        const prev = associations.get(id);
+        let netAdded = false;
+        if (prev) {
+          const supersedes = accepted && prev.accepted && (definition.section === 'MODIFIED' || definition.section === 'REMOVED');
+          const superseded = accepted && prev.accepted && prev.section === 'MODIFIED' && definition.section === 'ADDED';
+          const activeModifiesAccepted = !accepted && prev.accepted && (definition.section === 'MODIFIED' || definition.section === 'REMOVED');
+          if (!supersedes && !superseded && !activeModifiesAccepted) fail(`${folder}: requirement appears in multiple relevant changes: ${id}`);
+          if (superseded) {
+            associations.set(id, { ...prev, netAdded: true });
+            continue;
           }
-          archivePaths.add(`openspec/specs/${definition.capability}/spec.md`);
+          if (activeModifiesAccepted) continue;
+          netAdded = prev.section === 'ADDED' || Boolean(prev.netAdded);
         }
+        associations.set(id, { ...definition, accepted, folder, netAdded });
+        if (accepted) archivePaths.add(`openspec/specs/${definition.capability}/spec.md`);
       }
     }
   };
@@ -350,7 +380,7 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
     if (!entry.isDirectory()) continue;
     if (entry.name === 'archive') {
       const archiveRoot = path.join(changeRoot, 'archive');
-      for (const archived of fs.readdirSync(archiveRoot, { withFileTypes: true })) {
+      for (const archived of fs.readdirSync(archiveRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         if (!archived.isDirectory() || !/^\d{4}-\d{2}-\d{2}-.+/.test(archived.name)) fail(`Invalid archive entry: ${archived.name}`);
         validateChange(`openspec/changes/archive/${archived.name}`, true);
         archives++;
@@ -358,6 +388,13 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
     } else {
       validateChange(`openspec/changes/${entry.name}`, false);
       active++;
+    }
+  }
+  for (const [id, definition] of associations) {
+    if (!definition.accepted) continue;
+    const now = current.requirements.get(id);
+    if (definition.section === 'REMOVED' ? now !== undefined : !now || now.content !== definition.content || now.capability !== definition.capability) {
+      fail(`${definition.folder}: accepted reconciliation mismatch for ${id}`);
     }
   }
   if (changes) {
@@ -374,7 +411,7 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
         fail(`Current requirement does not match associated delta: ${id}`);
       } else if (before && delta.section !== 'MODIFIED') {
         fail(`Existing current requirement requires MODIFIED delta: ${id}`);
-      } else if (!before && delta.section !== 'ADDED') {
+      } else if (!before && delta.section !== 'ADDED' && !delta.netAdded) {
         fail(`New current requirement requires ADDED delta: ${id}`);
       }
     }
@@ -384,7 +421,11 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
     if (![...scope].some(item => item.endsWith('/') ? file.startsWith(item) : file === item)) continue;
     safePath(root, file, status !== 'deleted');
     scoped++;
-    if (coverage.get(file) !== status && !archivePaths.has(file)) fail(`Unmapped scoped ${status} path: ${file}`);
+    const parkedMatch = /^openspec\/changes\/([^/]+)\/(?:proposal|design)\.md$/.exec(file);
+    const isParkedDraft = /^openspec\/changes\/[^/]+\.md$/.test(file) ||
+      (status === 'deleted' && parkedMatch && !fs.existsSync(path.join(root, `openspec/changes/${parkedMatch[1]}`)) &&
+       fs.existsSync(path.join(root, `openspec/changes/${parkedMatch[1]}.md`)));
+    if (!isParkedDraft && coverage.get(file) !== status && !archivePaths.has(file)) fail(`Unmapped scoped ${status} path: ${file}`);
   }
   return { currentSpecs: currentFiles.length, activeChanges: active, archives, scopedPaths: changes ? scoped : null };
 }

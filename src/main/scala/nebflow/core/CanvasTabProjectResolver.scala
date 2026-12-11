@@ -75,24 +75,23 @@ object CanvasTabProjectResolver:
         ProjectStore.isLocalDevice(p)
 
   private def extractDataRootProjectSubdir(normPath: String, normDataRoot: String): Option[String] =
+    def extractAfter(prefix: String): Option[String] =
+      val idx = normPath.indexOf(prefix)
+      if idx >= 0 then Some(normPath.drop(idx + prefix.length).takeWhile(_ != '/')).filter(_.nonEmpty)
+      else None
+
     val fromDataRoot =
       if normDataRoot.nonEmpty then
         val projBase = (if normDataRoot.endsWith("/") then normDataRoot else normDataRoot + "/") + "projects/"
         if normPath.startsWith(projBase) then
-          val seg = normPath.drop(projBase.length).takeWhile(_ != '/')
-          if seg.nonEmpty then Some(seg) else None
+          Some(normPath.drop(projBase.length).takeWhile(_ != '/')).filter(_.nonEmpty)
         else None
       else None
-    def fromMarker(marker: String): Option[String] =
-      val idx = normPath.indexOf(marker)
-      if idx >= 0 then
-        val seg = normPath.drop(idx + marker.length).takeWhile(_ != '/')
-        if seg.nonEmpty then Some(seg) else None
-      else None
+
     // Legacy/junction ~/.stand/projects/<name>/ or ~/.nebflow/projects/<name>/
     fromDataRoot
-      .orElse(fromMarker("/.stand/projects/"))
-      .orElse(fromMarker("/.nebflow/projects/"))
+      .orElse(extractAfter("/.stand/projects/"))
+      .orElse(extractAfter("/.nebflow/projects/"))
 
   def matchProjectByPath(
     rawPath: String,

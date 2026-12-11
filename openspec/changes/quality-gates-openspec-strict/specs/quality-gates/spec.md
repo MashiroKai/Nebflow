@@ -1,4 +1,4 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: [QG-REQ-006] Cross-platform compatibility static gate
 

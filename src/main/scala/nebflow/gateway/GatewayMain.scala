@@ -2763,10 +2763,8 @@ object GatewayMain extends IOApp:
                                                                 )
                                                               )
                                                               .handleErrorWith(e =>
-                                                                IO(
-                                                                  logger.warn(
-                                                                    s"[memory-extract] boot recovery failed: ${e.getMessage}"
-                                                                  )
+                                                                logger.warn(
+                                                                  s"[memory-extract] boot recovery failed: ${e.getMessage}"
                                                                 )
                                                               )
                                                           )

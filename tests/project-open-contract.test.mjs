@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createSession, loadPlaywright } from '../scripts/lib/visual-harness.mjs';
 const expected = {
- light: {background:'rgb(255, 255, 255)',border:'rgb(228, 228, 231)',radius:'10px',shadow:'rgba(0, 0, 0, 0.12) 0px 8px 24px 0px',color:'rgb(24, 24, 27)',selected:'rgb(244, 244, 245)'},
- dark: {background:'rgb(22, 24, 28)',border:'rgb(44, 48, 56)',radius:'10px',shadow:'rgba(0, 0, 0, 0.12) 0px 8px 24px 0px',color:'rgb(244, 244, 245)',selected:'rgb(31, 34, 40)'}
+ light: {background:'rgb(255, 255, 255)',border:'rgb(224, 225, 228)',radius:'10px',shadow:'rgba(0, 0, 0, 0.12) 0px 8px 24px 0px',color:'rgb(27, 30, 38)',selected:'rgb(245, 246, 248)'},
+ dark: {background:'rgb(28, 31, 39)',border:'rgb(40, 43, 51)',radius:'10px',shadow:'rgba(0, 0, 0, 0.12) 0px 8px 24px 0px',color:'rgb(232, 234, 237)',selected:'rgb(19, 22, 28)'}
 };
-const expectedFocusColor = { light: 'rgb(24, 24, 27)', dark: 'rgb(244, 244, 245)' };
+const expectedFocusColor = { light: 'rgb(27, 30, 38)', dark: 'rgb(232, 234, 237)' };
 const { mod } = loadPlaywright();
 const browser = await mod.chromium.launch({ headless: true });
 try {

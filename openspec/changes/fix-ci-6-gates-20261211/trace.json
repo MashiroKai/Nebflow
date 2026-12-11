@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "change": "fix-ci-6-gates-20261211",
+  "mappings": [
+    {
+      "requirement": "QG-REQ-007",
+      "scenario": "QG-SCN-008",
+      "implementation": [
+        "scripts/check-sdd.mjs"
+      ],
+      "tests": [
+        {
+          "path": "scripts/tests/check-sdd.test.mjs",
+          "name": "archive transitions require completed tasks and unchanged approved artifacts"
+        }
+      ]
+    },
+    {
+      "requirement": "QG-REQ-007",
+      "scenario": "QG-SCN-009",
+      "implementation": [
+        "scripts/tests/button-row.test.mjs",
+        "scripts/tests/canvas-writer-client.test.mjs",
+        "scripts/tests/check-action-pill-group.test.mjs",
+        "scripts/tests/check-bot-identity-pill.test.mjs",
+        "scripts/tests/check-canvas-notice-unify.test.mjs",
+        "scripts/tests/check-cross-platform.test.mjs",
+        "scripts/tests/check-outbound-net.test.mjs",
+        "scripts/tests/check-radius-tokens.test.mjs",
+        "scripts/tests/check-segmented-switch-bar.test.mjs",
+        "scripts/tests/check-selector-standard.test.mjs",
+        "scripts/tests/client-version-gate.test.mjs",
+        "scripts/tests/console-dead-seat-recovery.test.mjs",
+        "scripts/tests/console-single-instance.test.mjs",
+        "scripts/tests/cpu-fix-polling.test.mjs",
+        "scripts/tests/device-scope-isolation.test.mjs",
+        "scripts/tests/local-reuse-and-device-tier.test.mjs",
+        "scripts/tests/pdf-parse.test.mjs",
+        "scripts/tests/portal-enc-decode.test.mjs",
+        "scripts/tests/preview-plain-text.test.mjs",
+        "scripts/tests/reseat-target.test.mjs",
+        "scripts/tests/subagent-visibility.test.mjs",
+        "scripts/tests/sw-index-update.test.mjs",
+        "scripts/tests/sw-p3-cache.test.mjs",
+        "scripts/tests/test-check-doc-figures.py",
+        "scripts/tests/test-isolated-java-launch.py",
+        "scripts/tests/test-stand-wt-cow.py",
+        "scripts/tests/test-windows-launcher-encoding.py",
+        "scripts/tests/test_branch_policy.py",
+        "scripts/tests/test_merge_on_complete.py",
+        "scripts/tests/test_stand_wt.py",
+        "scripts/tests/test_stand_wt_governance.py",
+        "scripts/tests/ws-offline-convergence.test.mjs",
+        {
+          "path": "scripts/tests/social-md-shot-mermaid.test.mjs",
+          "deleted": true
+        }
+      ],
+      "tests": [
+        {
+          "path": "scripts/tests/check-sdd.test.mjs",
+          "name": "valid artifacts pass without claiming test execution or diff coverage"
+        }
+      ]
+    }
+  ]
+}
