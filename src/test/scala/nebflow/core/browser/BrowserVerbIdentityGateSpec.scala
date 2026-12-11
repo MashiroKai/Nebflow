@@ -69,7 +69,10 @@ class BrowserVerbIdentityGateSpec extends FunSuite:
   }
 
   test("subagent（depth > 0，含 delegate 深度链）：九动词身份闸全放行") {
-    val subs = List(subagent("subagent-worker", "delegate-abc12345", depth = 1), subagent("subagent-worker", "subagent-9f2", depth = 3))
+    val subs = List(
+      subagent("subagent-worker", "delegate-abc12345", depth = 1),
+      subagent("subagent-worker", "subagent-9f2", depth = 3)
+    )
     subs.foreach { c =>
       assert(c.isTrustedSubagentExecution)
       assert(!c.isTrustedBotExecution, "subagent must not borrow the bot layer")
