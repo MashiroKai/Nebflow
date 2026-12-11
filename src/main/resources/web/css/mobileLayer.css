@@ -5396,6 +5396,8 @@ body.mobile-layer .mh-idhead .mh-idhead-avatar {
   justify-content: center;
   flex: none;
   pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* 🟢 角色别（视觉完全一致的正面证据）：主对话页头左键 = 既有任务键
    （[data-chrome=tasks]），会话页左键 = 页面壳返回钮（.mobile-back-btn）；
@@ -5431,11 +5433,17 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: center;
+  -webkit-user-select: none;
   user-select: none;
   pointer-events: auto; /* 群窗：胶囊仍是群设置的第二入口（热区随名迁入头） */
 }
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name):empty {
   display: none;
+}
+/* 选区激活期间悬浮头不再拦截顶部拖动手柄（ios-selection-freeze-20261211） */
+body.mobile-layer.nf-selecting .mh-idhead-avatar,
+body.mobile-layer.nf-selecting :is(.mh-idhead-name, .mh-idhead > #session-name) {
+  pointer-events: none;
 }
 /* ④ 会话页（好友/群/设备）：页头只余左上返回 + 右上三点 + 悬浮身份头。
    （大标题退役 ui-unify-panels B 批 2026-11-17：本页的壳标题 display:none

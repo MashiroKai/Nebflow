@@ -984,6 +984,8 @@ button.glass-control.fm-login-btn:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* 主对话面独有几何：徽章悬在气泡上方（`.row.ai` = 列向 flex）⇒ 保留下外边距。
    消息元信息行（`.duration-badge` / `.dropbox-msg-meta` = 横向 inline-flex +

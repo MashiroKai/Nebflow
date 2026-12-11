@@ -1650,3 +1650,18 @@ body:not(.mobile-layer) :is(
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* ── 移动端选区激活期间临时降级玻璃材质（ios-selection-freeze-20261211）──────
+   常态视觉保持玻璃材质不变；仅当有效非空选区落在消息视图时（body.nf-selecting）
+   临时摘除移动端所有 backdrop-filter 合成层（含伪元素），防止 iOS WebKit
+   原生选区高亮与大量毛玻璃层叠加导致合成器卡死；选区清除后立即恢复常态玻璃。 */
+body.mobile-layer.nf-selecting *,
+body.mobile-layer.nf-selecting *::before,
+body.mobile-layer.nf-selecting *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+body.mobile-layer.nf-selecting :is(.mh-idhead-name, .mh-idhead > #session-name, .mobile-back-btn, .mh-chrome-btn) {
+  background: var(--nf-glass-input-bg) !important;
+}

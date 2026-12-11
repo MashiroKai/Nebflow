@@ -1674,6 +1674,8 @@ button.fm-req-decline:focus-visible {
   background: var(--glass-etched-bg);
   border-radius: var(--ds-radius-pill);
   padding: var(--ds-space-hair) var(--ds-space-2);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* 操作组（复制 / 转发）= 常显。作者 2026-09-12 裁定 3：「复制和转发按钮一直
@@ -1687,6 +1689,8 @@ button.fm-req-decline:focus-visible {
                  与主对话实测 13px 档一致（同时把「复制 ↔ 转发」间距拉到 6px，见 E3） */
   opacity: 1;
   transition: opacity 0.15s;   /* S20：现状 .12s ease → 归一 .15s（全站动画 150-300ms 纪律） */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* 时间与按钮之间的分隔线 = 主会话**真节点**同族（`.duration-badge-divider` /
@@ -1724,6 +1728,8 @@ button.fm-req-decline:focus-visible {
   opacity: 0.35;
   cursor: pointer;
   transition: opacity 0.15s;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .fm-msg-act:hover { opacity: 0.6; }
