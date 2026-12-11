@@ -119,16 +119,52 @@ export function normalizeWorkspacePath(raw) {
   return norm;
 }
 
-/** Match a file path against mounted projects' workspace prefixes.
- *  Picks the longest matching workspace boundary; returns project.name or null. */
-export function matchProjectByPath(rawPath, projects) {
+function isProjectOnDevice(p, reqDevice) {
+  const dev = typeof reqDevice === 'string' ? reqDevice.trim() : '';
+  if (dev) {
+    return p.device === dev || p.origin?.device === dev || (dev === 'self' && p.local !== false);
+  }
+  if (p.local === false) return false;
+  if (p.local === true) return true;
+  return !p.device || p.device === 'self';
+}
+
+function extractDataRootProjectDir(normPath, normDataRoot) {
+  if (normDataRoot) {
+    const projBase = (normDataRoot.endsWith('/') ? normDataRoot : `${normDataRoot}/`) + 'projects/';
+    if (normPath.startsWith(projBase)) {
+      const rest = normPath.slice(projBase.length);
+      const seg = rest.split('/')[0];
+      if (seg) return { dirName: seg, matchLen: projBase.length + seg.length };
+    }
+  }
+  for (const marker of ['/.stand/projects/', '/.nebflow/projects/']) {
+    const idx = normPath.indexOf(marker);
+    if (idx >= 0) {
+      const rest = normPath.slice(idx + marker.length);
+      const seg = rest.split('/')[0];
+      if (seg) return { dirName: seg, matchLen: marker.length + seg.length };
+    }
+  }
+  return null;
+}
+
+/** Match a file path against mounted projects' workspace prefixes and
+ *  `<dataRoot>/projects/<project>/` directories.
+ *  Picks the longest matching boundary; returns project.name or null. */
+export function matchProjectByPath(rawPath, projects, opts = {}) {
   const normPath = normalizeWorkspacePath(rawPath);
   if (!normPath || !Array.isArray(projects) || projects.length === 0) return null;
+  const { dataRoot = '', device = '' } = opts || {};
+  const reqDev = typeof device === 'string' ? device.trim() : '';
   let bestName = null;
   let bestLen = -1;
+  const mounted = [];
   for (const p of projects) {
     if (!p || typeof p.name !== 'string' || !p.name.trim()) continue;
     if (p.unmounted || p.archived || p.mounted === false) continue;
+    mounted.push(p);
+    if (!isProjectOnDevice(p, reqDev)) continue;
     const normWs = normalizeWorkspacePath(p.workspace);
     if (!normWs) continue;
     const prefix = normWs.endsWith('/') ? normWs : `${normWs}/`;
@@ -139,5 +175,93 @@ export function matchProjectByPath(rawPath, projects) {
       }
     }
   }
+  if (!reqDev) {
+    const normRoot = normalizeWorkspacePath(dataRoot);
+    const sub = extractDataRootProjectDir(normPath, normRoot);
+    if (sub) {
+      const target = sub.dirName.toLowerCase();
+      const matched = mounted.find((p) => p.name.trim().toLowerCase() === target);
+      if (matched && sub.matchLen > bestLen) {
+        bestLen = sub.matchLen;
+        bestName = matched.name.trim();
+      }
+    }
+  }
   return bestName;
+}
+
+export function extractUploadsSessionId(rawPath) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return '';
+  const slashed = rawPath.trim().replace(/\\/g, '/');
+  const m = slashed.match(/(?:^|\/)uploads\/([^/]+)\//i);
+  if (!m || !m[1] || m[1].toLowerCase() === 'pickups') return '';
+  return m[1];
+}
+
+/** Unified Canvas tab project attribution resolver:
+ *  1. Explicit `project`
+ *  2. Mounted project workspace / `<dataRoot>/projects/<project>/` (longest prefix + device)
+ *  3. Session / Bot attribution (`uploads/<sessionId>/...` or single-project Bot)
+ *  4. null (unassigned) */
+export function resolveCanvasTabProject({
+  project = null,
+  absPath = null,
+  filePath = null,
+  remotePath = null,
+  pointer = null,
+  device = '',
+  sessionId = '',
+  botId = '',
+  projects = [],
+  dataRoot = '',
+  sessions = null,
+  bots = null,
+} = {}) {
+  const explicit = typeof project === 'string' ? project.trim() : '';
+  if (explicit) return { project: explicit, explicit: true };
+
+  const candidatePath = absPath || filePath || remotePath || pointer?.path || '';
+  const candidateDevice = (typeof device === 'string' && device.trim()) ? device.trim() : (pointer?.device || '');
+
+  if (candidatePath && Array.isArray(projects) && projects.length > 0) {
+    const matched = matchProjectByPath(candidatePath, projects, { dataRoot, device: candidateDevice });
+    if (matched) return { project: matched, explicit: false };
+  }
+
+  const sid = (typeof sessionId === 'string' && sessionId.trim())
+    ? sessionId.trim()
+    : extractUploadsSessionId(candidatePath);
+
+  let resolvedBotId = typeof botId === 'string' ? botId.trim() : '';
+  if (sid && Array.isArray(sessions)) {
+    const sess = sessions.find((s) => s && s.id === sid);
+    if (sess && typeof sess.project === 'string' && sess.project.trim()) {
+      return { project: sess.project.trim(), explicit: false };
+    }
+    if (!resolvedBotId && sess && typeof sess.botId === 'string' && sess.botId.trim()) {
+      resolvedBotId = sess.botId.trim();
+    }
+  }
+  const botObj = Array.isArray(bots)
+    ? bots.find((b) => b && ((resolvedBotId && b.id === resolvedBotId) || (sid && (b.sessionId === sid || `bot-sess-${b.id}` === sid))))
+    : null;
+  if (!resolvedBotId && botObj?.id) resolvedBotId = botObj.id;
+
+  if (resolvedBotId && Array.isArray(projects) && projects.length > 0) {
+    const matchedProjects = projects.filter((p) => {
+      if (!p || typeof p.name !== 'string' || !p.name.trim()) return false;
+      if (p.unmounted || p.archived || p.mounted === false) return false;
+      if (Array.isArray(p.botIds) && p.botIds.includes(resolvedBotId)) return true;
+      if (Array.isArray(p.bots) && p.bots.some((b) => b && b.id === resolvedBotId)) return true;
+      if (botObj && Array.isArray(botObj.projectIds)) {
+        return botObj.projectIds.some((ref) => ref === p.id || ref === p.name);
+      }
+      return false;
+    });
+    if (matchedProjects.length === 1) {
+      return { project: matchedProjects[0].name.trim(), explicit: false };
+    }
+  }
+
+  return { project: null, explicit: false };
 }

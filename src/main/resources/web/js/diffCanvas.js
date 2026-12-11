@@ -267,7 +267,11 @@ export function openFileChangesCanvas(payload, opts = {}) {
   const f = files[focus];
   const id = `filechanges:${payload.nodeId || payload.generatedAt || 'adhoc'}`;
   const title = baseName(f?.path) || `Diff · ${files.length} file${files.length === 1 ? '' : 's'}`;
-  const entry = openTab(id, esc(title), { type: 'filechanges', closable: true });
+  const entry = openTab(id, esc(title), {
+    type: 'filechanges',
+    closable: true,
+    project: payload?.project || opts?.project || null,
+  });
   if (!entry) return null;
   // Refocus on a reused tab: sync the card title to the newly focused file
   // (openTab's dedupe branch ignores its title argument), then re-activate so

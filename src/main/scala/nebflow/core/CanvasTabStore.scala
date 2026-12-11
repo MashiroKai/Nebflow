@@ -528,4 +528,25 @@ class CanvasTabStore(path: os.Path, ledgerLimit: Int = 100000):
       finally CanvasTabStore.mergeGate.release()
       end try
     }
+
+  /**
+   * 幂等批量回填存量标签页缺失的 `project` 字段（在合并闸内读→回填→原子写，
+   * 与并发 PUT/applyOperation 完全串行，无写竞态）。
+   */
+  def backfillProjects(
+    projects: List[nebflow.core.project.ProjectDef],
+    dataRoot: os.Path,
+    bots: List[BotRecord]
+  ): IO[Option[Json]] =
+    IO.blocking {
+      CanvasTabStore.mergeGate.acquire()
+      try
+        loadSync().map { prev =>
+          val (updated, changed) = CanvasTabProjectResolver.backfillTabsJson(prev, projects, dataRoot, bots)
+          if changed then AtomicJson.writeSync(path, updated.noSpaces)
+          updated
+        }
+      finally CanvasTabStore.mergeGate.release()
+      end try
+    }
 end CanvasTabStore

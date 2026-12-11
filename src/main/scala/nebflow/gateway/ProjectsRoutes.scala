@@ -220,7 +220,8 @@ private[gateway] object ProjectsRoutes:
                   )
                   Json.fromFields(base ++ botFields(p))
                 }.asJson,
-                "unmounted" -> unmountedRows.asJson
+                "unmounted" -> unmountedRows.asJson,
+                "dataRoot" -> PathUtil.dataRoot.toString.asJson
               )
             }
             .flatMap(Ok(_))
