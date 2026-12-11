@@ -1087,12 +1087,25 @@ function probeLoopbackPixel(host, port, expectId) {
 /** 闸② 回执（`/api/health/loopback-info`）：同款判别式，成功带 port。 */
 /** @typedef {{ok:true, port:number, reason?:string} | {ok:false, reason:string, port?:number}} Gate2Result */
 
-function isAlreadyLocalOrigin() {
+/**
+ * 判定当前控制台是否处于「本机/本地直连」源（`http:` 或环回主机 `localhost` / `127.0.0.1` / `[::1]`）。
+ * 本机本地状态下绝不因 NebLink 断连/重连或近路探测触发整页跳转/reload。
+ * @param {Location | { protocol?: string, hostname?: string } | null} [loc]
+ * @returns {boolean}
+ */
+export function isLocalConsoleOrigin(loc = typeof location !== 'undefined' ? location : null) {
   try {
-    return typeof location !== 'undefined' && location.protocol === 'http:';
+    if (!loc) return false;
+    if (loc.protocol === 'http:') return true;
+    const host = String(loc.hostname || '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
   } catch (_) {
     return false;
   }
+}
+
+function isAlreadyLocalOrigin() {
+  return isLocalConsoleOrigin();
 }
 
 async function attemptLoopbackNearPath() {
