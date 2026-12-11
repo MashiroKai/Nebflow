@@ -251,6 +251,7 @@ export function createOfficeShell(pane, opts) {
 
       const otherBtn = document.createElement('button');
       otherBtn.type = 'button';
+      otherBtn.setAttribute('role', 'menuitem');
       otherBtn.className = 'project-open-menu-item project-open-other-btn';
       otherBtn.innerHTML = '<span class="project-open-app-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span><span>选择其他应用…</span>';
 

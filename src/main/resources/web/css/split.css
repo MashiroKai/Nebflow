@@ -5989,10 +5989,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
 }
 
 .office-toast {
-  position: absolute;
-  top: 58px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: fixed;
+  left: 16px;
+  bottom: 20px;
+  top: auto;
+  transform: none;
   z-index: 120;
   padding: 7px 14px;
   border-radius: var(--ds-radius-pill, 999px);
@@ -6594,5 +6595,12 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .excel-workspace {
     padding: 4px 10px 92px;
+  }
+  .office-toast {
+    left: 12px;
+    bottom: 72px;
+    top: auto;
+    transform: none;
+    max-width: calc(100vw - 24px);
   }
 }

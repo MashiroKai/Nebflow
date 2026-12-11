@@ -222,6 +222,8 @@
   width: 100%;
   min-height: var(--dropdown-item-height);
   padding: 0 8px;
+  -webkit-appearance: none;
+  appearance: none;
   border: 0;
   border-radius: 7px;
   background: transparent;
