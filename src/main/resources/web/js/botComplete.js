@@ -1,12 +1,13 @@
-// botComplete.js — `@` 补全的数据面（Bot + 好友 + 群聊）+ provider 注册 + 头像/点击兜底.
+// botComplete.js — `@` 补全的数据面（Bot + 好友 + 群聊 + 设备）+ provider 注册 + 头像/点击兜底.
 //
 // 与 `#` 项目（mentionComplete.js）共用 tokenComplete.js 单一补全引擎：
-//   · `@` 触发统一补全列表（展示头像、名字、类型徽标 Bot/好友/群聊 与简要说明），选中插入 `@<名称> `；
-//   · 共享 Bot 快照（botMode.js getCachedBots / ensureBotsLoaded）与好友/群聊快照；
+//   · `@` 触发统一补全列表（展示头像/设备图标、名字、类型徽标 Bot/好友/群聊/设备 与简要说明），选中插入 `@<名称> `；
+//   · 共享 Bot 快照（botMode.js getCachedBots / ensureBotsLoaded）、好友/群聊快照与设备花名册（deviceRoster.js）；
 //   · 图片头像加载失败走 capture-phase error 监听，自动退回首字圆形徽标，零内联 JS。
 
 import { ensureBotsLoaded, getCachedBots, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
 import { createAvatarElement } from './avatarRender.js';
+import { getDeviceRoster, getDeviceRosterSnapshot } from './deviceRoster.js';
 import { getFriends as fetchFriendsApi, getGroups as fetchGroupsApi, friendStateSnapshot } from './friendsApi.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
 import { EVENTS } from './events.js';
@@ -24,8 +25,8 @@ let socialInFlight = null;
 const SOCIAL_CACHE_TTL_MS = 30_000;
 
 function notifyBotsArrival() {
-  const bots = getBotsSnapshot();
-  if (bots.length === 0 || !arrivalCbs) return;
+  const targets = getMentionTargetsSnapshot();
+  if (targets.length === 0 || !arrivalCbs) return;
   const cbs = arrivalCbs;
   arrivalCbs = null;
   for (const fn of cbs) {
@@ -54,8 +55,43 @@ export function getBotsSnapshot() {
 }
 
 /**
- * 同步读取已缓存的好友 + 群聊 + Bot 统一候选目标（供输入框芯片与整块退格识别）。
- * @returns {Array<{kind: 'bot'|'friend'|'group', id: string, name: string, avatarUrl?: string, avatar?: any, raw: any}>}
+ * 归一设备花名册（self + peers，按 id / 小写名去重；self 恒在且在线）。
+ * @param {any} roster
+ * @returns {Array<{id: string, name: string, platform: string, userDescription: string, online: boolean, isSelf: boolean}>}
+ */
+function collectRosterDevices(roster) {
+  if (!roster) return [];
+  const out = [];
+  const seenIds = new Set();
+  const seenNames = new Set();
+  const pushDevice = (d, isSelf) => {
+    if (!d) return;
+    const id = String(d.id || '').trim();
+    const name = String(d.name || id).trim();
+    if (!name) return;
+    const lname = name.toLowerCase();
+    if ((id && seenIds.has(id)) || seenNames.has(lname)) return;
+    if (id) seenIds.add(id);
+    seenNames.add(lname);
+    out.push({
+      id,
+      name,
+      platform: typeof d.platform === 'string' ? d.platform.trim() : '',
+      userDescription: typeof d.userDescription === 'string' ? d.userDescription.trim() : '',
+      online: isSelf ? true : d.online === true,
+      isSelf,
+    });
+  };
+  if (roster.self) pushDevice(roster.self, true);
+  if (Array.isArray(roster.peers)) {
+    for (const p of roster.peers) pushDevice(p, false);
+  }
+  return out;
+}
+
+/**
+ * 同步读取已缓存的好友 + 群聊 + Bot + 设备统一候选目标（供输入框芯片、消息渲染与整块退格识别）。
+ * @returns {Array<{kind: 'bot'|'friend'|'group'|'device', id: string, name: string, avatarUrl?: string, avatar?: any, platform?: string, online?: boolean, isSelf?: boolean, raw: any}>}
  */
 export function getMentionTargetsSnapshot() {
   const out = [];
@@ -76,6 +112,17 @@ export function getMentionTargetsSnapshot() {
     const name = String(g.title || gid).trim();
     if (!name) continue;
     out.push({ kind: 'group', id: gid, name, raw: g });
+  }
+  for (const d of collectRosterDevices(getDeviceRosterSnapshot())) {
+    out.push({
+      kind: 'device',
+      id: d.id,
+      name: d.name,
+      platform: d.platform,
+      online: d.online,
+      isSelf: d.isSelf,
+      raw: d,
+    });
   }
   return out;
 }
@@ -112,20 +159,35 @@ export function getBotsListGen() {
   return botsListGen;
 }
 
-/** 预热 Bot / 好友 / 群聊清单（静默，永不 reject）。 */
+/** 预热 Bot / 好友 / 群聊 / 设备清单（静默，永不 reject）。 */
 export function preheatBots() {
   if (botEnabled()) {
     void ensureBotsLoaded().catch(() => []);
   }
-  void ensureSocialLoaded().catch(() => ({ friends: [], groups: [] }));
+  void ensureSocialLoaded()
+    .then(({ friends, groups }) => {
+      if ((friends && friends.length > 0) || (groups && groups.length > 0)) {
+        botsListGen++;
+        notifyBotsArrival();
+      }
+    })
+    .catch(() => ({ friends: [], groups: [] }));
+  void getDeviceRoster()
+    .then((roster) => {
+      if (collectRosterDevices(roster).length > 0) {
+        botsListGen++;
+        notifyBotsArrival();
+      }
+    })
+    .catch(() => null);
 }
 
 /**
- * 订阅「Bot 清单首次非空到达」（每页加载最多一次）。
+ * 订阅「@ 提及目标清单首次非空到达」（每页加载最多一次）。
  * @param {() => void} cb
  */
 export function onBotsArrival(cb) {
-  if (getBotsSnapshot().length > 0) {
+  if (getMentionTargetsSnapshot().length > 0) {
     cb();
     return;
   }
@@ -204,6 +266,71 @@ export function createGroupMentionAvatarElement(group, size = 18) {
   return el;
 }
 
+/**
+ * 根据平台/设备名选择设备图标类型（smartphone / laptop / monitor）。
+ * @param {string} [platform]
+ * @param {string} [name]
+ * @returns {'smartphone'|'laptop'|'monitor'}
+ */
+export function resolveDeviceIconType(platform, name) {
+  const p = String(platform || '').toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (p.includes('ios') || p.includes('android') || p.includes('phone') || p.includes('mobile') || n.includes('iphone') || n.includes('ipad') || n.includes('pixel')) {
+    return 'smartphone';
+  }
+  if (p.includes('mac') || p.includes('darwin') || n.includes('macbook') || n.includes('laptop')) {
+    return 'laptop';
+  }
+  return 'monitor';
+}
+
+/**
+ * 构建设备提及图标 DOM（Lucide monitor/laptop/smartphone 矢量图标，无头像绿点；离线态用图标次级色）。
+ * @param {any} device
+ * @param {number} [size]
+ * @returns {HTMLSpanElement}
+ */
+export function createDeviceMentionIconElement(device, size = 18) {
+  const wrap = document.createElement('span');
+  const online = device?.isSelf ? true : device?.online !== false;
+  wrap.className = 'device-mention-icon' + (online ? '' : ' is-offline');
+  wrap.style.width = `${size}px`;
+  wrap.style.height = `${size}px`;
+  wrap.setAttribute('aria-hidden', 'true');
+
+  const iconType = resolveDeviceIconType(device?.platform, device?.name);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  const iconSize = Math.max(12, Math.round(size * 0.72));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(iconSize));
+  svg.setAttribute('height', String(iconSize));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+
+  const addEl = (tag, attrs) => {
+    const el = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+  if (iconType === 'smartphone') {
+    addEl('rect', { width: '14', height: '20', x: '5', y: '2', rx: '2', ry: '2' });
+    addEl('path', { d: 'M12 18h.01' });
+  } else if (iconType === 'laptop') {
+    addEl('path', { d: 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16' });
+  } else {
+    addEl('rect', { width: '20', height: '14', x: '2', y: '3', rx: '2' });
+    addEl('line', { x1: '8', x2: '16', y1: '21', y2: '21' });
+    addEl('line', { x1: '12', x2: '12', y1: '17', y2: '21' });
+  }
+
+  wrap.appendChild(svg);
+  return wrap;
+}
+
 async function loadMentionCandidates() {
   let bots = [];
   if (botEnabled()) {
@@ -217,7 +344,10 @@ async function loadMentionCandidates() {
       }
     }
   }
-  const { friends, groups } = await ensureSocialLoaded();
+  const [{ friends, groups }, roster] = await Promise.all([
+    ensureSocialLoaded(),
+    getDeviceRoster().catch(() => null),
+  ]);
 
   const botItems = bots.map((b) => {
     const intro = typeof b.intro === 'string' ? b.intro.trim() : '';
@@ -280,10 +410,28 @@ async function loadMentionCandidates() {
       };
     });
 
-  return [...botItems, ...friendItems, ...groupItems];
+  const devices = collectRosterDevices(roster);
+  const deviceItems = devices.map((d) => {
+    const statusLabel = d.isSelf
+      ? (t('mention.deviceSelf') || '本机')
+      : (d.online ? (t('mention.deviceOnline') || '在线') : (t('mention.deviceOffline') || '离线'));
+    const subtitle = [statusLabel, d.platform, d.userDescription].filter(Boolean).join(' · ');
+    return {
+      kind: 'device',
+      name: d.name,
+      badges: [t('mention.kindDevice') || '设备'],
+      subtitle,
+      detail: [d.name, d.id, d.platform, d.userDescription].filter(Boolean).join(' '),
+      createdAt: d.isSelf ? 2 : (d.online ? 1 : 0),
+      renderAvatar: () => createDeviceMentionIconElement(d, 20),
+      ref: d,
+    };
+  });
+
+  return [...botItems, ...friendItems, ...groupItems, ...deviceItems];
 }
 
-// ── provider 注册（`@` Bot + 好友 + 群聊）────────────────────────────────────
+// ── provider 注册（`@` Bot + 好友 + 群聊 + 设备）────────────────────────────────
 registerProvider({
   id: 'bot',
   trigger: '@',
@@ -310,6 +458,8 @@ document.addEventListener('click', (e) => {
   if (!(target instanceof Element)) return;
   const tag = target.closest('.bot-mention-tag');
   if (!tag) return;
+  const mentionKind = tag.getAttribute('data-mention-kind') || 'bot';
+  if (mentionKind !== 'bot') return;
   const botId = tag.getAttribute('data-bot-id') || '';
   const botName = tag.getAttribute('data-bot-name') || '';
   const bots = getBotsSnapshot();

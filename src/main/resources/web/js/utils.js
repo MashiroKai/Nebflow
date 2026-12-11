@@ -357,7 +357,67 @@ export function resolveBotAvatarSrc(bot) {
   return withVer.startsWith('/api/') ? appendDeviceRouteQuery(withVer) : withVer;
 }
 
+function resolveDeviceMentionIconKind(bot) {
+  const p = String((bot && bot.platform) || '').toLowerCase();
+  const n = String((bot && bot.name) || '').toLowerCase();
+  if (p.includes('ios') || p.includes('android') || p.includes('phone') || p.includes('mobile') || n.includes('iphone') || n.includes('ipad') || n.includes('pixel')) {
+    return 'smartphone';
+  }
+  if (p.includes('mac') || p.includes('darwin') || n.includes('macbook') || n.includes('laptop')) {
+    return 'laptop';
+  }
+  return 'monitor';
+}
+
+function buildDeviceMentionIconHtml(bot) {
+  const iconKind = resolveDeviceMentionIconKind(bot);
+  const cls = 'device-mention-icon' + (bot && bot.online === false ? ' is-offline' : '');
+  const inner = iconKind === 'smartphone'
+    ? '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>'
+    : iconKind === 'laptop'
+      ? '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>'
+      : '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>';
+  return '<span class="' + cls + '" aria-hidden="true">'
+    + '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    + inner + '</svg></span>';
+}
+
+function buildDeviceMentionIconDom(bot) {
+  const span = document.createElement('span');
+  span.className = 'device-mention-icon' + (bot && bot.online === false ? ' is-offline' : '');
+  span.setAttribute('aria-hidden', 'true');
+  const iconKind = resolveDeviceMentionIconKind(bot);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const addEl = (tag, attrs) => {
+    const el = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+  if (iconKind === 'smartphone') {
+    addEl('rect', { width: '14', height: '20', x: '5', y: '2', rx: '2', ry: '2' });
+    addEl('path', { d: 'M12 18h.01' });
+  } else if (iconKind === 'laptop') {
+    addEl('path', { d: 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16' });
+  } else {
+    addEl('rect', { width: '20', height: '14', x: '2', y: '3', rx: '2' });
+    addEl('line', { x1: '8', x2: '16', y1: '21', y2: '21' });
+    addEl('line', { x1: '12', x2: '12', y1: '17', y2: '21' });
+  }
+  span.appendChild(svg);
+  return span;
+}
+
 function buildBotAvatarHtml(bot) {
+  if (bot && bot.kind === 'device') return buildDeviceMentionIconHtml(bot);
   const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
   const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || 'B');
   const src = resolveBotAvatarSrc(bot);
@@ -391,6 +451,7 @@ function buildBotAvatarHtml(bot) {
 }
 
 function buildBotAvatarDom(bot) {
+  if (bot && bot.kind === 'device') return buildDeviceMentionIconDom(bot);
   const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
   const initial = name.trim().charAt(0).toUpperCase() || 'B';
   const src = resolveBotAvatarSrc(bot);
@@ -568,7 +629,8 @@ function restoreMentions(html, blocks) {
     if (rec.bot) {
       const idAttr = escapeHtml(rec.bot.id || '').replace(/"/g, '&quot;');
       const nameAttr = escapeHtml(rec.bot.name || rec.slice).replace(/"/g, '&quot;');
-      return '<span class="bot-mention-tag" data-bot-id="' + idAttr + '" data-bot-name="' + nameAttr + '" role="button" tabindex="0">'
+      const kindAttr = escapeHtml(rec.bot.kind || 'bot').replace(/"/g, '&quot;');
+      return '<span class="bot-mention-tag" data-mention-kind="' + kindAttr + '" data-bot-id="' + idAttr + '" data-bot-name="' + nameAttr + '" role="button" tabindex="0">'
         + buildBotAvatarHtml(rec.bot)
         + '<span class="bot-mention-name">@' + escapeHtml(rec.slice) + '</span></span>';
     }
@@ -1689,6 +1751,7 @@ export function appendTextWithMentions(parent, text) {
       if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
       const span = document.createElement('span');
       span.className = 'bot-mention-tag';
+      span.setAttribute('data-mention-kind', bhit.bot.kind || 'bot');
       span.setAttribute('data-bot-id', bhit.bot.id || '');
       span.setAttribute('data-bot-name', bhit.bot.name);
       span.setAttribute('role', 'button');
@@ -1897,6 +1960,7 @@ function wrapMentionsInTextNode(textNode, projects, todos = [], bots = []) {
     const span = document.createElement('span');
     if (bot) {
       span.className = 'bot-mention-tag';
+      span.setAttribute('data-mention-kind', bot.kind || 'bot');
       span.setAttribute('data-bot-id', bot.id || '');
       span.setAttribute('data-bot-name', bot.name);
       span.setAttribute('role', 'button');

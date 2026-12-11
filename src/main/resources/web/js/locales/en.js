@@ -928,6 +928,13 @@ export default {
   // the popup's no-match state and its ARIA label only.
   'mention.title': 'Projects',
   'mention.noMatch': 'No matching projects',
+  'mention.kindBot': 'Bot',
+  'mention.kindFriend': 'Friend',
+  'mention.kindGroup': 'Group',
+  'mention.kindDevice': 'Device',
+  'mention.deviceSelf': 'This device',
+  'mention.deviceOnline': 'Online',
+  'mention.deviceOffline': 'Offline',
   'botComplete.title': 'Bots',
   'botComplete.noMatch': 'No matching bots',
   // `#` todo-reference completion (todo name+detail batch, 2026-11-05).
