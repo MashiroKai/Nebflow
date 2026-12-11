@@ -1,6 +1,7 @@
 package nebflow.agent
 
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.core.{BotRecord, ModelRoles}
 import nebflow.llm.ProviderRegistry
@@ -146,6 +147,33 @@ class DelegateSubagentModelRoutingSpec extends CatsEffectSuite:
         _ <- writeSlotModel(tmp, "subagent", None)
         mDelegateFallback <- resolveForDelegate(reg, "delegate-nebflow-cccc3333", Some("kernel"), Some(botFollowGlobal))
         _ = assertEquals(mDelegateFallback.flatMap(_.preferred), Some("p1/main-m"))
+      yield ()
+    }
+  }
+
+  test("all 4 delegate modes + absent/unknown mode route to subagent slot and ignore legacy hidden sidecars") {
+    withTempDataRoot { tmp =>
+      for
+        reg <- Ref.of[IO, NebflowServiceConfig](cfg).map(r => new ProviderRegistry(r, NullBackend))
+        _ <- writeSlotModel(tmp, "Nebula", Some("p1/main-m"))
+        _ <- writeSlotModel(tmp, "subagent", Some("p2/sub-m1"))
+        // Legacy hidden slot sidecars on disk must not hijack any delegate mode
+        _ <- writeSlotModel(tmp, "kernel", Some("p3/sub-m2"))
+        _ <- writeSlotModel(tmp, "node", Some("p3/sub-m2"))
+        _ <- writeSlotModel(tmp, "project-dispatcher", Some("p3/sub-m2"))
+        _ <- writeSlotModel(tmp, "nebflow", Some("p3/sub-m2"))
+
+        modes = List(Some("kernel"), Some("dispatcher"), Some("node"), Some("subagent"), None, Some("merger"))
+        results <- modes.zipWithIndex.map { case (m, idx) =>
+          resolveForDelegate(reg, s"delegate-nebflow-dddd000$idx", m, ownerBot = None).map(m -> _)
+        }.sequence
+        _ = results.foreach { case (m, resolved) =>
+          assertEquals(
+            resolved.flatMap(_.preferred),
+            Some("p2/sub-m1"),
+            s"delegate mode=$m must hit subagent slot p2/sub-m1"
+          )
+        }
       yield ()
     }
   }

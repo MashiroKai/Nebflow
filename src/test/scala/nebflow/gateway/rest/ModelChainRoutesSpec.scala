@@ -157,9 +157,9 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       }
     }
 
-  test("GET follower (kernel) → mode=follow, chain null, effectiveChain = Nebula's chain"):
+  test("GET follower (subagent) → mode=follow, chain null, effectiveChain = Nebula's chain"):
     withFixture { () =>
-      getJson("/agents/kernel/model").flatMap { resp =>
+      getJson("/agents/subagent/model").flatMap { resp =>
         resp.as[io.circe.Json].map { json =>
           val hc = json.hcursor
           assertEquals(hc.downField("mode").as[String], Right("follow"))
@@ -171,7 +171,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       }
     }
 
-  test("PUT /agents/kernel/model → fork; a second GET reports the fork; null returns to follow"):
+  test("PUT /agents/subagent/model → fork; a second GET reports the fork; null returns to follow"):
     withFixture { () =>
       val fork = io.circe.Json.obj(
         "model" -> io.circe.Json.obj(
@@ -180,23 +180,23 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
         )
       )
       for
-        resp <- putJson("/agents/kernel/model", fork)
+        resp <- putJson("/agents/subagent/model", fork)
         putJson0 <- resp.as[io.circe.Json]
         _ = assertEquals(resp.status, Status.Ok)
         _ = assertEquals(putJson0.hcursor.downField("mode").as[String], Right("explicit"))
         _ = assertEquals(putJson0.hcursor.downField("resolvedFrom").as[String], Right("own-chain"))
         _ = assertEquals(putJson0.hcursor.downField("chain").downField("preferred").as[String], Right("kimi/kimi-k3"))
-        after <- getJson("/agents/kernel/model")
+        after <- getJson("/agents/subagent/model")
         afterJson <- after.as[io.circe.Json]
         _ = assertEquals(afterJson.hcursor.downField("mode").as[String], Right("explicit"))
-        _ = assert(os.read(PathUtil.dataRoot / "agents" / "kernel" / "agent.json").contains("kimi/kimi-k3"))
+        _ = assert(os.read(PathUtil.dataRoot / "agents" / "subagent" / "agent.json").contains("kimi/kimi-k3"))
         // return to follow: null model removes the key
-        back <- putJson("/agents/kernel/model", io.circe.Json.obj("model" -> io.circe.Json.Null))
+        back <- putJson("/agents/subagent/model", io.circe.Json.obj("model" -> io.circe.Json.Null))
         backJson <- back.as[io.circe.Json]
         _ = assertEquals(backJson.hcursor.downField("mode").as[String], Right("follow"))
         _ = assertEquals(backJson.hcursor.downField("resolvedFrom").as[String], Right("nebula-chain"))
         _ = assert(
-          !os.read(PathUtil.dataRoot / "agents" / "kernel" / "agent.json").contains("kimi/kimi-k3"),
+          !os.read(PathUtil.dataRoot / "agents" / "subagent" / "agent.json").contains("kimi/kimi-k3"),
           "follow transition must remove the stored chain"
         )
       yield ()
@@ -210,7 +210,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
         "fallbacks" -> io.circe.Json.arr()
       )
       for
-        resp <- putJson("/agents/general/model", bare)
+        resp <- putJson("/agents/subagent/model", bare)
         json <- resp.as[io.circe.Json]
       yield
         assertEquals(resp.status, Status.Ok)
@@ -395,7 +395,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       end for
     }
 
-  test("PUT kernel chain preserves all explicit session pins"):
+  test("PUT subagent chain preserves all explicit session pins"):
     withFixture { () =>
       val nul = null.asInstanceOf[ProviderConfig]
       val mainOutOfChain = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
@@ -414,7 +414,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       val resources = mkResources(seeded)
       val routes = mkRoutes(resources)
       for
-        resp <- putChain(routes, "kernel", hotApplyChain)
+        resp <- putChain(routes, "subagent", hotApplyChain)
         _ = assertEquals(resp.status, Status.Ok)
         overrides <- resources.sessionModelOverrides.get
       yield
@@ -424,7 +424,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
     }
 
   test("PUT category chain preserves persisted and in-memory explicit pins"):
-    // Persisted leg: both kernel and main edits preserve explicit SessionMeta.modelRef values.
+    // Persisted leg: both subagent and main edits preserve explicit SessionMeta.modelRef values.
     withFixture { () =>
       val home = os.temp.dir(prefix = "nb-modelchain-store")
       val store = nebflow.core.SessionStore(home / "sessions", home / "tasks")
@@ -443,22 +443,22 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
             )
           )
           routes = mkRoutes(resources, Some(store))
-          kernelResp <- putChain(routes, "kernel", hotApplyChain)
-          afterKernelMemory <- resources.sessionModelOverrides.get
-          staleAfterKernel <- store.getSessionMeta(stale.id)
+          subagentResp <- putChain(routes, "subagent", hotApplyChain)
+          afterSubagentMemory <- resources.sessionModelOverrides.get
+          staleAfterSubagent <- store.getSessionMeta(stale.id)
           nebulaResp <- putChain(routes, "Nebula", hotApplyChain)
           afterNebulaMemory <- resources.sessionModelOverrides.get
           staleAfterNebula <- store.getSessionMeta(stale.id)
           keeperAfterNebula <- store.getSessionMeta(keeper.id)
         yield
-          assertEquals(kernelResp.status, Status.Ok)
+          assertEquals(subagentResp.status, Status.Ok)
           // PresenceRoutes.scala:1418–1423: explicit session pins are preserved.
-          assert(afterKernelMemory.contains("delegate-kernel-one"), "kernel edit preserves the differing kernel pin")
-          assert(afterKernelMemory.contains(stale.id), "kernel edit keeps a main-category pin in memory")
+          assert(afterSubagentMemory.contains("delegate-kernel-one"), "subagent edit preserves the differing pin")
+          assert(afterSubagentMemory.contains(stale.id), "subagent edit keeps a main-category pin in memory")
           assertEquals(
-            staleAfterKernel.flatMap(_.modelRef),
+            staleAfterSubagent.flatMap(_.modelRef),
             Some("anon/anon-gone"),
-            "kernel edit keeps the persisted main pin"
+            "subagent edit keeps the persisted main pin"
           )
           assertEquals(nebulaResp.status, Status.Ok)
           assert(afterNebulaMemory.contains(stale.id), "main edit preserves the explicit out-of-chain pin")
@@ -497,7 +497,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           _ <- resources.sessionModelOverrides.update(_ + (session.id -> ModelCandidate("kimi", nul, "kimi-k3")))
           _ <- store.updateSessionModel(session.id, Some(chosenLater))
           // 3. Editing another category does not touch the choice.
-          kernelResp <- putChain(routes, "kernel", hotApplyChain)
+          subagentResp <- putChain(routes, "subagent", hotApplyChain)
           afterOtherCategory <- resources.sessionModelOverrides.get
           metaAfterOtherCategory <- store.getSessionMeta(session.id)
           // 4. Editing the owning category again still leaves the explicit choice intact.
@@ -509,7 +509,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           // PresenceRoutes.scala:1418–1423: category edits preserve explicit pins.
           assertEquals(afterUpdate.get(session.id), Some(ModelCandidate("anon", nul, "anon-gone")))
           assertEquals(metaAfterUpdate.flatMap(_.modelRef), Some("anon/anon-gone"))
-          assertEquals(kernelResp.status, Status.Ok)
+          assertEquals(subagentResp.status, Status.Ok)
           assert(
             afterOtherCategory.contains(session.id),
             "an edit of another category keeps the later choice in memory"
@@ -525,14 +525,14 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       program.guarantee(IO.blocking(os.remove.all(home)))
     }
 
-  test("all five class slots are writable and a class-chain update is visible to every session in that slot"):
+  test(
+    "converged class slots (Nebula, subagent, small-llm) are writable and subagent updates reach all delegate/background sessions"
+  ):
     withFixture { () =>
       val slots = List(
         "Nebula" -> "main-model",
-        "kernel" -> "kernel-model",
-        "project-dispatcher" -> "dispatcher-model",
-        "node" -> "node-model",
-        "subagent" -> "subagent-model"
+        "subagent" -> "subagent-model",
+        "small-llm" -> "small-model"
       )
       slots
         .traverse_ { case (slot, model) =>
@@ -549,56 +549,34 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           }
         }
         .map { _ =>
-          val sessions = List(
-            "main" -> List("main-session-a", "main-session-b"),
-            // 生产 id 形状（逐条锚见 ModelRoles 头注「分类判据」）：kernel 实例 = delegate-kernel-<8hex>。
-            "kernel" -> List("delegate-kernel-a1b2c3d4", "delegate-kernel-e5f6a7b8"),
-            "dispatcher" -> List("dispatcher-1a2b3c4d", "dispatcher-5e6f7a8b"),
-            "node" -> List("dag-orders-1-123456", "dag-orders-2-123457"),
-            "subagent" -> List("delegate-a", "delegate-b")
+          val configuredSub = nebflow.core.ModelRoles.ownChainOfSlot("subagent").flatMap(_.preferred)
+          assertEquals(configuredSub, Some("test/subagent-model"))
+          val subagentSessions = List(
+            "delegate-kernel-a1b2c3d4" -> None,
+            "delegate-nebflow-11112222" -> Some("kernel"),
+            "delegate-nebflow-33334444" -> Some("dispatcher"),
+            "delegate-nebflow-55556666" -> Some("node"),
+            "delegate-nebflow-77778888" -> Some("subagent"),
+            "delegate-nebflow-99990000" -> Some("merger"),
+            "delegate-a" -> None,
+            "dispatcher-1a2b3c4d" -> None,
+            "dag-orders-1-123456" -> None,
+            "node-proj-1" -> None,
+            "subagent-1a2b3c4d" -> None
           )
-          // 归槽批（2026-11-18）：`delegate-` 前缀不再声明类——delegate 身份的槽由
-          // **记录 mode** 判（真相来源 DelegateRegistry.Record.mode）。本 fixture 没有
-          // delegate 注册表记录，故归槽入参在此显式给出；形状判据本身已由
-          // ModelRolesSpec 逐条钉住（含「不给 mode ⇒ 未归槽」那条）。
-          val modeOf = Map(
-            "kernel" -> Some("kernel"),
-            "dispatcher" -> Some("dispatcher"),
-            "node" -> Some("node"),
-            "subagent" -> Some("subagent"),
-            "main" -> None
-          )
-          sessions.foreach { case (slot, ids) =>
-            val sidecarSlot = nebflow.core.ModelRoles.Slots.find(_._1 == slot).get._3
-            val configured = nebflow.core.ModelRoles.ownChainOfSlot(sidecarSlot).flatMap(_.preferred)
-            val expectedModel = slot match
-              case "main" => "main-model"
-              case "kernel" => "kernel-model"
-              case "dispatcher" => "dispatcher-model"
-              case "node" => "node-model"
-              case _ => "subagent-model"
-            assertEquals(configured, Some(s"test/$expectedModel"))
-            if slot != "main" then
-              ids.foreach { id =>
-                // 归槽返回值 = 槽目录名（slots 表第三列），不是 wire 名——dispatcher 的
-                // wire 名在 agents/ 下没有目录（首轮实跑把它直接喂 ownChainOf ⇒ 类切换静默失效）。
-                assertEquals(nebflow.core.ModelRoles.slotOfSessionId(Some(id), modeOf(slot)), Some(sidecarSlot))
-                assertEquals(
-                  nebflow.core.ModelRoles.slotChainOf(Some(id), modeOf(slot)).flatMap(_.preferred),
-                  configured
-                )
-              }
+          subagentSessions.foreach { case (id, mode) =>
+            assertEquals(nebflow.core.ModelRoles.slotOfSessionId(Some(id), mode), Some("subagent"))
+            assertEquals(
+              nebflow.core.ModelRoles.slotChainOf(Some(id), mode).flatMap(_.preferred),
+              configuredSub
+            )
           }
         }
     }
 
   test(
-    "wire spellings (main / dispatcher) are normalized to the slot sidecar — a class write never lands in an unread sidecar"
-  ) {
-    // 模型粒度批回归：`ModelRoles.isSlot` 允许 wire 拼写（main/dispatcher），但只有
-    // 槽目录名对应 agents/<dir>/agent.json。不归一时 `PUT /agents/main/model` 会就地
-    // 建 agents/main/agent.json，而引擎只读 agents/Nebula/ ⇒ 静默空写（五类粒度
-    // 「可配置」在该拼写下失效）。本用例钉住归一：写落 Nebula 槽、读走 project-dispatcher 槽。
+    "wire spelling 'main' is normalized to the Nebula slot sidecar; retired slots are refused on PUT and follow Nebula on GET"
+  ):
     withFixture { () =>
       for
         wrote <- putJson(
@@ -608,28 +586,26 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           )
         )
         wroteJson <- wrote.as[io.circe.Json]
-        dispatcher <- getJson("/agents/dispatcher/model")
-        dispatcherJson <- dispatcher.as[io.circe.Json]
+        dispatcherPut <- putJson(
+          "/agents/project-dispatcher/model",
+          io.circe.Json.obj(
+            "model" -> io.circe.Json.obj("preferred" -> "test/x".asJson, "fallbacks" -> io.circe.Json.arr())
+          )
+        )
+        dispatcherGet <- getJson("/agents/project-dispatcher/model")
+        dispatcherJson <- dispatcherGet.as[io.circe.Json]
       yield
         assertEquals(wrote.status, Status.Ok)
         assertEquals(wroteJson.hcursor.downField("mode").as[String], Right("explicit"))
         assert(
           os.read(PathUtil.dataRoot / "agents" / "Nebula" / "agent.json").contains("test/main-model"),
-          "the wire spelling 'main' must land in the Nebula slot sidecar (the only one the engine reads)"
+          "the wire spelling 'main' must land in the Nebula slot sidecar"
         )
-        assert(
-          !os.exists(PathUtil.dataRoot / "agents" / "main"),
-          "no phantom agents/main/ sidecar may be created"
-        )
-        // 读面同归一：dispatcher（wire）→ project-dispatcher（槽）的既有链。
-        assertEquals(dispatcherJson.hcursor.downField("mode").as[String], Right("explicit"))
-        assertEquals(
-          dispatcherJson.hcursor.downField("chain").downField("preferred").as[String],
-          Right("test/dispatcher-model"),
-          "the wire spelling 'dispatcher' must read the project-dispatcher slot sidecar"
-        )
+        assert(!os.exists(PathUtil.dataRoot / "agents" / "main"), "no phantom agents/main/ sidecar may be created")
+        assertEquals(dispatcherPut.status, Status.BadRequest, "retired slot project-dispatcher must be refused on PUT")
+        assertEquals(dispatcherJson.hcursor.downField("settable").as[Boolean], Right(false))
+        assertEquals(dispatcherJson.hcursor.downField("resolvedFrom").as[String], Right("nebula-chain"))
     }
-  }
 
   test("session-level switch is isolated to that session; it does not mutate class slots or sibling sessions"):
     val overrides = cats.effect.Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty)
@@ -655,14 +631,14 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
     withFixture { () =>
       for
         _ <- putJson(
-          "/agents/general/model",
+          "/agents/subagent/model",
           io.circe.Json.obj("preferred" -> io.circe.Json.Null.asJson, "fallbacks" -> io.circe.Json.arr())
         )
         _ <- IO {
-          val raw = os.read(PathUtil.dataRoot / "agents" / "general" / "agent.json")
+          val raw = os.read(PathUtil.dataRoot / "agents" / "subagent" / "agent.json")
           assert(!raw.contains("\"model\""), s"an empty chain must not be written: $raw")
         }
-        resp <- getJson("/agents/general/model")
+        resp <- getJson("/agents/subagent/model")
         json <- resp.as[io.circe.Json]
       yield assertEquals(json.hcursor.downField("mode").as[String], Right("follow"))
     }
@@ -715,24 +691,17 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
     "PUT a settable name with no agent dir → in-place sidecar + 200 (builtin-def); a non-settable name → 400 gate first"
   ):
     withFixture { () =>
-      // 本用例的前提是「该角色在盘上没有 agent 目录」——fixture 为五类槽用例
-      // 预置了 project-dispatcher 的 sidecar（模型粒度批），这里先摘掉它还原前提
-      // （否则读到既有 {"name","description",...} 而不是就地新建的 {"name"}）。
-      os.remove.all(PathUtil.dataRoot / "agents" / "project-dispatcher")
+      os.remove.all(PathUtil.dataRoot / "agents" / "subagent")
       for
-        fresh <- putJson("/agents/project-dispatcher/model", io.circe.Json.obj("model" -> io.circe.Json.Null))
+        fresh <- putJson("/agents/subagent/model", io.circe.Json.obj("model" -> io.circe.Json.Null))
         json <- fresh.as[io.circe.Json]
         stranger <- putJson("/agents/Nobody/model", io.circe.Json.obj("model" -> io.circe.Json.Null))
       yield
-        // builtin-def batch: a settable role has no agent dir on a fresh home,
-        // so the route creates the minimal {"name": ...} sidecar in place and
-        // proceeds — a settable name can no longer 404 (the model chain is a
-        // user setting, writable on every home shape).
         assertEquals(fresh.status, Status.Ok, "settable + no dir must end in an in-place sidecar write, not a 404")
         assertEquals(json.hcursor.downField("updated").as[Boolean], Right(true))
         assertEquals(json.hcursor.downField("mode").as[String], Right("follow"))
         val sidecar = io.circe.parser
-          .parse(os.read(PathUtil.dataRoot / "agents" / "project-dispatcher" / "agent.json")) match
+          .parse(os.read(PathUtil.dataRoot / "agents" / "subagent" / "agent.json")) match
           case Right(j) => j
           case Left(e) => fail(s"the created sidecar must be JSON: $e")
         assertEquals(
@@ -740,7 +709,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           Some(Set("name")),
           "a null chain leaves the sidecar bare: no model key may appear"
         )
-        assertEquals(sidecar.hcursor.downField("name").as[String], Right("project-dispatcher"))
+        assertEquals(sidecar.hcursor.downField("name").as[String], Right("subagent"))
         assertEquals(
           stranger.status,
           Status.BadRequest,

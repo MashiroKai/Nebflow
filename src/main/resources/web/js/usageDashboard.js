@@ -134,6 +134,66 @@ function hitRateOf(b) {
 function totalOf(b) { return (b.inputTokens || 0) + (b.outputTokens || 0); }
 function hasCacheData(b) { return !((b.cacheReadTokens || 0) === 0 && (b.inputTokens || 0) === 0); }
 
+const AGENT_SITE_KEYS = {
+  'session-auto-title': 'usage.agentLabel.autoTitle',
+  'plugin-alloc': 'usage.agentLabel.pluginAlloc',
+  'delegate-judge': 'usage.agentLabel.delegateJudge',
+  'health-check': 'usage.agentLabel.healthCheck',
+  'cold-pre-compact': 'usage.agentLabel.preCompact',
+  'delegate-card-digest': 'usage.agentLabel.cardDigest',
+  'loop-judge': 'usage.agentLabel.loopJudge',
+  'rule-judge': 'usage.agentLabel.ruleJudge',
+  'selection-explain': 'usage.agentLabel.selectionExplain',
+};
+const SUBAGENT_LEGACY_RE = /^(delegate-|subagent-|dispatcher-|dag-|node-|kernel-)/i;
+const SUBAGENT_LEGACY_EXACT = new Set([
+  'subagent', 'nebflow', 'kernel', 'node', 'project-dispatcher', 'dispatcher', 'general', 'executor',
+]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {Map<string, string>|null} */
+let botNamesCache = null;
+async function ensureBotNames(buckets) {
+  const hasBot = (buckets || []).some((b) => /^(bot:|bot-sess-)/i.test(String(b.key || '')));
+  if (!hasBot || botNamesCache !== null) return;
+  try {
+    const resp = await fetch('/api/bots', { headers: authHeaders() });
+    if (!resp.ok) { botNamesCache = new Map(); return; }
+    const data = await resp.json();
+    const map = new Map();
+    for (const b of (data?.bots || (Array.isArray(data) ? data : []))) {
+      if (b && b.id && b.name) map.set(String(b.id), String(b.name));
+    }
+    botNamesCache = map;
+  } catch {
+    botNamesCache = new Map();
+  }
+}
+
+/** Map raw/canonical agent bucket keys to human-readable 3-class labels. */
+export function agentDisplayName(rawKey) {
+  const k = String(rawKey || '').trim();
+  if (!k) return '';
+  const lower = k.toLowerCase();
+  if (lower === 'nebula' || lower === 'main' || lower.startsWith('ask-') || lower.startsWith('temp-') || UUID_RE.test(lower)) {
+    return t('usage.agentLabel.main');
+  }
+  if (lower === 'small-llm') return t('usage.agentLabel.smallLlm');
+  if (SUBAGENT_LEGACY_EXACT.has(lower) || SUBAGENT_LEGACY_RE.test(k)) {
+    return t('usage.agentLabel.subagent');
+  }
+  if (lower.startsWith('bot:') || lower.startsWith('bot-sess-')) {
+    const botId = lower.startsWith('bot:') ? k.slice(4) : k.slice('bot-sess-'.length);
+    const bot = Array.isArray(state.bots)
+      ? state.bots.find((b) => b && (b.id === botId || b.sessionId === 'bot-sess-' + botId))
+      : null;
+    const name = (bot && bot.name) ? bot.name : (botNamesCache?.get(botId) || botId);
+    return t('usage.agentLabel.bot', { name });
+  }
+  if (AGENT_SITE_KEYS[lower]) return t(AGENT_SITE_KEYS[lower]);
+  return k;
+}
+
 // ── API ─────────────────────────────────────────────────────────────
 function aggUrl(params) {
   const q = new URLSearchParams();
@@ -496,6 +556,7 @@ async function loadSummary() {
     topModel = tm ? tm.key : '';
     topModelCost = tm ? (tm.costEquivalent || 0) : 0;
 
+    await ensureBotNames(agents.buckets);
     populateFilterOptions(agents);
     renderSummary();
     const emptyEl = document.getElementById('usage-empty');
@@ -584,9 +645,9 @@ function populateFilterOptions(agentsAgg) {
   }
   models.delete('');
   fillSelect(modelSel, [...models], filters.model);
-  fillSelect(agentSel, (agentsAgg.buckets || []).map((b) => b.key), filters.agent);
+  fillSelect(agentSel, (agentsAgg.buckets || []).map((b) => b.key), filters.agent, agentDisplayName);
 }
-function fillSelect(sel, keys, current) {
+function fillSelect(sel, keys, current, labelOf) {
   const prev = current;
   sel.innerHTML = '';
   const all = document.createElement('option');
@@ -596,7 +657,7 @@ function fillSelect(sel, keys, current) {
   for (const k of keys) {
     const o = document.createElement('option');
     o.value = k;
-    o.textContent = k;
+    o.textContent = labelOf ? labelOf(k) : k;
     sel.appendChild(o);
   }
   sel.value = prev;
@@ -662,7 +723,7 @@ function renderSummaryCards() {
     hitSub, true);
   cards.push(hitCard);
 
-  cards.push(card(t('usage.topAgent'), topAgent || t('usage.noData'), '', topAgent ? fmtTokens(topAgentCost) : ''));
+  cards.push(card(t('usage.topAgent'), topAgent ? agentDisplayName(topAgent) : t('usage.noData'), '', topAgent ? fmtTokens(topAgentCost) : ''));
   cards.push(card(t('usage.topModel'), topModel || t('usage.noData'), '', topModel ? fmtTokens(topModelCost) : ''));
 
   for (const c of cards) wrap.appendChild(c);
@@ -801,7 +862,8 @@ function renderHeatmap() {
   if (dimLabel) {
     if (heatDim !== 'total' && heatDimValue) {
       dimLabel.hidden = false;
-      dimLabel.textContent = t('usage.heatDimLabel', { dim: t('usage.heatDim.' + heatDim), value: heatDimValue });
+      const displayVal = heatDim === 'agent' ? agentDisplayName(heatDimValue) : heatDimValue;
+      dimLabel.textContent = t('usage.heatDimLabel', { dim: t('usage.heatDim.' + heatDim), value: displayVal });
     } else {
       dimLabel.hidden = true;
       dimLabel.textContent = '';
@@ -1089,7 +1151,7 @@ function renderRank(wrap, buckets) {
     for (const b of rows) {
       const hr = hitRateOf(b) || 0;
       const row = el('div', 'ud-rank-row');
-      const key = el('span', 'ud-rank-key', b.key);
+      const key = el('span', 'ud-rank-key', drillDim === 'agent' ? agentDisplayName(b.key) : b.key);
       if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider') key.title = t('usage.noCacheReported');
       const bar = el('div', 'ud-rank-bar');
       const fill = el('div', 'ud-rank-bar-fill');
@@ -1129,7 +1191,7 @@ function renderTable(drill, buckets) {
     tr.setAttribute('role', 'row');
     const tdKey = document.createElement('td');
     tdKey.setAttribute('role', 'rowheader');
-    tdKey.textContent = b.key;
+    tdKey.textContent = drillDim === 'agent' ? agentDisplayName(b.key) : b.key;
     if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider' && !hasCacheData(b)) tdKey.title = t('usage.noCacheReported');
     tr.appendChild(tdKey);
     const vals = [b.count || 0, b.inputTokens || 0, b.outputTokens || 0, b.cacheReadTokens || 0, b.cacheWriteTokens || 0, totalOf(b)];
@@ -1184,9 +1246,16 @@ function refreshLocale() {
     emptyEl.innerHTML = '';
     emptyEl.append(el('div', 'ud-empty-title', t('usage.empty')), el('div', 'ud-empty-hint', t('usage.emptyHint')));
   }
+  const agentSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('usage-filter-agent'));
+  if (agentSel) {
+    for (const opt of Array.from(agentSel.options)) {
+      opt.textContent = opt.value === '' ? t('usage.filterAll') : agentDisplayName(opt.value);
+    }
+  }
   renderSummary();
   renderHeatmap();
   if (curveDate) loadCurve(curveDate);
+  if (drillOpen && curveDate) loadDrill(curveDate);
 }
 
 // ── init ────────────────────────────────────────────────────────────

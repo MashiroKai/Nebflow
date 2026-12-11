@@ -64,7 +64,7 @@ object SchemePolicy:
    * 期间反向触达对方，单点真源（槽名不复制字面量）得以保留。
    */
   lazy val SettableAgents: Set[String] =
-    Set(NebulaName, DispatcherName, ExecutorName) ++ ModelRoles.Slots.map(_._1)
+    Set(NebulaName) ++ ModelRoles.Slots.map(_._1)
 
   /**
    * Settability, with the retired names resolved through the single rename table
