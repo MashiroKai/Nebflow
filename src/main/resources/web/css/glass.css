@@ -339,7 +339,7 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
   .pp-icon-btn:hover,
   .fm-gs-open:hover,
   #reminder-btn:hover,
-  .panel-btn:hover, .activity-avatar:hover, .session-delete:hover, .folder-delete:hover, .explorer-folder-btn:hover, .explorer-action-btn:hover, .canvas-close-btn:hover, .reminder-create-btn:hover, .cfg-eye-btn:hover, .agent-detail-prompt-toggle:hover, .project-unmount-btn:hover {
+  .panel-btn:hover, .activity-avatar:hover, .session-delete:hover, .folder-delete:hover, .explorer-folder-btn:hover, .explorer-action-btn:hover, .reminder-create-btn:hover, .cfg-eye-btn:hover, .agent-detail-prompt-toggle:hover, .project-unmount-btn:hover {
     -webkit-backdrop-filter: var(--nf-glass-input-filter);
     backdrop-filter: var(--nf-glass-input-filter);
   }
@@ -363,7 +363,6 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
 .bgt-modal,
 .daemon-btn,
 .daemon-btn-icon:hover,
-.daemon-close-btn:hover,
 .dag-card-header,
 .flow-agent-modal,
 .flow-def-card-header,
@@ -703,7 +702,6 @@ html[data-theme="light"] {
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
-.ui-close-btn,
 .ui-fab,
 .ui-btn-glass,
 .ui-pill-group:not(.ui-pill-group--compact),
@@ -779,7 +777,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
-  .ui-close-btn:hover,
   body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
@@ -806,7 +803,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
-.ui-close-btn:active,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
@@ -839,8 +835,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .fm-fab:disabled,
 .tfl-fab-add:disabled,
 .stand-fab:disabled,
-.g2-fab:disabled,
-.ui-close-btn:disabled {
+.g2-fab:disabled {
   cursor: not-allowed;
   opacity: 0.35;
 }
@@ -861,8 +856,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .fm-fab:disabled:hover,
   .tfl-fab-add:disabled:hover,
   .stand-fab:disabled:hover,
-  .g2-fab:disabled:hover,
-  .ui-close-btn:disabled:hover {
+  .g2-fab:disabled:hover {
     transform: none;
     background: var(--fab-glass-bg, var(--cv-bg, var(--glass-bg)));
   }
@@ -892,10 +886,9 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* .stand-fab / .g2-fab / .ui-close-btn 基准几何（唯一真源 --fab-size / --fab-icon-size） */
+/* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
 .stand-fab,
-.g2-fab,
-.ui-close-btn {
+.g2-fab {
   width: var(--fab-size, var(--cv-size-circle, 40px));
   height: var(--fab-size, var(--cv-size-circle, 40px));
   min-width: var(--fab-size, var(--cv-size-circle, 40px));
@@ -916,13 +909,70 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
     background-color 0.18s ease;
 }
 .stand-fab svg,
-.g2-fab svg,
+.g2-fab svg {
+  width: var(--fab-icon-size, var(--cv-icon, 18px));
+  height: var(--fab-icon-size, var(--cv-icon, 18px));
+  stroke-width: 2;
+  display: block;
+  pointer-events: none;
+}
+
+/* .ui-close-btn 关闭叉号统一态：无背景/无边框/无阴影，hover 仅提亮 + 轻微放大，active 轻压 */
+.ui-close-btn.ui-close-btn {
+  width: var(--fab-size, var(--cv-size-circle, 40px));
+  height: var(--fab-size, var(--cv-size-circle, 40px));
+  min-width: var(--fab-size, var(--cv-size-circle, 40px));
+  min-height: var(--fab-size, var(--cv-size-circle, 40px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  font-family: inherit;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
+    color var(--btn-dur-state) ease;
+}
 .ui-close-btn svg {
   width: var(--fab-icon-size, var(--cv-icon, 18px));
   height: var(--fab-icon-size, var(--cv-icon, 18px));
   stroke-width: 2;
   display: block;
   pointer-events: none;
+}
+@media (hover: hover) {
+  .ui-close-btn.ui-close-btn:hover {
+    background: transparent;
+    border-color: transparent;
+    border-radius: var(--ds-radius-pill);
+    color: var(--ds-text);
+    transform: scale(1.12);
+  }
+}
+.ui-close-btn.ui-close-btn:active {
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
+}
+.ui-close-btn.ui-close-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+  transform: none;
+}
+@media (hover: hover) {
+  .ui-close-btn.ui-close-btn:disabled:hover {
+    transform: none;
+    background: transparent;
+    border-color: transparent;
+  }
 }
 .stand-fab--br { position: absolute; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); left: auto; top: auto; }
 .stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
@@ -1362,7 +1412,6 @@ body.mobile-layer #g2-edge-fade {
   .scroll-new-pill,
   .stand-fab,
   .g2-fab,
-  .ui-close-btn,
   .cfp-search-bar.g2-fab,
   .g2-pill:not(.g2-pill-primary),
   /* 会话页头同构批（件二+件三，2026-11-02）：身份头本体已是零背景零描边

@@ -917,8 +917,19 @@
   color: var(--color-text-muted);
   cursor: pointer;
   font: inherit;
+  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
 }
-.settings-profile-close:hover { color: var(--color-text); }
+.settings-profile-close:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-text);
+  transform: scale(1.12);
+}
+.settings-profile-close:active {
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
+}
 .settings-profile-close svg { width: 16px; height: 16px; }
 .sp-hero {
   display: flex;

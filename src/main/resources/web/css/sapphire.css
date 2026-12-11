@@ -1168,14 +1168,14 @@ button.glass-control.fm-login-btn:disabled {
    `.panel-btn`（8px）与 `.g2-fab`（50%）各自持有形状，此处只列行族成员。 */
 :is(.fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act, .fm-msg-time.time-toggle,
-    .fm-modal-title-btn, .fm-modal-close, .fm-gs-open,
+    .fm-modal-title-btn, .fm-gs-open,
     .settings-avatar-entry, .settings-collapse-toggle,
     .fm-context-menu button:not(.danger)) {
   border-radius: var(--ds-radius-chip);
 }
 :is(.fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act,
-    .fm-modal-title-btn, .fm-modal-close, .fm-gs-open, .panel-btn,
+    .fm-modal-title-btn, .fm-gs-open, .panel-btn,
     .settings-avatar-entry, .settings-collapse-toggle,
     .fm-context-menu button:not(.danger)) {
   background: var(--btn-ghost-bg);
@@ -1185,7 +1185,7 @@ button.glass-control.fm-login-btn:disabled {
 }
 :is(.fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act, .fm-msg-time.time-toggle,
-    .fm-modal-title-btn, .fm-modal-close, .fm-gs-open, .panel-btn,
+    .fm-modal-title-btn, .fm-gs-open, .panel-btn,
     .settings-avatar-entry, .settings-collapse-toggle,
     .fm-context-menu button:not(.danger)):hover {
   color: var(--btn-ghost-ink-hover);
@@ -1198,7 +1198,7 @@ button.glass-control.fm-login-btn:disabled {
 }
 :is(.fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act, .fm-msg-time.time-toggle,
-    .fm-modal-title-btn, .fm-modal-close, .fm-gs-open, .panel-btn,
+    .fm-modal-title-btn, .fm-gs-open, .panel-btn,
     .settings-avatar-entry, .settings-collapse-toggle,
     .fm-context-menu button:not(.danger)):active {
   border-color: var(--btn-secondary-stroke);

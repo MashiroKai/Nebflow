@@ -1091,13 +1091,29 @@ body.mobile-layer .bot-subpage-scroll {
   text-align: center;
 }
 
-.bot-profile-ap-pane {
-  margin-bottom: 14px;
+.bot-profile-hero {
+  margin-bottom: var(--ds-space-2);
+}
+
+.bot-profile-soul-card {
+  padding: var(--ds-space-3) var(--set-row-pad-x);
 }
 
 .bot-profile-avatar-box {
   margin: 0 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--ds-radius-pill);
+  width: 72px;
+  height: 72px;
   transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.bot-profile-hero .profile-hero-dot {
+  top: 2px;
+  right: 2px;
+  bottom: auto;
 }
 
 .bot-profile-avatar-box:hover {
@@ -1183,27 +1199,9 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 .bot-profile-name-input {
-  font-weight: 600;
-  font-size: 14px;
+  font-weight: 500;
+  font-size: var(--ds-fs-body);
   padding: 6px 10px;
-}
-
-.bot-profile-pixel-toggle {
-  align-self: center;
-  padding: 4px 12px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--ds-border);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
-}
-
-.bot-profile-pixel-toggle:hover {
-  border-color: var(--color-primary);
-  color: var(--color-text);
 }
 
 .bot-profile-pixel-panel {
@@ -3000,7 +2998,7 @@ body.mobile-layer .nf-ob-host--mobile {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  border: 1px solid var(--ds-border, var(--color-border));
+  border: 0;
   background: transparent;
   color: var(--color-text-secondary);
   font-size: 16px;
@@ -3009,11 +3007,20 @@ body.mobile-layer .nf-ob-host--mobile {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
 }
 
 .nf-ob-close:hover {
   color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  background: transparent;
+  border-color: transparent;
+  transform: scale(1.12);
+}
+
+.nf-ob-close:active {
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
 }
 
 .nf-ob-subtitle {

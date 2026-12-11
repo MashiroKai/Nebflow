@@ -37,7 +37,7 @@ import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import { h } from './dom.js';
 import * as api from './friendsApi.js';
-import { personLabel, conversationSnapshot } from './messages.js';
+import { personLabel, conversationSnapshot, openChatWithFriend } from './messages.js';
 import { onMessage } from './ws.js';
 import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -141,10 +141,30 @@ function updateEditBar(row) {
   modal.classList.toggle('pf-has-pending', dirty);
 }
 
+function sectionCard(labelText) {
+  const sec = el('div', 'profile-sec');
+  if (labelText) sec.appendChild(el('div', 'profile-sec-label', labelText));
+  const card = el('div', 'set-card profile-set-card');
+  sec.appendChild(card);
+  return { sec, card };
+}
+
+function valueRow(labelText, valueText, fieldKey) {
+  const row = el('div', 'profile-row');
+  if (fieldKey) row.dataset.pfReadonly = fieldKey;
+  const left = el('div', 'profile-row-left');
+  left.appendChild(el('div', 'profile-row-title', labelText));
+  const ctrl = el('div', 'profile-row-ctrl');
+  ctrl.appendChild(el('span', 'profile-value-mono', valueText));
+  row.append(left, ctrl);
+  return row;
+}
+
 function fieldRow(spec) {
-  const row = el('div', 'pf-field sp-panel-row');
+  const row = el('div', 'profile-row profile-row--stack-mobile pf-field sp-panel-row');
   row.dataset.pfField = spec.field;
-  const head = el('div', 'pf-field-head');
+  const left = el('div', 'profile-row-left');
+  const head = el('div', 'profile-row-title pf-field-head');
   head.appendChild(el('span', 'pf-label', t(spec.labelKey)));
   if (spec.syncField) {
     const badge = el('span', 'pf-cache-hint pf-sync-badge', '');
@@ -153,11 +173,12 @@ function fieldRow(spec) {
     badge.dataset.syncState = '';
     head.appendChild(badge);
   }
-  row.appendChild(head);
+  left.appendChild(head);
+  row.appendChild(left);
 
-  const line = el('div', 'pf-field-line');
+  const line = el('div', 'profile-row-ctrl pf-field-line');
   const input = document.createElement('input');
-  input.className = 'cfg-input pf-input';
+  input.className = 'cfg-input pf-input profile-inline-input';
   input.type = 'text';
   input.maxLength = spec.max;
   input.value = spec.value || '';
@@ -288,11 +309,11 @@ window.addEventListener('locale-changed', () => {
 function navRow(spec) {
   const row = document.createElement('button');
   row.type = 'button';
-  row.className = 'pf-nav';
+  row.className = 'set-nav pf-nav';
   row.dataset.pfNav = spec.node || '';
-  row.appendChild(el('span', 'pf-nav-label', t(spec.labelKey)));
-  if (spec.subKey) row.appendChild(el('span', 'pf-nav-sub', t(spec.subKey)));
-  const chev = h('span', { class: 'pf-nav-chev' }, h('i', { 'data-lucide': 'chevron-right' }));
+  row.appendChild(el('span', 'set-nav-label pf-nav-label', t(spec.labelKey)));
+  if (spec.subKey) row.appendChild(el('span', 'set-nav-val pf-nav-sub', t(spec.subKey)));
+  const chev = h('span', { class: 'set-nav-chev pf-nav-chev' }, h('i', { 'data-lucide': 'chevron-right' }));
   row.appendChild(chev);
   row.addEventListener('click', spec.onClick);
   return row;
@@ -310,12 +331,14 @@ function navRow(spec) {
  * }} spec
  */
 function switchRow(spec) {
-  const row = el('div', 'pf-switch');
+  const row = el('div', 'profile-row profile-row--inline-keep pf-switch');
   row.dataset.pfSwitch = spec.field;
-  const label = el('span', 'pf-switch-label', t(spec.labelKey));
+  const left = el('div', 'profile-row-left');
+  const label = el('span', 'profile-row-title pf-switch-label', t(spec.labelKey));
   label.id = `pf-switch-label-${spec.field}`;
-  row.appendChild(label);
-  const holder = el('span', 'pf-switch-ctl');
+  left.appendChild(label);
+  row.appendChild(left);
+  const holder = el('span', 'profile-row-ctrl pf-switch-ctl');
   // 共享开关组件的 **DOM 形态**（`toggle.js` 的 createToggle：与 toggleHTML 逐属性
   // 同形、同一属主模块）——禁本面自画开关，也禁裸 innerHTML（组件契约 R5）。
   const btn = createToggle({ on: spec.on, label: t(spec.labelKey) });
@@ -413,23 +436,47 @@ function renderBody() {
   titleBar.appendChild(el('span', null, label));
   modal.appendChild(titleBar);
 
-  // 英雄区（三点入口批 2026-11-05 扁平化）：居中列 → **左对齐单行**（头像 + 名字/
-  // 副行），头像档位从无规则的 `fm-avatar-56`（尺寸随源图漂）改为既有令牌档
-  // `fm-avatar-40`（40×40，friends.css 既有规则，零新尺寸字面量）。
-  const hero = el('div', 'pf-hero sp-identity');
+  // 居中 Hero 身份区：72px 居中头像（带在线状态点）+ 名称与身份胶囊 + 副标题 + 快捷操作
+  const hero = el('div', 'profile-hero pf-hero sp-identity');
+  const avatarWrap = el('div', 'profile-hero-avatar-wrap');
   if (current?.kind === 'group') {
-    hero.appendChild(avatarNode({ name: current.conv?.title || '' }, 40));
+    avatarWrap.appendChild(avatarNode({ name: current.conv?.title || '' }, 72));
+    hero.appendChild(avatarWrap);
     const idText = el('div', 'pf-hero-id');
-    idText.appendChild(el('div', 'pf-hero-name', subjectTitle()));
-    idText.appendChild(el('div', 'pf-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 })));
+    const nameRow = el('div', 'profile-hero-name-row');
+    nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
+    nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.groupBadge')));
+    idText.appendChild(nameRow);
+    idText.appendChild(el('div', 'pf-hero-sub profile-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 })));
     hero.appendChild(idText);
   } else {
     const f = current?.conv || {};
-    hero.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 40));
+    avatarWrap.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 72));
+    const dot = el('span', `profile-hero-dot${f.online === false ? ' is-offline' : ''}`);
+    dot.setAttribute('aria-hidden', 'true');
+    avatarWrap.appendChild(dot);
+    hero.appendChild(avatarWrap);
     const idText = el('div', 'pf-hero-id');
-    idText.appendChild(el('div', 'pf-hero-name', subjectTitle()));
-    idText.appendChild(el('div', 'pf-hero-sub', f.neblinkId || ''));
+    const nameRow = el('div', 'profile-hero-name-row');
+    nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
+    nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.friendBadge')));
+    idText.appendChild(nameRow);
+    const nlHandle = f.neblinkId ? (f.neblinkId.startsWith('@') ? f.neblinkId : `@${f.neblinkId}`) : '';
+    const statusText = f.online === true ? t('profile.online') : (f.online === false ? t('profile.offline') : '');
+    const subText = [nlHandle, statusText].filter(Boolean).join(' · ');
+    idText.appendChild(el('div', 'pf-hero-sub profile-hero-sub', subText));
     hero.appendChild(idText);
+    const heroActions = el('div', 'profile-hero-actions');
+    const msgBtn = el('button', 'profile-hero-action-btn is-primary', t('profile.sendMessage'));
+    msgBtn.type = 'button';
+    msgBtn.dataset.pfAction = 'send-message';
+    msgBtn.addEventListener('click', () => {
+      const targetFriend = current?.conv || f;
+      closeProfile();
+      if (targetFriend) void openChatWithFriend(targetFriend);
+    });
+    heroActions.appendChild(msgBtn);
+    hero.appendChild(heroActions);
   }
   modal.appendChild(hero);
 
@@ -514,7 +561,8 @@ export async function openFriendProfile(friend) {
     current.conv = fresh;
   } catch { /* 读失败 = 用传入行（禁因刷不到就建不出面） */ }
 
-  body.appendChild(fieldRow({
+  const identitySec = sectionCard(t('profile.identityGroup'));
+  identitySec.card.appendChild(fieldRow({
     field: 'remark',
     labelKey: 'profile.friendRemarkLabel',
     value: fresh.remark || '',
@@ -522,39 +570,29 @@ export async function openFriendProfile(friend) {
     placeholderKey: 'profile.friendRemarkPlaceholder',
     onSave: (v) => api.setFriendRemark(current.id, v),
   }));
-  body.appendChild(fieldRow({
+  identitySec.card.appendChild(fieldRow({
     field: 'bio',
     labelKey: 'profile.friendBioLabel',
     value: fresh.bio || '',
     max: BIO_MAX,
     placeholderKey: 'profile.friendBioPlaceholder',
-    // 三态同步徽标（3(a)）：真源 = GET /api/profile/sync-status 的 friendBio 档，
-    // 已同步/待同步/仅本地随真值变化（写死的「本地缓存·未同步」已退役）。
     syncField: 'friendBio',
     onSave: (v) => api.setFriendBio(current.id, v),
   }));
+  if (fresh.neblinkId) {
+    const handle = fresh.neblinkId.startsWith('@') ? fresh.neblinkId : `@${fresh.neblinkId}`;
+    identitySec.card.appendChild(valueRow(t('profile.accountLabel'), handle, 'account'));
+  }
+  body.appendChild(identitySec.sec);
 
-  // ── 三点入口批（2026-11-05，作者原话）：「里面的内容除了目前的设置备注和描述，
-  //    还要有搜索聊天记录……然后就是消息免打扰的 toggle，然后就是顶置的 toggle」
-  //    ⇒ 顺序 = 备注 / 描述 / 搜索聊天记录 / 消息免打扰 / 顶置。
-  //
-  //    ① 搜索聊天记录 = **复用**主对话那张搜索面板：调的是 `chatSearch.openSearchModal`
-  //       同一个导出函数（手机搜索页 / 顶栏搜索钮同一条链），零第二套实现。
-  //       开前先收本面（面板是页级浮层，两面叠着会抢焦点/滚动容器）。
-  //       3(b) 会话内独立搜索批（2026-11-06 作者令）：会话窗内搜索**只搜当前会话**
-  //       （scope 隔离，不串全局）⇒ 开面板时带上本主体的会话身份（convScope）。
+  const chatSec = sectionCard(t('profile.chatSettingsGroup'));
   if (canUseChatSearch()) {
-    body.appendChild(navRow({
+    chatSec.card.appendChild(navRow({
       labelKey: 'profile.searchMessages',
       node: 'search',
       onClick: () => {
         const scope = convScopeForCurrent();
         closeProfile();
-        // 手机层走搜索**页**（C5 实证批 2026-11-06）：body 级 overlay 在页面世界是
-        // pointer-events:none 的状态载体（mobileLayer.css 遮罩/指针全退族），直开 =
-        // 面可见但点不可交互 ⇒ stageConvScope + pushPage('search')（overlay 收编进
-        // 页体后可交互；页栈顺序 = 搜索页盖会话页；scope 由页面激活的
-        // openSearchModal() 无参一次性消费）。桌面 = 既有直开路径零变化。
         if (isMobileLayer()) {
           void import('./chatSearch.js')
             .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
@@ -569,20 +607,19 @@ export async function openFriendProfile(friend) {
     }));
   }
 
-  //    ② ③ 两个本地偏好（后端 = `profile-descriptions.json` 的 friendMuted/friendPinned，
-  //      真值经 `GET /api/friends` 的 `muted`/`pinned` 键回读 ⇒ 关掉重进仍在）。
-  body.appendChild(switchRow({
+  chatSec.card.appendChild(switchRow({
     field: 'muted',
     labelKey: 'profile.muteLabel',
     on: !!fresh.muted,
     onSave: (v) => api.setFriendMuted(current.id, v),
   }));
-  body.appendChild(switchRow({
+  chatSec.card.appendChild(switchRow({
     field: 'pinned',
     labelKey: 'profile.pinLabel',
     on: !!fresh.pinned,
     onSave: (v) => api.setFriendPinned(current.id, v),
   }));
+  body.appendChild(chatSec.sec);
 
   body.appendChild(el('p', 'pf-note', t('profile.friendNote')));
 
@@ -636,7 +673,8 @@ export async function openGroupProfile(conv) {
     current.conv = fresh;
   } catch { /* 同上：读不到就用传入行 */ }
 
-  body.appendChild(fieldRow({
+  const identitySec = sectionCard(t('profile.identityGroup'));
+  identitySec.card.appendChild(fieldRow({
     field: 'remark',
     labelKey: 'profile.groupRemarkLabel',
     value: fresh.remark || '',
@@ -644,19 +682,20 @@ export async function openGroupProfile(conv) {
     placeholderKey: 'profile.groupRemarkPlaceholder',
     onSave: (v) => api.setGroupRemark(groupId, v),
   }));
-  body.appendChild(fieldRow({
+  identitySec.card.appendChild(fieldRow({
     field: 'description',
     labelKey: 'profile.groupDescriptionLabel',
     value: fresh.description || '',
     max: BIO_MAX,
     placeholderKey: 'profile.groupDescriptionPlaceholder',
-    // 三态同步徽标（3(a)）：真源 = GET /api/profile/sync-status 的
-    // groupDescription 档（同好友 bio 一套实现）。
     syncField: 'groupDescription',
     onSave: (v) => api.setGroupDescription(groupId, v),
   }));
+  body.appendChild(identitySec.sec);
+
+  const chatSec = sectionCard(t('profile.chatSettingsGroup'));
   const groupConvKey = convItemKey('conv', groupId);
-  body.appendChild(switchRow({
+  chatSec.card.appendChild(switchRow({
     field: 'pinned',
     labelKey: 'profile.pinLabel',
     on: isConvPinnedLocal(groupConvKey),
@@ -665,6 +704,7 @@ export async function openGroupProfile(conv) {
       return api.setConversationPinned(groupConvKey, v);
     },
   }));
+  body.appendChild(chatSec.sec);
   body.appendChild(el('p', 'pf-note', t('profile.groupNote')));
 
   const dangerSection = el('div', 'pf-danger-section');
