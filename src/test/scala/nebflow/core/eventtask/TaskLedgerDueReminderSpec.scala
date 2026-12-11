@@ -109,24 +109,62 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
       TaskLedgerDueReminder.detectTier(entry("e5", status = Status.Completed, lastEvidenceAt = None), T0),
       None
     )
+    // 历史陈年积压（无 dueTime / 无 nextCheckAt / 无 staleAfter / 无活跃 delegate，且长期无活动记录）不触发 stale-evidence
+    val ancientTs = Some(Instant.ofEpochMilli(T0 - TaskLedgerDueReminder.EvidenceStaleWindowMs - 5 * DayMs).toString)
+    val ancientBacklog = entry("e7", lastEvidenceAt = None).copy(
+      createdAt = ancientTs,
+      updatedAt = ancientTs,
+      delegateAddress = None
+    )
+    assertEquals(TaskLedgerDueReminder.detectTier(ancientBacklog, T0), None)
+    val missingTsBacklog = entry("e8", lastEvidenceAt = None).copy(
+      createdAt = None,
+      updatedAt = None,
+      delegateAddress = None
+    )
+    assertEquals(TaskLedgerDueReminder.detectTier(missingTsBacklog, T0), None)
+    // 有活跃 delegate 的陈旧任务仍需跟进
+    val activeDelegated = ancientBacklog.copy(id = "e9", delegateAddress = Some("delegate:nebflow-1234"))
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(activeDelegated, T0),
+      Some(TaskLedgerDueReminder.DueTier.StaleEvidence)
+    )
 
-  test("evaluate sorts by importance desc, caps at maxItems, and suppresses repeated polls within backoff"):
+  test("evaluate coalesces all due tasks into 1 summary, records all for backoff, and enforces global cooldown"):
     val tasks = List(
       entry("10", "Low imp overdue", importance = Some(1), dueTime = Some(T0 - 1000L)),
       entry("20", "High imp overdue", importance = Some(5), dueTime = Some(T0 - 1000L)),
       entry("30", "Med imp nextCheck", importance = Some(3), nextCheckAt = Some(T0 - 500L))
     )
-    val (alerts1, state1) =
-      TaskLedgerDueReminder.evaluate(tasks, TaskLedgerDueReminder.ReminderState(), T0, maxItems = 2)
-    assertEquals(alerts1.map(_.task.id), List("20", "30"))
+    val (summary1, state1) =
+      TaskLedgerDueReminder.evaluateSummary(tasks, TaskLedgerDueReminder.ReminderState(), T0, maxItems = 2)
+    assertEquals(summary1.totalCount, 3)
+    assertEquals(summary1.topAlerts.map(_.task.id), List("20", "30"))
+    // 全部 3 条（含未展示的 #10）均写入退避记录，杜绝后续 tick 拆批连发
+    assertEquals(state1.records.keySet, Set("10", "20", "30"))
+    assertEquals(state1.lastDispatchedAt, Some(T0))
 
-    // 10s later: already alerted tasks suppressed within 24h backoff, only unalerted #10 fires
-    val (alerts2, state2) = TaskLedgerDueReminder.evaluate(tasks, state1, T0 + 10_000L, maxItems = 2)
-    assertEquals(alerts2.map(_.task.id), List("10"))
+    // 10s later & 20s later: zero alerts (both per-task backoff and global cooldown)
+    val (summary2, state2) = TaskLedgerDueReminder.evaluateSummary(tasks, state1, T0 + 10_000L, maxItems = 2)
+    assert(summary2.isEmpty)
+    val (summary3, state3) = TaskLedgerDueReminder.evaluateSummary(tasks, state2, T0 + 20_000L, maxItems = 2)
+    assert(summary3.isEmpty)
 
-    // Another 10s later: all 3 in backoff -> zero alerts
-    val (alerts3, _) = TaskLedgerDueReminder.evaluate(tasks, state2, T0 + 20_000L, maxItems = 2)
-    assertEquals(alerts3, Nil)
+    // Even a brand new due task arriving 15s later is held until globalCooldownMs elapses
+    val tasksWithNew = tasks :+ entry("40", "Brand new overdue", importance = Some(5), dueTime = Some(T0 - 500L))
+    val (summary4, state4) = TaskLedgerDueReminder.evaluateSummary(tasksWithNew, state3, T0 + 15_000L, maxItems = 2)
+    assert(summary4.isEmpty)
+
+    // Once globalCooldownMs (30m) elapses, only the new unalerted #40 fires
+    val (summary5, _) =
+      TaskLedgerDueReminder.evaluateSummary(
+        tasksWithNew,
+        state4,
+        T0 + TaskLedgerDueReminder.DefaultGlobalCooldownMs,
+        maxItems = 2
+      )
+    assertEquals(summary5.totalCount, 1)
+    assertEquals(summary5.topAlerts.map(_.task.id), List("40"))
 
   test("auto-clearing without <report>: updating lastEvidenceAt/phase/nextCheckAt/status clears alert"):
     val t1 = entry("1", "Overdue task", dueTime = Some(T0 - 1000L))
@@ -207,6 +245,82 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
           assertEquals(uiMsg.injected, true)
           assertEquals(uiMsg.source, Some("schedule"))
           assertEquals(uiMsg.eventType, Some("trigger"))
+        }
+    finally os.remove.all(tempRoot)
+
+  test("60+ overdue/stale tasks coalesce into exactly 1 summary notification and do not re-fire in cooldown"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-coalesce-"))
+    try
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+      val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+      val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
+      val broadcasts = ListBuffer.empty[Json]
+
+      val sessionStore: SessionStorePort = new SessionStorePort:
+        def getSessionMeta(id: String): IO[Option[SessionMeta]] =
+          IO.pure(Some(SessionMeta(id, id, 0L, 0L, false)))
+        def getActiveId: IO[String] = IO.pure("root-sess-1")
+        def appendUiMessages(sessionId: String, msgs: List[UiMessage]): IO[Unit] =
+          IO.delay { appendedUi += ((sessionId, msgs)) }.void
+        def getFolderName(folderId: String): Option[String] = None
+        def flushPendingUiWrites: IO[Unit] = IO.unit
+        def flushPendingMessages: IO[Unit] = IO.unit
+        def getUiMessages(sessionId: String, offset: Int, limit: Int): IO[(List[UiMessage], Int)] =
+          IO.pure((Nil, 0))
+        def getTotalUiMessageCount(sessionId: String): IO[Int] = IO.pure(0)
+
+      var now = 1_800_000_000_000L
+      val manyTasks = (1 to 60).toList.map { i =>
+        if i <= 25 then
+          entry(f"t-$i%03d", s"Overdue #$i", importance = Some(5), dueTime = Some(now - i * 1000L), updatedAt = now)
+        else
+          entry(
+            f"t-$i%03d",
+            s"Stale #$i",
+            importance = Some(2),
+            lastEvidenceAt = None,
+            updatedAt = now - 1000L
+          )
+      }
+      val monitor = new TaskLedgerDueReminder(
+        stateFile = tempRoot / "task-ledger-due-state.json",
+        loadTasks = () => manyTasks,
+        maxItems = 10
+      )
+
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new EventTaskService(
+            dispatcher = dispatcher,
+            store = taskStore,
+            routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = sessionStore,
+            clock = () => now,
+            taskLedgerDueReminder = Some(monitor)
+          )
+          for
+            _ <- svc.fireDueTasks()
+            _ <- IO { now += 15_000L }
+            _ <- svc.fireDueTasks()
+            _ <- IO { now += 30_000L }
+            _ <- svc.fireDueTasks()
+            _ <- IO { now += 10 * 60_000L }
+            _ <- svc.fireDueTasks()
+          yield ()
+        }
+        .map { _ =>
+          assertEquals(routed.size, 1)
+          assertEquals(appendedUi.size, 1)
+          val payload = routed.head._2.payload
+          assert(payload.contains("共 60 条任务到达核验窗口"))
+          assert(payload.contains("展示最需关注的前 10 条"))
+          assert(payload.contains("按类别汇总："))
+          assert(payload.contains("overdue=25"))
+          assert(payload.contains("stale-evidence=35"))
+          assert(payload.contains("按重要度汇总："))
+          assert(payload.contains("其余 50 条已合并计入本次冷却周期"))
         }
     finally os.remove.all(tempRoot)
 
