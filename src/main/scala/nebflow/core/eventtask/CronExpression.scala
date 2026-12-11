@@ -26,16 +26,11 @@ final case class CronExpression(
     var dt = Instant.ofEpochMilli(afterMs).atZone(zone).truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
     val limit = dt.plusYears(4)
     while dt.isBefore(limit) do
-      if !month.matches(dt.getMonthValue) then
-        dt = dt.plusMonths(1).withDayOfMonth(1).withHour(0).withMinute(0)
-      else if !matchesDay(dt) then
-        dt = dt.plusDays(1).withHour(0).withMinute(0)
-      else if !hour.matches(dt.getHour) then
-        dt = dt.plusHours(1).withMinute(0)
-      else if !minute.matches(dt.getMinute) then
-        dt = dt.plusMinutes(1)
-      else
-        return Some(dt.toInstant.toEpochMilli)
+      if !month.matches(dt.getMonthValue) then dt = dt.plusMonths(1).withDayOfMonth(1).withHour(0).withMinute(0)
+      else if !matchesDay(dt) then dt = dt.plusDays(1).withHour(0).withMinute(0)
+      else if !hour.matches(dt.getHour) then dt = dt.plusHours(1).withMinute(0)
+      else if !minute.matches(dt.getMinute) then dt = dt.plusMinutes(1)
+      else return Some(dt.toInstant.toEpochMilli)
     None
 
   def nextNFires(afterMs: Long, n: Int, zone: ZoneId = ZoneId.systemDefault()): List[Long] =
@@ -82,7 +77,8 @@ object CronExpression:
     normalizeDow: Boolean
   ): Either[String, CronField] =
     if token.isEmpty then Left(s"Empty $name field")
-    else if token == "*" then Right(CronField((min to max).map(v => if normalizeDow && v == 7 then 0 else v).toSet, true))
+    else if token == "*" then
+      Right(CronField((min to max).map(v => if normalizeDow && v == 7 then 0 else v).toSet, true))
     else
       val segments = token.split(",", -1).toList
       if segments.exists(_.isEmpty) then Left(s"Invalid list syntax in $name: '$token'")
