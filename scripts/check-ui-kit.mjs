@@ -98,7 +98,7 @@ assert(
 );
 assert(!profileSlice.includes('openEditBotModal'), 'botMode.js openBotProfileModal 不得再跳转已删除的编辑 Bot 次级面板');
 assert(!profileSlice.includes('bot-btn-primary') && !profileSlice.includes('bot-btn-secondary'), 'botMode.js openBotProfileModal 不得再使用旧版 bot-btn-primary/secondary');
-assert(profileSlice.includes('modelPicker.destroy()') && profileSlice.includes('projectsPicker.destroy()') && profileSlice.includes('pluginsPicker.destroy()'), 'botMode.js openBotProfileModal close() 必须销毁所有 picker');
+assert(profileSlice.includes('subagentModelPicker.destroy()') && profileSlice.includes('projectsPicker.destroy()') && profileSlice.includes('pluginsPicker.destroy()'), 'botMode.js openBotProfileModal close() 必须销毁所有 picker');
 assert(profileSlice.includes('ui-pill-btn-primary'), 'botMode.js openBotProfileModal 手机端保存按钮必须使用 ui-pill-btn-primary');
 
 assert(!/\.bot-btn-primary\s*\{[^}]*--btn-ink-bg/s.test(botModeCss), 'css/botMode.css .bot-btn-primary 禁止使用 --btn-ink-bg（白底黑字）');

@@ -1,56 +1,30 @@
-// profileFace.js — 微信式「联系人/群 Profile」面（件一，作者令 2026-11-02）。
+// profileFace.js — 微信式「联系人/群 Profile」面（资料卡统一标准）
 //
-// 作者原话：「联系人和群是没有 Profile 的，类似于微信，我们应该要有 profile。profile 里，
-// 有两个描述，一是用户给自己写的描述，二是我们给好友备注的描述，这样你查询的时候，可以
-// 根据描述来做判断。」
-//
-// 本模块 = **Profile 面的唯一属主**（好友 / 群两种主体的建面 + 读写 + 回读），并明确
-// 导出可被「右上三点」入口调用的独立函数 `openFriendProfile` / `openGroupProfile`
-// （另一节点只需 import 这两个函数即可挂入口，禁第二套面）。
-//
-// 双描述语义矩阵（与后端 `ProfileDescriptions` / `friendsApi` 同名注释一一对应）：
-//
-// | 主体 | 字段           | 语义             | 真源           | 落盘（本仓）                | 可编辑 |
-// |------|----------------|------------------|----------------|-----------------------------|--------|
-// | 好友 | `bio`          | 对方自我介绍     | 上游（当前无） | profile-descriptions.json   | ✅（本地缓存） |
-// | 好友 | `remark`       | 我给对方的备注   | 本仓本地       | friend-remarks.json（既有） | ✅ |
-// | 群   | `description`  | 群自己的介绍     | 上游（当前无） | profile-descriptions.json   | ✅（本地缓存） |
-// | 群   | `remark`       | 我给群起的备注   | 本仓本地       | profile-descriptions.json   | ✅ |
-//
-// 🔴 「本地缓存」= 语义真源在上游、上游**尚无**该字段 ⇒ 本面在字段旁显式标注
-// 跨设备收敛状态（profile-sync 徽标批 2026-11-06 作者令 3(a)）：徽标不再是写死的
-// 「本地缓存·未同步」，改读 `GET /api/profile/sync-status`（`ProfileSync.status`
-// 真数据源）三态 = 已同步 / 待同步 / 仅本地，开面 / 保存后 / `profileDescriptionsChanged`
-// 帧三拍刷新。诚实优先：无外推成功证据绝不画「已同步」（判据在后端单点，
-// 前端禁二次判读）。
-//
-// 形态纪律（沿用本仓既有先例，零新弹层家族）：
-//  · 壳 = `.cfg-modal-overlay` + `.cfg-modal`（`settingsIdentity.js` / `friendGroups.js`
-//    同族）；手机层铺平由 `mobileLayer.css` 的 A 族既有规则覆盖，返回钮用
-//    `popSheet.mobileSheetBack`（同款「左上 <」）。
-//  · 输入件 = `.cfg-input`（`modal.css:522`），提交键 = `.glass-control`。
-//  · 零裸 hex：全部走 `var(--color-*)` / `var(--glass-*)`（CSS 在 friends.css「Profile 面」段）。
-//  · imeGuard：本面是新增输入面 ⇒ 同批接入 `bindImeGuard` / `isImeComposing`
-//    （作者裁定 2026-09-12：新输入面必须接入，禁手写组字判定）。
+// 本模块 = **Profile 面的唯一属主**（好友 / 群两种主体的建面 + 读写 + 回读），并导出
+// `openFriendProfile` / `openGroupProfile` / `closeProfile` / `isProfileOpen`。
 
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
-import { h } from './dom.js';
 import * as api from './friendsApi.js';
 import { personLabel, conversationSnapshot, openChatWithFriend } from './messages.js';
 import { onMessage } from './ws.js';
 import { createAvatarElement } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
-import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { isMobileLayer } from './mobile/popSheet.js';
+import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
+import { registerOverlayBack } from './gesture/backSwipe.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { canUseChatSearch } from './deviceTier.js';
 import { EVENTS, emit } from './events.js';
-// 🔴 搜索面板（`js/chatSearch.js`）**不静态引**：它是全仓最重的一张面（chat / card
-// registry / 媒体索引…），且本仓静态环闸要求 Profile 面不得新增静态边 ⇒ 点击时
-// 动态 import（与 `mobile/navController.js` 开搜索页、`messages.js` 开本面同一条纪律）。
-// 复用判据 = 调用的仍是**同一个** `openSearchModal()`（主对话搜索钮 / 手机搜索页
-// 用的同一个导出函数），不是第二套实现。
+import { createUiButton, createUiCloseButton, createUiPillGroup } from './uiKit.js';
+import {
+  createProfileSectionCard,
+  createProfileSettingRow,
+  createProfileNavRow,
+  createProfileDangerCard,
+  openProfileSubPage,
+} from './components/profileCardKit.js';
 
 /** 描述长度上限（与好友备注 REMARK_MAX=64 同档：显示名/介绍不触文件系统）。 */
 export const BIO_MAX = 64;
@@ -59,12 +33,23 @@ export const BIO_MAX = 64;
 let overlay = null;
 /** @type {{kind: 'friend'|'group', id: string, conv: any}|null} */
 let current = null;
+/** @type {{ id: string, close: () => void } | null} */
+let activeSubPage = null;
+/** @type {{ destroy: () => void } | null} */
+let cornerFabs = null;
+/** @type {{ release?: () => void } | null} */
+let backHandle = null;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+function tOr(key, fallback, vars) {
+  const res = t(key, vars);
+  return res === key ? fallback : res;
 }
 
 /** 头像节点（复用 `avatarRender.createAvatarElement` 唯一实现；无头像 ⇒ 首字母/字形）。 */
@@ -82,20 +67,12 @@ function subjectTitle() {
   return personLabel(current.conv) || '';
 }
 
-/**
- * 字段回读（**唯一读路**）：好友 bio/remark 从好友快照读，群 description/remark
- * 从群列表读，全部经 `friendsApi` 的契约读点（禁在此处读内部缓存结构）。
- * @param {string} field
- * @returns {Promise<string>}
- */
 async function readFieldValue(field) {
   if (!current) return '';
   if (current.kind === 'friend') {
     const list = await api.getFriends();
     const hit = (list.friends || []).find((f) => String(f.userId) === String(current.id));
     if (!hit) return '';
-    // 会话偏好（三点入口批 2026-11-05）：真值 = 好友行的 `muted` / `pinned` 键
-    // （后端 `FriendService.applyFriendPrefs` 单一出口；关闭 = 键为 null）。
     if (field === 'muted') return hit.muted === true ? 'true' : 'false';
     if (field === 'pinned') return hit.pinned === true ? 'true' : 'false';
     return field === 'bio' ? (hit.bio || '') : (hit.remark || '');
@@ -104,157 +81,16 @@ async function readFieldValue(field) {
   const env = await api.getGroups();
   const g = (env.groups || []).find((x) => String(x.conversationId) === String(current.id));
   if (!g) return '';
+  if (field === 'title') return g.title || '';
   return field === 'description' ? (g.description || '') : (g.remark || '');
 }
 
-/**
- * 单字段编辑行（**扁平行**，三点入口批 2026-11-05 重排）：
- * head = label [+ 跨设备同步徽标]，行体 = 输入框 + 保存键（同一行，不套卡片盒）。
- * @param {{
- *   field: string, labelKey: string, value: string, max: number,
- *   placeholderKey: string, syncField?: string, onSave: (v: string) => Promise<any>,
- * }} spec `syncField` = ProfileSync 键类（`friendBio` / `groupDescription`）——
- *    在场 ⇒ head 挂三态徽标（`refreshSyncBadges` 按 `GET /api/profile/sync-status`
- *    真值回填；写死的 `hintKey` 静态文案已随 3(a) 令退役）。
- */
-const fieldEdits = new WeakMap();
-
-function updateEditBar(row) {
-  const modal = row.closest('.pf-modal');
-  if (!modal) return;
-  const bar = modal.parentElement?.querySelector('.pf-edit-bar');
-  if (!bar) return;
-  const dirty = [...modal.querySelectorAll('.pf-field')].some(item => fieldEdits.get(item)?.dirty());
-  bar.hidden = !dirty;
-  modal.classList.toggle('pf-has-pending', dirty);
-}
-
-function sectionCard(labelText) {
-  const sec = el('div', 'profile-sec');
-  if (labelText) sec.appendChild(el('div', 'profile-sec-label', labelText));
-  const card = el('div', 'set-card profile-set-card');
-  sec.appendChild(card);
-  return { sec, card };
-}
-
-function valueRow(labelText, valueText, fieldKey) {
-  const row = el('div', 'profile-row');
-  if (fieldKey) row.dataset.pfReadonly = fieldKey;
-  const left = el('div', 'profile-row-left');
-  left.appendChild(el('div', 'profile-row-title', labelText));
-  const ctrl = el('div', 'profile-row-ctrl');
-  ctrl.appendChild(el('span', 'profile-value-mono', valueText));
-  row.append(left, ctrl);
-  return row;
-}
-
-function fieldRow(spec) {
-  const row = el('div', 'profile-row profile-row--stack-mobile pf-field sp-panel-row');
-  row.dataset.pfField = spec.field;
-  const left = el('div', 'profile-row-left');
-  const head = el('div', 'profile-row-title pf-field-head');
-  head.appendChild(el('span', 'pf-label', t(spec.labelKey)));
-  if (spec.syncField) {
-    const badge = el('span', 'pf-cache-hint pf-sync-badge', '');
-    badge.dataset.pfSyncBadge = spec.field;
-    badge.dataset.syncField = spec.syncField;
-    badge.dataset.syncState = '';
-    head.appendChild(badge);
-  }
-  left.appendChild(head);
-  row.appendChild(left);
-
-  const line = el('div', 'profile-row-ctrl pf-field-line');
-  const input = document.createElement('input');
-  input.className = 'cfg-input pf-input profile-inline-input';
-  input.type = 'text';
-  input.maxLength = spec.max;
-  input.value = spec.value || '';
-  input.placeholder = t(spec.placeholderKey);
-  input.autocomplete = 'off';
-  input.dataset.pfInput = spec.field;
-  bindImeGuard(input);
-
-  const save = el('button', 'glass-control pf-save', t('profile.save'));
-  save.type = 'button';
-  save.dataset.pfSave = spec.field;
-
-  let baseline = input.value;
-  let saving = false;
-  const commit = async () => {
-    if (saving) return;
-    saving = true;
-    const v = input.value.trim().slice(0, spec.max);
-    input.disabled = true;
-    save.disabled = true;
-    try {
-      await spec.onSave(v);
-      // 回读一致：保存后**以真值回读**为准（不做乐观写）
-      const fresh = await readFieldValue(spec.field);
-      input.value = fresh || '';
-      baseline = input.value;
-      if (current && current.kind === 'friend' && spec.field === 'remark') {
-        if (current.conv) current.conv.remark = fresh || null;
-        const heroName = overlay?.querySelector('.pf-hero-name');
-        if (heroName) heroName.textContent = subjectTitle();
-        emit(window, EVENTS.FM_REMARK_CHANGED, { userId: current.id, remark: fresh || null });
-      }
-      // 列表面的**唯一刷新信号**（禁本模块自己去摸 contacts/messages 的 DOM）：
-      // 好友域 ⇒ `fm-friends-changed`（contacts 重取 + messages 重取会话），
-      // 群域 ⇒ `fm-groups-changed`。这正是「描述进检索」成立的前提——过滤面读的是
-      // 各属主自己的快照，不重取就还拿着改前值。
-      window.dispatchEvent(new CustomEvent(
-        current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
-      ));
-      window.__showToast?.(t('profile.saved'), 'info');
-      // 3(a)：写后外推已在后端起跑 ⇒ 徽标真值变了，立即重读（同步态→待同步/已同步）。
-      void refreshSyncBadges();
-    } catch (err) {
-      // 失败**不清空输入**（同设备描述面板口径：写失败不收起）
-      window.__showToast?.(t('messages.networkError'), 'error');
-      console.debug('[profileFace] save failed', spec.field, err && err.message);
-    } finally {
-      saving = false;
-      input.disabled = false;
-      save.disabled = false;
-      updateEditBar(row);
-    }
-  };
-  fieldEdits.set(row, {
-    dirty: () => input.value !== baseline,
-    cancel: () => { input.value = baseline; updateEditBar(row); },
-    commit,
-  });
-  input.addEventListener('input', () => updateEditBar(row));
-  save.hidden = true;
-  save.addEventListener('click', commit);
-  input.addEventListener('keydown', (e) => {
-    if (isImeComposing(e, input)) return;
-    if (e.key === 'Enter') { e.preventDefault(); commit(); }
-  });
-  line.appendChild(input);
-  line.appendChild(save);
-  row.appendChild(line);
-  return row;
-}
-
-// ── 三态同步徽标（profile-sync 徽标批 2026-11-06 作者令 3(a)）────────────────
-// 真数据源 = `GET /api/profile/sync-status`（`ProfileSync.status`，判据后端单点）；
-// 本面只做「读 → 画」，禁二次判读。三态词汇：`synced`（已同步）/ `syncing`
-// （待同步）/ `local-only`（仅本地）。消费字段 = 今天挂徽标的两行：好友 `bio`
-// 与群介绍（`description`）；群备注/我的备注行不挂（面上没有这枚徽标，不是无状态）。
 const SYNC_KIND_OF_FIELD = { bio: 'friendBio', description: 'groupDescription' };
 
-/** wire 态 → 文案键尾（唯一拼写桥：`local-only` → `localOnly`）。 */
 function syncStateKey(state) {
   return state === 'local-only' ? 'localOnly' : state;
 }
 
-/**
- * 徽标真值回填（幂等）：一次往返读全量状态，逐徽标按 kind 落三态。
- * 读失败 ⇒ 徽标退空档（`data-sync-state=""`，CSS 折叠）——「读不到」不冒充
- * 任何一态，下一拍刷新重画。竞态守卫 = seq（连拍时旧回包不覆新画）。
- */
 let syncBadgeSeq = 0;
 async function refreshSyncBadges() {
   if (!overlay || overlay.hidden) return;
@@ -265,8 +101,8 @@ async function refreshSyncBadges() {
   try {
     const st = await api.getProfileSyncStatus();
     fields = st && st.fields && typeof st.fields === 'object' ? st.fields : null;
-  } catch { /* 读失败 = 空档（不猜） */ }
-  if (seq !== syncBadgeSeq) return; // 已被更新的刷新取代
+  } catch { /* ignore */ }
+  if (seq !== syncBadgeSeq) return;
   for (const badge of badges) {
     if (!(badge instanceof HTMLElement)) continue;
     const kind = SYNC_KIND_OF_FIELD[badge.dataset.pfSyncBadge || ''] || '';
@@ -277,8 +113,6 @@ async function refreshSyncBadges() {
   }
 }
 
-// 三拍刷新之②③：远端收敛帧（描述被对端改写 ⇒ 状态变）+ 语言切换（就地改文案）。
-// ①开面在 `afterMount`。模块级注册一次；面未开 ⇒ 幂等空转。
 onMessage('profileDescriptionsChanged', () => { void refreshSyncBadges(); });
 window.addEventListener('locale-changed', () => {
   if (!overlay || overlay.hidden) return;
@@ -290,58 +124,78 @@ window.addEventListener('locale-changed', () => {
 });
 
 /**
- * 导航行（扁平）：label（可带副行）+ 右箭头。行本体是 `<button>`（键盘可达）。
- * 本批唯一消费点 = 「搜索聊天记录」⇒ 复用主对话的同一张搜索面板。
- * @param {{ labelKey: string, subKey?: string, onClick: () => void, node?: string }} spec
- */
-function navRow(spec) {
-  const row = document.createElement('button');
-  row.type = 'button';
-  row.className = 'set-nav pf-nav';
-  row.dataset.pfNav = spec.node || '';
-  row.appendChild(el('span', 'set-nav-label pf-nav-label', t(spec.labelKey)));
-  if (spec.subKey) row.appendChild(el('span', 'set-nav-val pf-nav-sub', t(spec.subKey)));
-  const chev = h('span', { class: 'set-nav-chev pf-nav-chev' }, h('i', { 'data-lucide': 'chevron-right' }));
-  row.appendChild(chev);
-  row.addEventListener('click', spec.onClick);
-  return row;
-}
-
-/**
- * 开关行（扁平）：label + 共享开关组件 `nb-toggle`（`js/toggle.js`，禁自画）。
- *
- * 写序纪律（与 remark/bio 的回读口径同族）：点击即**乐观翻面**，随后写后端；
- * 后端是唯一真值 ⇒ 写成功后再回读一次好友行收敛（失败则回滚 + 可见提示，
- * 不留「界面说开了、其实没存」的假开关）。
+ * Create a dirty-tracked inline input or textarea commit controller.
  * @param {{
- *   field: 'muted'|'pinned', labelKey: string,
- *   on: boolean, onSave: (v: boolean) => Promise<any>,
+ *   field: string,
+ *   input: HTMLInputElement|HTMLTextAreaElement,
+ *   max: number,
+ *   onSave: (v: string) => Promise<any>,
+ *   onCommitted?: (fresh: string) => void,
  * }} spec
  */
-function switchRow(spec) {
-  const row = el('div', 'profile-row profile-row--inline-keep pf-switch');
-  row.dataset.pfSwitch = spec.field;
-  const left = el('div', 'profile-row-left');
-  const label = el('span', 'profile-row-title pf-switch-label', t(spec.labelKey));
-  label.id = `pf-switch-label-${spec.field}`;
-  left.appendChild(label);
-  row.appendChild(left);
-  const holder = el('span', 'profile-row-ctrl pf-switch-ctl');
-  // 共享开关组件的 **DOM 形态**（`toggle.js` 的 createToggle：与 toggleHTML 逐属性
-  // 同形、同一属主模块）——禁本面自画开关，也禁裸 innerHTML（组件契约 R5）。
+function createFieldCommitter(spec) {
+  let baseline = spec.input.value;
+  let saving = false;
+  const commit = async () => {
+    if (saving) return true;
+    const v = spec.input.value.trim().slice(0, spec.max);
+    if (spec.field === 'title' && !v) {
+      window.__showToast?.(t('contacts.createGroupNameRequired') || '请输入名称', 'error');
+      spec.input.focus();
+      return false;
+    }
+    saving = true;
+    spec.input.disabled = true;
+    try {
+      await spec.onSave(v);
+      const fresh = await readFieldValue(spec.field);
+      spec.input.value = fresh || v;
+      baseline = spec.input.value;
+      if (current && current.kind === 'friend' && spec.field === 'remark') {
+        if (current.conv) current.conv.remark = fresh || null;
+        const heroName = overlay?.querySelector('.pf-hero-name');
+        if (heroName) heroName.textContent = subjectTitle();
+        emit(window, EVENTS.FM_REMARK_CHANGED, { userId: current.id, remark: fresh || null });
+      }
+      if (current && current.kind === 'group' && spec.field === 'title') {
+        if (current.conv) current.conv.title = fresh || v;
+        const heroName = overlay?.querySelector('.pf-hero-name');
+        if (heroName) heroName.textContent = subjectTitle();
+      }
+      spec.onCommitted?.(spec.input.value);
+      window.dispatchEvent(new CustomEvent(
+        current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
+      ));
+      void refreshSyncBadges();
+      return true;
+    } catch (err) {
+      window.__showToast?.(t('messages.networkError'), 'error');
+      console.debug('[profileFace] save failed', spec.field, err && err.message);
+      return false;
+    } finally {
+      saving = false;
+      spec.input.disabled = false;
+    }
+  };
+  return {
+    dirty: () => spec.input.value !== baseline,
+    commit,
+  };
+}
+
+function buildSwitchRow(spec) {
+  const labelId = `pf-switch-label-${spec.field}`;
+  const holder = el('span', 'pf-switch-ctl');
   const btn = createToggle({ on: spec.on, label: t(spec.labelKey) });
   holder.appendChild(btn);
   btn.dataset.pfToggle = spec.field;
-  btn.setAttribute('aria-labelledby', label.id);
+  btn.setAttribute('aria-labelledby', labelId);
   btn.addEventListener('click', async () => {
     const next = !btn.classList.contains('on');
-    setToggleState(btn, next); // 乐观：组件自有翻转（与 bindToggle 同一套视觉态）
-    // 在途用 aria-busy（不确定态）而不是 disabled —— 禁用一个刚被键盘按下的开关会
-    // 立刻丢焦点，用户「Space 之后再 Enter」就没反应（toggle-unify 批实测）。
+    setToggleState(btn, next);
     setToggleBusy(btn, true);
     try {
       await spec.onSave(next);
-      // 回读收敛：以服务端真值为准（与 remark/bio 的「不做乐观写」同一条纪律）。
       const truth = await readFieldValue(spec.field);
       setToggleState(btn, truth === 'true');
       window.dispatchEvent(new CustomEvent(
@@ -357,7 +211,7 @@ function switchRow(spec) {
         }));
       }
     } catch (err) {
-      setToggleState(btn, !next); // 回滚：写失败绝不留在假态
+      setToggleState(btn, !next);
       window.__showToast?.(t('messages.networkError'), 'error');
       console.debug('[profileFace] toggle failed', spec.field, err && err.message);
     } finally {
@@ -378,82 +232,107 @@ function switchRow(spec) {
     };
     window.addEventListener('fm-conv-pinned-changed', onPinSync);
   }
-  row.appendChild(holder);
-  return row;
+  return createProfileSettingRow({
+    icon: spec.icon || (spec.field === 'pinned' ? 'pin' : 'bell-off'),
+    title: t(spec.labelKey),
+    ctrlEl: holder,
+    labelId,
+    extraClass: 'pf-switch',
+    dataset: { pfSwitch: spec.field },
+  });
 }
 
-/** 建壳（幂等；壳常驻，内容每次 open 重建）。 */
 function ensureShell() {
   if (overlay && overlay.isConnected) return overlay;
   const ov = document.createElement('div');
   ov.id = 'profile-face-overlay';
-  ov.className = 'cfg-modal-overlay';
   ov.hidden = true;
   document.body.appendChild(ov);
-  ov.addEventListener('click', (e) => { if (e.target === ov) closeProfile(); });
+  ov.addEventListener('click', (e) => {
+    if (e.target === ov && !isMobileLayer()) closeProfile();
+  });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && overlay && !overlay.hidden) closeProfile();
+    if (e.key === 'Escape' && overlay && !overlay.hidden) {
+      if (activeSubPage) {
+        activeSubPage.close();
+        return;
+      }
+      closeProfile();
+    }
   });
   overlay = ov;
   return ov;
 }
 
-/** 内容重建（每次 open 都重建：主体可换，禁跨主体复用旧输入框值）。 */
-function renderBody() {
+function renderBody(onSaveAll) {
   const ov = ensureShell();
+  const isMobile = isMobileLayer();
+  activeSubPage?.close?.();
+  activeSubPage = null;
+  cornerFabs?.destroy?.();
+  cornerFabs = null;
+  backHandle?.release?.();
+  backHandle = null;
+
   ov.dataset.pfKind = current?.kind || '';
-  const label = current?.kind === 'group' ? t('profile.groupTitle') : t('profile.friendTitle');
-  const modal = el('div', 'cfg-modal pf-modal sp-panel sp-panel-body');
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', label);
+  const titleText = subjectTitle() || (current?.kind === 'group' ? t('profile.groupTitle') : t('profile.friendTitle'));
+  ov.className = isMobile
+    ? 'mobile-subpage profile-mobile-subpage'
+    : 'bot-modal-backdrop pf-modal-backdrop';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-label', titleText);
+  if (isMobile) ov.dataset.subpage = 'profile-face';
+  else delete ov.dataset.subpage;
+
+  const modal = el('div', isMobile
+    ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell pf-modal'
+    : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell pf-modal');
   modal.dataset.pfKind = current?.kind || '';
+  modal.dataset.profileCard = current?.kind === 'group' ? 'group-profile' : 'friend-profile';
 
-  const titleBar = el('div', 'cfg-modal-title sp-panel-header');
-  if (!isMobileLayer()) {
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'pf-close ui-close-btn nf-glass';
-    closeBtn.id = 'profile-face-close';
-    closeBtn.title = t('profile.close');
-    closeBtn.setAttribute('aria-label', t('profile.close'));
-    closeBtn.appendChild(h('i', { 'data-lucide': 'x' }));
-    closeBtn.addEventListener('click', () => closeProfile());
-    titleBar.appendChild(closeBtn);
+  const modalTitle = el('h3', 'profile-modal-title', titleText);
+  if (!isMobile) {
+    const header = el('div', 'profile-modal-header');
+    header.appendChild(createUiCloseButton({
+      className: 'pf-close',
+      ariaLabel: t('profile.close'),
+      title: t('profile.close'),
+      onClick: () => closeProfile(),
+    }));
+    header.appendChild(modalTitle);
+    modal.appendChild(header);
   }
-  titleBar.appendChild(el('span', null, label));
-  modal.appendChild(titleBar);
 
-  // 居中 Hero 身份区：72px 居中头像（带在线状态点）+ 名称与身份胶囊 + 副标题 + 快捷操作
-  const hero = el('div', 'profile-hero pf-hero sp-identity');
+  // Top Hero (centered 72px avatar, NO green dot, concise metadata)
+  const hero = document.createElement('section');
+  hero.className = 'profile-hero pf-hero sp-identity';
   const avatarWrap = el('div', 'profile-hero-avatar-wrap');
+  let heroSubEl = null;
+
   if (current?.kind === 'group') {
     avatarWrap.appendChild(avatarNode({ name: current.conv?.title || '' }, 72));
     hero.appendChild(avatarWrap);
-    const idText = el('div', 'pf-hero-id');
     const nameRow = el('div', 'profile-hero-name-row');
     nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
     nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.groupBadge')));
-    idText.appendChild(nameRow);
-    idText.appendChild(el('div', 'pf-hero-sub profile-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 })));
-    hero.appendChild(idText);
+    hero.appendChild(nameRow);
+    heroSubEl = el('div', 'pf-hero-sub profile-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 }));
+    hero.appendChild(heroSubEl);
   } else {
     const f = current?.conv || {};
     avatarWrap.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 72));
-    const dot = el('span', `profile-hero-dot${f.online === false ? ' is-offline' : ''}`);
-    dot.setAttribute('aria-hidden', 'true');
-    avatarWrap.appendChild(dot);
     hero.appendChild(avatarWrap);
-    const idText = el('div', 'pf-hero-id');
     const nameRow = el('div', 'profile-hero-name-row');
     nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
     nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.friendBadge')));
-    idText.appendChild(nameRow);
+    hero.appendChild(nameRow);
     const nlHandle = f.neblinkId ? (f.neblinkId.startsWith('@') ? f.neblinkId : `@${f.neblinkId}`) : '';
     const statusText = f.online === true ? t('profile.online') : (f.online === false ? t('profile.offline') : '');
-    const subText = [nlHandle, statusText].filter(Boolean).join(' · ');
-    idText.appendChild(el('div', 'pf-hero-sub profile-hero-sub', subText));
-    hero.appendChild(idText);
+    const subText = nlHandle || statusText;
+    heroSubEl = el('div', 'pf-hero-sub profile-hero-sub', subText);
+    hero.appendChild(heroSubEl);
+
     const heroActions = el('div', 'profile-hero-actions');
     const msgBtn = el('button', 'profile-hero-action-btn is-primary', t('profile.sendMessage'));
     msgBtn.type = 'button';
@@ -468,57 +347,91 @@ function renderBody() {
   }
   modal.appendChild(hero);
 
-  const body = el('div', 'pf-fields sp-panel-group');
+  const body = el('div', 'profile-card-config-section pf-fields');
   modal.appendChild(body);
-  const bar = el('div', 'pf-edit-bar ds-chrome-band');
-  bar.hidden = true;
-  const cancel = el('button', 'g2-fab pf-edit-cancel');
-  cancel.type = 'button';
-  cancel.setAttribute('aria-label', t('profile.cancelEdit'));
-  cancel.appendChild(h('i', { 'data-lucide': 'x' }));
-  cancel.addEventListener('click', () => {
-    for (const row of modal.querySelectorAll('.pf-field')) fieldEdits.get(row)?.cancel();
-  });
-  const saveAll = el('button', 'g2-fab pf-edit-submit');
-  saveAll.type = 'button';
-  saveAll.setAttribute('aria-label', t('profile.save'));
-  saveAll.appendChild(h('i', { 'data-lucide': 'check' }));
-  saveAll.addEventListener('click', async () => {
-    saveAll.disabled = true;
-    cancel.disabled = true;
+
+  let modalFrameEl = null;
+  let mobileSaveBtn = null;
+  let desktopSaveBtn = null;
+
+  const runSave = async () => {
+    if (desktopSaveBtn) desktopSaveBtn.disabled = true;
+    if (mobileSaveBtn) mobileSaveBtn.disabled = true;
     try {
-      for (const row of modal.querySelectorAll('.pf-field')) {
-        const edit = fieldEdits.get(row);
-        if (edit?.dirty()) await edit.commit();
-      }
+      const ok = await onSaveAll();
+      if (ok !== false) closeProfile();
     } finally {
-      saveAll.disabled = false;
-      cancel.disabled = false;
+      if (desktopSaveBtn) desktopSaveBtn.disabled = false;
+      if (mobileSaveBtn) mobileSaveBtn.disabled = false;
     }
+  };
+
+  if (isMobile) {
+    const header = buildPanelPageHeader({ label: titleText, onBack: () => closeProfile() });
+    ov.replaceChildren(header, modal);
+    cornerFabs = mountCornerFabs(ov, {
+      tr: [{
+        id: 'pf-save-fab',
+        icon: 'check',
+        label: t('profile.save'),
+        className: 'ui-pill-btn-primary',
+        onClick: runSave,
+      }],
+    });
+    mobileSaveBtn = ov.querySelector('#pf-save-fab');
+  } else {
+    const closeBtn = createUiButton({
+      icon: 'x',
+      label: t('profile.close'),
+      title: t('profile.close'),
+      variant: 'pill',
+      iconOnly: true,
+      className: 'pf-close-btn',
+      onClick: () => closeProfile(),
+    });
+    closeBtn.id = 'profile-face-close';
+    desktopSaveBtn = createUiButton({
+      icon: 'check',
+      label: t('profile.save'),
+      title: t('profile.save'),
+      variant: 'primary',
+      iconOnly: true,
+      className: 'pf-save-btn',
+      onClick: runSave,
+    });
+    const actionsBar = el('div', 'ui-panel-fab-bar pf-fab-bar');
+    actionsBar.appendChild(createUiPillGroup([closeBtn, desktopSaveBtn], { ariaLabel: titleText }));
+    const frame = el('div', 'profile-modal-frame pf-modal-frame');
+    modalFrameEl = frame;
+    frame.append(modal, actionsBar);
+    ov.replaceChildren(frame);
+  }
+
+  backHandle = registerOverlayBack('profile-face', () => closeProfile(), ov);
+
+  const openSubPage = (subOpts) => openProfileSubPage({
+    ...subOpts,
+    isMobile,
+    subpagePrefix: 'profile-face',
+    shellClass: 'bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell',
+    subpageModalClass: 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell profile-subpage-panel',
+    modal,
+    modalFrameEl,
+    fabBarSelector: '.pf-fab-bar',
+    getActive: () => activeSubPage,
+    setActive: (next) => { activeSubPage = next; },
   });
-  bar.append(cancel, saveAll);
-  const frame = el('div', 'pf-modal-frame');
-  frame.append(modal, bar);
-  ov.replaceChildren(frame);
-  return { ov, body };
+
+  return { ov, body, modalTitle, heroSubEl, openSubPage };
 }
 
-/** 面开好之后的共同收尾（手机层返回钮 + 图标 + 三态徽标首拍回填）。 */
 function afterMount(ov) {
   ov.hidden = false;
-  if (document.body.classList.contains('mobile-layer')) mobileSheetBack(ov, () => closeProfile());
   if (typeof lucide !== 'undefined') createIconsIn(ov);
-  void refreshSyncBadges(); // 3(a)：开面即读真值（三拍刷新之一）
+  void refreshSyncBadges();
   return ov;
 }
 
-/**
- * 当前主体的**会话身份**（3(b) 会话内独立搜索批 2026-11-06）：群 = groupId 本身
- * 就是 conversationId；好友 = 会话快照按 userId 解析（`conversationSnapshot` 与
- * 消息列表同一份 `conversations`）。解析不到（好友会话尚未建立的边界态）⇒ null
- * ——调用方退回全局搜索（与改前同行为），不猜。
- * @returns {{convId: string, convName: string}|null}
- */
 function convScopeForCurrent() {
   if (!current) return null;
   if (current.kind === 'group') {
@@ -532,203 +445,677 @@ function convScopeForCurrent() {
   return { convId: String(hit.conversationId), convName: personLabel(current.conv) || '' };
 }
 
+function openSearchForCurrent() {
+  const scope = convScopeForCurrent();
+  closeProfile();
+  if (isMobileLayer()) {
+    void import('./chatSearch.js')
+      .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
+      .then((nav) => { nav.pushPage('search'); })
+      .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
+    return;
+  }
+  void import('./chatSearch.js')
+    .then((m) => m.openSearchModal(scope || undefined))
+    .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
+}
+
 /**
- * 打开好友 Profile（**独立函数，供三点入口/行右键调用**）。
- * @param {any} friend 好友行（内部 wire 形态 {userId,neblinkId,name,avatarUrl,remark,bio}）
+ * 打开好友 Profile（资料卡统一标准）。
+ * @param {any} friend
  * @returns {Promise<HTMLElement|null>}
  */
 export async function openFriendProfile(friend) {
   if (!friend || !friend.userId) return null;
   current = { kind: 'friend', id: String(friend.userId), conv: friend };
-  const { ov, body } = renderBody();
+
+  const committers = [];
+  const commitAll = async () => {
+    let anyCommitted = false;
+    for (const c of committers) {
+      if (c.dirty()) {
+        const ok = await c.commit();
+        if (!ok) return false;
+        anyCommitted = true;
+      }
+    }
+    if (anyCommitted) window.__showToast?.(t('profile.saved'), 'info');
+    return true;
+  };
+
+  const { ov, body, modalTitle, openSubPage } = renderBody(commitAll);
 
   let fresh = friend;
   try {
     const list = await api.getFriends();
     fresh = (list.friends || []).find((f) => String(f.userId) === String(friend.userId)) || friend;
     current.conv = fresh;
-  } catch { /* 读失败 = 用传入行（禁因刷不到就建不出面） */ }
+  } catch { /* fallback to passed friend */ }
 
-  const identitySec = sectionCard(t('profile.identityGroup'));
-  identitySec.card.appendChild(fieldRow({
+  const summarize = (v) => String(v || '').trim().replace(/\s+/g, ' ') || '未填写';
+
+  // Remark inline input
+  const remarkInput = document.createElement('input');
+  remarkInput.type = 'text';
+  remarkInput.className = 'profile-inline-input';
+  remarkInput.maxLength = BIO_MAX;
+  remarkInput.value = fresh.remark || '';
+  remarkInput.placeholder = t('profile.friendRemarkPlaceholder');
+  remarkInput.autocomplete = 'off';
+  remarkInput.dataset.pfInput = 'remark';
+  remarkInput.setAttribute('aria-label', t('profile.friendRemarkLabel'));
+  bindImeGuard(remarkInput);
+  const remarkCtrl = createFieldCommitter({
     field: 'remark',
-    labelKey: 'profile.friendRemarkLabel',
-    value: fresh.remark || '',
+    input: remarkInput,
     max: BIO_MAX,
-    placeholderKey: 'profile.friendRemarkPlaceholder',
     onSave: (v) => api.setFriendRemark(current.id, v),
-  }));
-  identitySec.card.appendChild(fieldRow({
+    onCommitted: () => {
+      modalTitle.textContent = subjectTitle() || t('profile.friendTitle');
+    },
+  });
+  committers.push(remarkCtrl);
+  remarkInput.addEventListener('keydown', (e) => {
+    if (isImeComposing(e, remarkInput)) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void remarkCtrl.commit().then((ok) => { if (ok) window.__showToast?.(t('profile.saved'), 'info'); });
+    }
+  });
+
+  // Bio subpage input
+  const bioInput = document.createElement('textarea');
+  bioInput.className = 'bot-input bot-textarea profile-subpage-textarea';
+  bioInput.rows = 3;
+  bioInput.maxLength = BIO_MAX;
+  bioInput.value = fresh.bio || '';
+  bioInput.placeholder = t('profile.friendBioPlaceholder');
+  bioInput.dataset.pfInput = 'bio';
+  bioInput.setAttribute('aria-label', t('profile.friendBioLabel'));
+  bindImeGuard(bioInput);
+  const bioCtrl = createFieldCommitter({
     field: 'bio',
-    labelKey: 'profile.friendBioLabel',
-    value: fresh.bio || '',
+    input: bioInput,
     max: BIO_MAX,
-    placeholderKey: 'profile.friendBioPlaceholder',
-    syncField: 'friendBio',
     onSave: (v) => api.setFriendBio(current.id, v),
-  }));
+  });
+  committers.push(bioCtrl);
+
+  let bioNavRow = null;
+  const openBioSubPage = () => {
+    const card = createProfileSectionCard('pf-subpage-card');
+    const wrap = el('div', 'profile-subpage-field');
+    wrap.dataset.pfField = 'bio';
+    wrap.appendChild(bioInput);
+    const syncRow = el('div', 'set-row sp-panel-row profile-card-row');
+    syncRow.appendChild(el('span', 'set-row-label', '同步状态'));
+    const syncCtrl = el('span', 'set-row-ctrl');
+    const badge = el('span', 'pf-cache-hint pf-sync-badge', '');
+    badge.dataset.pfSyncBadge = 'bio';
+    badge.dataset.syncField = 'friendBio';
+    badge.dataset.syncState = '';
+    syncCtrl.appendChild(badge);
+    syncRow.appendChild(syncCtrl);
+    card.group.append(wrap, syncRow);
+
+    openSubPage({
+      id: 'bio',
+      title: t('profile.friendBioLabel'),
+      mountBody: (container) => {
+        container.appendChild(card.sec);
+        void refreshSyncBadges();
+      },
+      onLeave: () => {
+        const s = summarize(bioInput.value);
+        if (bioNavRow) {
+          bioNavRow.valEl.textContent = s;
+          bioNavRow.valEl.title = s;
+        }
+      },
+    });
+  };
+
+  bioNavRow = createProfileNavRow({
+    icon: 'file-text',
+    title: t('profile.friendBioLabel'),
+    value: summarize(fresh.bio),
+    onClick: openBioSubPage,
+    dataset: { pfNav: 'bio' },
+  });
+
+  const primarySec = createProfileSectionCard();
+  const remarkRow = createProfileSettingRow({
+    icon: 'tag',
+    title: t('profile.friendRemarkLabel'),
+    ctrlEl: remarkInput,
+    dataset: { pfField: 'remark' },
+  });
+  primarySec.group.append(remarkRow.frag, bioNavRow.btn);
+
   if (fresh.neblinkId) {
     const handle = fresh.neblinkId.startsWith('@') ? fresh.neblinkId : `@${fresh.neblinkId}`;
-    identitySec.card.appendChild(valueRow(t('profile.accountLabel'), handle, 'account'));
+    const idVal = el('span', 'profile-value-mono', handle);
+    primarySec.group.appendChild(createProfileSettingRow({
+      icon: 'at-sign',
+      title: t('profile.accountLabel'),
+      ctrlEl: idVal,
+      dataset: { pfReadonly: 'account' },
+    }).frag);
   }
-  body.appendChild(identitySec.sec);
+  body.appendChild(primarySec.sec);
 
-  const chatSec = sectionCard(t('profile.chatSettingsGroup'));
-  if (canUseChatSearch()) {
-    chatSec.card.appendChild(navRow({
-      labelKey: 'profile.searchMessages',
-      node: 'search',
-      onClick: () => {
-        const scope = convScopeForCurrent();
-        closeProfile();
-        if (isMobileLayer()) {
-          void import('./chatSearch.js')
-            .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
-            .then((nav) => { nav.pushPage('search'); })
-            .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
-          return;
-        }
-        void import('./chatSearch.js')
-          .then((m) => m.openSearchModal(scope || undefined))
-          .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
-      },
-    }));
-  }
-
-  chatSec.card.appendChild(switchRow({
-    field: 'muted',
-    labelKey: 'profile.muteLabel',
-    on: !!fresh.muted,
-    onSave: (v) => api.setFriendMuted(current.id, v),
-  }));
-  chatSec.card.appendChild(switchRow({
+  // Chat & Session settings group
+  const chatSec = createProfileSectionCard();
+  chatSec.group.appendChild(buildSwitchRow({
     field: 'pinned',
+    icon: 'pin',
     labelKey: 'profile.pinLabel',
     on: !!fresh.pinned,
     onSave: (v) => api.setFriendPinned(current.id, v),
-  }));
+  }).frag);
+  chatSec.group.appendChild(buildSwitchRow({
+    field: 'muted',
+    icon: 'bell-off',
+    labelKey: 'profile.muteLabel',
+    on: !!fresh.muted,
+    onSave: (v) => api.setFriendMuted(current.id, v),
+  }).frag);
+  if (canUseChatSearch()) {
+    chatSec.group.appendChild(createProfileNavRow({
+      icon: 'search',
+      title: t('profile.searchMessages'),
+      onClick: openSearchForCurrent,
+      dataset: { pfNav: 'search' },
+    }).btn);
+  }
+  chatSec.group.appendChild(createProfileNavRow({
+    icon: 'message-square',
+    title: t('profile.sendMessage'),
+    onClick: () => {
+      const targetFriend = current?.conv || fresh;
+      closeProfile();
+      if (targetFriend) void openChatWithFriend(targetFriend);
+    },
+    dataset: { pfNav: 'open-chat' },
+  }).btn);
   body.appendChild(chatSec.sec);
 
-  body.appendChild(el('p', 'pf-note', t('profile.friendNote')));
-
-  const dangerSection = el('div', 'pf-danger-section');
-  const deleteFriendBtn = el('button', 'pf-danger-btn', t('profile.deleteFriend'));
-  deleteFriendBtn.type = 'button';
-  deleteFriendBtn.dataset.pfAction = 'delete-friend';
-  deleteFriendBtn.addEventListener('click', () => {
-    const uid = String(current?.id || fresh.userId || '');
-    if (!uid) return;
-    const name = fresh.name || fresh.neblinkId || '';
-    const run = async () => {
-      deleteFriendBtn.disabled = true;
-      try {
-        await api.removeFriend(uid);
-        closeProfile();
-        emit(window, EVENTS.FM_FRIENDS_CHANGED);
-        emit(window, EVENTS.FM_FRIEND_REMOVED, { userId: uid });
-      } catch (e) {
-        deleteFriendBtn.disabled = false;
-        console.warn('[profileFace] removeFriend failed:', e);
-      }
-    };
-    if (typeof window.__showConfirm === 'function') {
-      window.__showConfirm(t('contacts.deleteTitle'), t('contacts.deleteConfirm', { name }), run, { tone: 'danger' });
-    } else {
-      void run();
-    }
-  });
-  dangerSection.appendChild(deleteFriendBtn);
-  body.appendChild(dangerSection);
+  // Bottom Danger Card (Block/Unblock + Delete Friend)
+  const uid = String(current?.id || fresh.userId || '');
+  const friendName = fresh.name || fresh.neblinkId || '';
+  let isBlocked = !!fresh.blocked;
+  const dangerItems = [
+    {
+      label: isBlocked ? tOr('contacts.unblock', '解除拉黑') : tOr('contacts.block', '拉黑好友'),
+      action: isBlocked ? 'unblock-friend' : 'block-friend',
+      onClick: (btn) => {
+        if (!uid) return;
+        const runBlock = async () => {
+          btn.disabled = true;
+          try {
+            if (isBlocked) {
+              await api.unblockFriend(uid);
+              isBlocked = false;
+              btn.textContent = tOr('contacts.block', '拉黑好友');
+              btn.dataset.pfAction = 'block-friend';
+            } else {
+              await api.blockFriend(uid);
+              isBlocked = true;
+              btn.textContent = tOr('contacts.unblock', '解除拉黑');
+              btn.dataset.pfAction = 'unblock-friend';
+            }
+            emit(window, EVENTS.FM_FRIENDS_CHANGED);
+            window.__showToast?.(t('profile.saved'), 'info');
+          } catch (e) {
+            window.__showToast?.(t('messages.networkError'), 'error');
+            console.warn('[profileFace] block/unblock failed:', e);
+          } finally {
+            btn.disabled = false;
+          }
+        };
+        if (!isBlocked && typeof window.__showConfirm === 'function') {
+          window.__showConfirm(
+            tOr('contacts.block', '拉黑好友'),
+            `确定拉黑「${friendName}」吗？`,
+            runBlock,
+            { tone: 'danger' }
+          );
+        } else {
+          void runBlock();
+        }
+      },
+    },
+    {
+      label: t('profile.deleteFriend'),
+      action: 'delete-friend',
+      onClick: (btn) => {
+        if (!uid) return;
+        const runDelete = async () => {
+          btn.disabled = true;
+          try {
+            await api.removeFriend(uid);
+            closeProfile();
+            emit(window, EVENTS.FM_FRIENDS_CHANGED);
+            emit(window, EVENTS.FM_FRIEND_REMOVED, { userId: uid });
+          } catch (e) {
+            btn.disabled = false;
+            console.warn('[profileFace] removeFriend failed:', e);
+          }
+        };
+        if (typeof window.__showConfirm === 'function') {
+          window.__showConfirm(t('contacts.deleteTitle'), t('contacts.deleteConfirm', { name: friendName }), runDelete, { tone: 'danger' });
+        } else {
+          void runDelete();
+        }
+      },
+    },
+  ];
+  const dangerCard = createProfileDangerCard(dangerItems);
+  body.appendChild(dangerCard.sec);
 
   return afterMount(ov);
 }
 
 /**
- * 打开群 Profile（**独立函数，供三点入口/群设置抽屉调用**）：群介绍 + 我的备注。
- * @param {any} conv 群会话行（内部形状，conversationId = groupId）
+ * 打开群 Profile（资料卡统一标准：群名 + 群简介子内页 + 我的群备注子内页 + 成员管理/邀请子内页 + 置顶 + 退群/解散）。
+ * @param {any} conv
  * @returns {Promise<HTMLElement|null>}
  */
 export async function openGroupProfile(conv) {
   if (!conv || !(conv.conversationId || conv.groupId)) return null;
   const groupId = String(conv.conversationId || conv.groupId);
   current = { kind: 'group', id: groupId, conv };
-  const { ov, body } = renderBody();
+
+  const committers = [];
+  const commitAll = async () => {
+    let anyCommitted = false;
+    for (const c of committers) {
+      if (c.dirty()) {
+        const ok = await c.commit();
+        if (!ok) return false;
+        anyCommitted = true;
+      }
+    }
+    if (anyCommitted) window.__showToast?.(t('profile.saved'), 'info');
+    return true;
+  };
+
+  const { ov, body, modalTitle, heroSubEl, openSubPage } = renderBody(commitAll);
 
   let fresh = conv;
   try {
     const env = await api.getGroups();
     fresh = (env.groups || []).find((g) => String(g.conversationId) === groupId) || conv;
     current.conv = fresh;
-  } catch { /* 同上：读不到就用传入行 */ }
+  } catch { /* fallback to passed conv */ }
 
-  const identitySec = sectionCard(t('profile.identityGroup'));
-  identitySec.card.appendChild(fieldRow({
-    field: 'remark',
-    labelKey: 'profile.groupRemarkLabel',
-    value: fresh.remark || '',
-    max: BIO_MAX,
-    placeholderKey: 'profile.groupRemarkPlaceholder',
-    onSave: (v) => api.setGroupRemark(groupId, v),
-  }));
-  identitySec.card.appendChild(fieldRow({
+  const isOwner = fresh.myRole === 'owner';
+  const isAdmin = fresh.myRole === 'admin';
+  const canManage = isOwner || isAdmin;
+  const summarize = (v) => String(v || '').trim().replace(/\s+/g, ' ') || '未填写';
+
+  // Group title inline input
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'profile-inline-input';
+  titleInput.maxLength = 40;
+  titleInput.value = fresh.title || '';
+  titleInput.placeholder = t('contacts.createGroupName') || '群名称';
+  titleInput.disabled = !canManage;
+  titleInput.dataset.pfInput = 'title';
+  titleInput.setAttribute('aria-label', t('messages.groupTitleLabel') || '群名称');
+  bindImeGuard(titleInput);
+  if (canManage) {
+    const titleCtrl = createFieldCommitter({
+      field: 'title',
+      input: titleInput,
+      max: 40,
+      onSave: (v) => api.renameGroup(groupId, v),
+      onCommitted: () => {
+        modalTitle.textContent = subjectTitle() || t('profile.groupTitle');
+      },
+    });
+    committers.push(titleCtrl);
+    titleInput.addEventListener('keydown', (e) => {
+      if (isImeComposing(e, titleInput)) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void titleCtrl.commit().then((ok) => { if (ok) window.__showToast?.(t('messages.groupRenamed'), 'info'); });
+      }
+    });
+  }
+
+  // Group description subpage input
+  const descInput = document.createElement('textarea');
+  descInput.className = 'bot-input bot-textarea profile-subpage-textarea';
+  descInput.rows = 3;
+  descInput.maxLength = BIO_MAX;
+  descInput.value = fresh.description || '';
+  descInput.placeholder = t('profile.groupDescriptionPlaceholder');
+  descInput.dataset.pfInput = 'description';
+  descInput.setAttribute('aria-label', t('profile.groupDescriptionLabel'));
+  bindImeGuard(descInput);
+  const descCtrl = createFieldCommitter({
     field: 'description',
-    labelKey: 'profile.groupDescriptionLabel',
-    value: fresh.description || '',
+    input: descInput,
     max: BIO_MAX,
-    placeholderKey: 'profile.groupDescriptionPlaceholder',
-    syncField: 'groupDescription',
     onSave: (v) => api.setGroupDescription(groupId, v),
-  }));
-  body.appendChild(identitySec.sec);
+  });
+  committers.push(descCtrl);
 
-  const chatSec = sectionCard(t('profile.chatSettingsGroup'));
+  // My group remark subpage input
+  const remarkInput = document.createElement('textarea');
+  remarkInput.className = 'bot-input bot-textarea profile-subpage-textarea';
+  remarkInput.rows = 2;
+  remarkInput.maxLength = BIO_MAX;
+  remarkInput.value = fresh.remark || '';
+  remarkInput.placeholder = t('profile.groupRemarkPlaceholder');
+  remarkInput.dataset.pfInput = 'remark';
+  remarkInput.setAttribute('aria-label', t('profile.groupRemarkLabel'));
+  bindImeGuard(remarkInput);
+  const remarkCtrl = createFieldCommitter({
+    field: 'remark',
+    input: remarkInput,
+    max: BIO_MAX,
+    onSave: (v) => api.setGroupRemark(groupId, v),
+  });
+  committers.push(remarkCtrl);
+
+  let descNavRow = null;
+  let remarkNavRow = null;
+  let membersNavRow = null;
+
+  const openDescSubPage = () => {
+    const card = createProfileSectionCard('pf-subpage-card');
+    const wrap = el('div', 'profile-subpage-field');
+    wrap.dataset.pfField = 'description';
+    wrap.appendChild(descInput);
+    const syncRow = el('div', 'set-row sp-panel-row profile-card-row');
+    syncRow.appendChild(el('span', 'set-row-label', '同步状态'));
+    const syncCtrl = el('span', 'set-row-ctrl');
+    const badge = el('span', 'pf-cache-hint pf-sync-badge', '');
+    badge.dataset.pfSyncBadge = 'description';
+    badge.dataset.syncField = 'groupDescription';
+    badge.dataset.syncState = '';
+    syncCtrl.appendChild(badge);
+    syncRow.appendChild(syncCtrl);
+    card.group.append(wrap, syncRow);
+
+    openSubPage({
+      id: 'description',
+      title: t('profile.groupDescriptionLabel'),
+      mountBody: (container) => {
+        container.appendChild(card.sec);
+        void refreshSyncBadges();
+      },
+      onLeave: () => {
+        const s = summarize(descInput.value);
+        if (descNavRow) {
+          descNavRow.valEl.textContent = s;
+          descNavRow.valEl.title = s;
+        }
+      },
+    });
+  };
+
+  const openRemarkSubPage = () => {
+    const card = createProfileSectionCard('pf-subpage-card');
+    const wrap = el('div', 'profile-subpage-field');
+    wrap.dataset.pfField = 'remark';
+    wrap.appendChild(remarkInput);
+    card.group.appendChild(wrap);
+
+    openSubPage({
+      id: 'remark',
+      title: t('profile.groupRemarkLabel'),
+      mountBody: (container) => {
+        container.appendChild(card.sec);
+      },
+      onLeave: () => {
+        const s = summarize(remarkInput.value);
+        if (remarkNavRow) {
+          remarkNavRow.valEl.textContent = s;
+          remarkNavRow.valEl.title = s;
+        }
+      },
+    });
+  };
+
+  const openMembersSubPage = () => {
+    const membersCard = createProfileSectionCard('pf-members-card');
+    const loadingRow = createProfileSettingRow({
+      icon: 'users',
+      title: '加载成员中…',
+    });
+    membersCard.group.appendChild(loadingRow.frag);
+
+    const inviteCard = canManage ? createProfileSectionCard('pf-invite-card') : null;
+
+    openSubPage({
+      id: 'members',
+      title: t('messages.groupMembers') || '群成员',
+      mountBody: (container) => {
+        container.appendChild(membersCard.sec);
+        if (inviteCard) container.appendChild(inviteCard.sec);
+
+        const paintMembers = async () => {
+          try {
+            const members = await api.getGroupMembers(groupId);
+            const list = Array.isArray(members) ? members : (members?.members || []);
+            membersCard.group.replaceChildren();
+            if (membersNavRow) {
+              const countStr = `${list.length} 人`;
+              membersNavRow.valEl.textContent = countStr;
+              membersNavRow.valEl.title = countStr;
+            }
+            if (heroSubEl) {
+              heroSubEl.textContent = t('messages.memberCount', { n: list.length });
+            }
+            if (!list.length) {
+              membersCard.group.appendChild(createProfileSettingRow({ title: '暂无成员' }).frag);
+            } else {
+              for (const mem of list) {
+                const info = el('div', 'profile-member-info');
+                info.appendChild(el('span', 'profile-member-name', mem.remark || mem.name || mem.neblinkId || String(mem.userId)));
+                if (mem.role === 'owner' || mem.role === 'admin') {
+                  info.appendChild(el('span', 'profile-member-role-pill', mem.role === 'owner' ? '群主' : '管理员'));
+                }
+                const row = el('div', 'set-row sp-panel-row profile-card-row');
+                row.appendChild(info);
+                const canKickMem = isOwner ? mem.role !== 'owner' : (isAdmin && mem.role === 'member');
+                if (canKickMem) {
+                  const kickBtn = el('button', 'profile-member-kick-btn', t('messages.groupKick') || '移出');
+                  kickBtn.type = 'button';
+                  kickBtn.addEventListener('click', async () => {
+                    kickBtn.disabled = true;
+                    try {
+                      await api.kickGroupMember(groupId, mem.userId);
+                      window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+                      await paintMembers();
+                    } catch {
+                      kickBtn.disabled = false;
+                      window.__showToast?.(t('messages.networkError'), 'error');
+                    }
+                  });
+                  const ctrl = el('span', 'set-row-ctrl');
+                  ctrl.appendChild(kickBtn);
+                  row.appendChild(ctrl);
+                }
+                membersCard.group.appendChild(row);
+              }
+            }
+
+            if (inviteCard) {
+              inviteCard.group.replaceChildren();
+              const friendEnv = await api.getFriends().catch(() => ({ friends: [] }));
+              const memberIds = new Set(list.map((m) => String(m.userId)));
+              const candidates = (friendEnv.friends || []).filter((f) => f && f.userId && !memberIds.has(String(f.userId)));
+              if (!candidates.length) {
+                inviteCard.group.appendChild(createProfileSettingRow({
+                  icon: 'user-plus',
+                  title: t('messages.groupAddMember') || '邀请好友',
+                  ctrlEl: el('span', 'profile-value-mono', '暂无可邀请好友'),
+                }).frag);
+              } else {
+                for (const f of candidates) {
+                  const invBtn = createUiButton({
+                    variant: 'secondary',
+                    label: '邀请',
+                    className: 'ui-pill-btn',
+                    onClick: async () => {
+                      invBtn.disabled = true;
+                      try {
+                        await api.inviteToGroup(groupId, f.userId);
+                        invBtn.textContent = '已邀请';
+                      } catch {
+                        invBtn.disabled = false;
+                        window.__showToast?.(t('messages.networkError'), 'error');
+                      }
+                    },
+                  });
+                  inviteCard.group.appendChild(createProfileSettingRow({
+                    icon: 'user-plus',
+                    title: f.remark || f.name || f.neblinkId || String(f.userId),
+                    ctrlEl: invBtn,
+                  }).frag);
+                }
+              }
+            }
+          } catch {
+            membersCard.group.replaceChildren(createProfileSettingRow({ title: '加载成员失败' }).frag);
+          }
+        };
+        void paintMembers();
+      },
+    });
+  };
+
+  descNavRow = createProfileNavRow({
+    icon: 'file-text',
+    title: t('profile.groupDescriptionLabel'),
+    value: summarize(fresh.description),
+    onClick: openDescSubPage,
+    dataset: { pfNav: 'description' },
+  });
+  remarkNavRow = createProfileNavRow({
+    icon: 'tag',
+    title: t('profile.groupRemarkLabel'),
+    value: summarize(fresh.remark),
+    onClick: openRemarkSubPage,
+    dataset: { pfNav: 'remark' },
+  });
+  membersNavRow = createProfileNavRow({
+    icon: 'users',
+    title: t('messages.groupMembers') || '群成员',
+    value: `${Number(fresh.memberCount) || 0} 人`,
+    onClick: openMembersSubPage,
+    dataset: { pfNav: 'members' },
+  });
+
+  const primarySec = createProfileSectionCard();
+  primarySec.group.append(
+    createProfileSettingRow({
+      icon: 'type',
+      title: t('messages.groupTitleLabel') || '群名称',
+      ctrlEl: titleInput,
+      dataset: { pfField: 'title' },
+    }).frag,
+    descNavRow.btn,
+    remarkNavRow.btn,
+    membersNavRow.btn
+  );
+  body.appendChild(primarySec.sec);
+
+  // Chat Settings card
+  const chatSec = createProfileSectionCard();
   const groupConvKey = convItemKey('conv', groupId);
-  chatSec.card.appendChild(switchRow({
+  chatSec.group.appendChild(buildSwitchRow({
     field: 'pinned',
+    icon: 'pin',
     labelKey: 'profile.pinLabel',
     on: isConvPinnedLocal(groupConvKey),
     onSave: (v) => {
       setConvPinnedLocal(groupConvKey, v);
       return api.setConversationPinned(groupConvKey, v);
     },
-  }));
+  }).frag);
+  if (canUseChatSearch()) {
+    chatSec.group.appendChild(createProfileNavRow({
+      icon: 'search',
+      title: t('profile.searchMessages'),
+      onClick: openSearchForCurrent,
+      dataset: { pfNav: 'search' },
+    }).btn);
+  }
   body.appendChild(chatSec.sec);
-  body.appendChild(el('p', 'pf-note', t('profile.groupNote')));
 
-  const dangerSection = el('div', 'pf-danger-section');
-  const leaveGroupBtn = el('button', 'pf-danger-btn', t('profile.leaveGroup'));
-  leaveGroupBtn.type = 'button';
-  leaveGroupBtn.dataset.pfAction = 'leave-group';
-  leaveGroupBtn.addEventListener('click', () => {
-    const run = async () => {
-      leaveGroupBtn.disabled = true;
-      try {
-        await api.leaveGroup(groupId);
-        closeProfile();
-        emit(window, EVENTS.FM_GROUPS_CHANGED);
-        emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
-      } catch (e) {
-        leaveGroupBtn.disabled = false;
-        console.warn('[profileFace] leaveGroup failed:', e);
-      }
-    };
-    if (typeof window.__showConfirm === 'function') {
-      window.__showConfirm(t('messages.groupLeave'), t('messages.confirmLeave'), run, { tone: 'danger' });
-    } else {
-      void run();
-    }
-  });
-  dangerSection.appendChild(leaveGroupBtn);
-  body.appendChild(dangerSection);
+  // Bottom Danger Card (Leave or Dissolve Group)
+  const dangerCard = createProfileDangerCard([
+    isOwner
+      ? {
+          label: tOr('messages.groupDisband', '解散群聊'),
+          action: 'dissolve-group',
+          onClick: (btn) => {
+            const runDissolve = async () => {
+              btn.disabled = true;
+              try {
+                await api.dissolveGroup(groupId);
+                closeProfile();
+                emit(window, EVENTS.FM_GROUPS_CHANGED);
+                emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
+              } catch (e) {
+                btn.disabled = false;
+                console.warn('[profileFace] dissolveGroup failed:', e);
+              }
+            };
+            if (typeof window.__showConfirm === 'function') {
+              window.__showConfirm(tOr('messages.groupDisband', '解散群聊'), tOr('messages.confirmDisband', '确定解散该群聊吗？'), runDissolve, { tone: 'danger' });
+            } else {
+              void runDissolve();
+            }
+          },
+        }
+      : {
+          label: t('profile.leaveGroup'),
+          action: 'leave-group',
+          onClick: (btn) => {
+            const runLeave = async () => {
+              btn.disabled = true;
+              try {
+                await api.leaveGroup(groupId);
+                closeProfile();
+                emit(window, EVENTS.FM_GROUPS_CHANGED);
+                emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
+              } catch (e) {
+                btn.disabled = false;
+                console.warn('[profileFace] leaveGroup failed:', e);
+              }
+            };
+            if (typeof window.__showConfirm === 'function') {
+              window.__showConfirm(t('messages.groupLeave'), t('messages.confirmLeave'), runLeave, { tone: 'danger' });
+            } else {
+              void runLeave();
+            }
+          },
+        },
+  ]);
+  body.appendChild(dangerCard.sec);
 
   return afterMount(ov);
 }
 
 /** 关闭 Profile 面（幂等）。 */
 export function closeProfile() {
+  activeSubPage?.close?.();
+  activeSubPage = null;
+  cornerFabs?.destroy?.();
+  cornerFabs = null;
+  backHandle?.release?.();
+  backHandle = null;
   if (overlay) {
     overlay.hidden = true;
     delete overlay.dataset.pfKind;
+    delete overlay.dataset.subpage;
     overlay.replaceChildren();
   }
   current = null;
@@ -747,7 +1134,7 @@ window.addEventListener(EVENTS.FM_REMARK_CHANGED, (e) => {
   if (current.conv) current.conv.remark = nextRemark;
   const heroName = overlay.querySelector('.pf-hero-name');
   if (heroName) heroName.textContent = subjectTitle();
-  const remarkInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-pf-field="remark"] input'));
+  const remarkInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-pf-input="remark"]'));
   if (remarkInput && document.activeElement !== remarkInput) {
     remarkInput.value = nextRemark || '';
   }

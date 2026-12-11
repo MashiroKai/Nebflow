@@ -40,6 +40,7 @@
     "check:selector-standard": "node scripts/check-selector-standard.mjs && node --test scripts/tests/check-selector-standard.test.mjs",
     "check:canvas-notice-unify": "node scripts/check-canvas-notice-unify.mjs && node --test scripts/tests/check-canvas-notice-unify.test.mjs",
     "check:segmented-switch-bar": "node scripts/check-segmented-switch-bar.mjs && node --test scripts/tests/check-segmented-switch-bar.test.mjs",
+    "check:profile-card-standard": "node scripts/check-profile-card-standard.mjs && node --test scripts/tests/check-profile-card-standard.test.mjs",
     "check:fab-unify": "node scripts/check-fab-unify.mjs"
   },
   "devDependencies": {

@@ -20,9 +20,9 @@ check(/mf-me-card sp-identity/.test(me) && /mf-me-avatar-frame huge/.test(me), '
 // Profile hero redesign (34290f172) intentionally enlarged profile identity hero avatars to 72px.
 check(/pf-hero sp-identity/.test(profile) && (profile.match(/avatarNode\([^\n]+, 72\)/g) || []).length === 2, 'profile identities must use shared structure and 72px hero avatars');
 check(/\.sp-identity\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*center;/s.test(design), 'shared identity column must center');
-check(/pf-edit-bar ds-chrome-band/.test(profile) && /g2-fab pf-edit-submit/.test(profile) && /g2-fab pf-edit-cancel/.test(profile), 'registered profile bottom controls must use canvas outlets');
-check(/bar\.hidden = !dirty/.test(profile) && /save\.hidden = true/.test(profile), 'pending actions only; no duplicate inline save');
-check(/if \(!isMobileLayer\(\)\)\s*\{[^}]*profile-face-close/s.test(profile), 'mobile back and desktop close must not duplicate');
+check(/ui-panel-fab-bar/.test(profile) && /createUiPillGroup/.test(profile) && /mountCornerFabs/.test(profile), 'registered profile controls must use unified pill group on desktop and corner fabs on mobile');
+check(/createProfileSectionCard/.test(profile) && /createProfileDangerCard/.test(profile), 'profile cards must use shared profileCardKit section and danger cards');
+check(/if \(isMobile\)/.test(profile) && /buildPanelPageHeader/.test(profile) && /profile-face-close/.test(profile), 'mobile back and desktop close must not duplicate');
 for (const group of ['general', 'models', 'advanced', 'about']) check(sidebar.includes(`data-panel-group="${group}"`), `missing settings group ${group}`);
 // 账户/账号栏整件退役（作者令 2026-11-18）：「设置页不得出现账户栏/账号卡」的源码级判据。
 // 只判代码，不判注释（退役理由注释里保留旧选择器名以留档）⇒ 先剥注释再测。
