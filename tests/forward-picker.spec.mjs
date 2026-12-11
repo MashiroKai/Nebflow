@@ -110,6 +110,16 @@ try {
     const picker = page.locator('[data-testid="nf-forward-picker"]');
     ok('desktop: forward picker modal opens', await picker.isVisible());
 
+    // Real-text i18n assertions (prevents missing-key silent pass)
+    const pickerHeaderTitle = (await picker.locator('.nf-fwd-header-title').textContent())?.trim();
+    const pickerCancelText = (await picker.locator('[data-testid="nf-forward-cancel"]').textContent())?.trim();
+    const pickerSearchPlaceholder = await page.locator('[data-testid="nf-forward-search"]').getAttribute('placeholder');
+    const pickerText = (await picker.textContent()) || '';
+    ok('desktop: picker title renders localized zh-CN 选择聊天', pickerHeaderTitle === '选择聊天', `got=${pickerHeaderTitle}`);
+    ok('desktop: picker cancel renders localized zh-CN 取消', pickerCancelText === '取消', `got=${pickerCancelText}`);
+    ok('desktop: picker search placeholder renders 搜索', pickerSearchPlaceholder === '搜索', `got=${pickerSearchPlaceholder}`);
+    ok('desktop: picker visible area contains no raw forwardPicker. keys', !pickerText.includes('forwardPicker.'));
+
     // Check solid surface (no backdrop-filter, opaque background)
     const styleCheck = await picker.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -125,8 +135,14 @@ try {
 
     await shot(page, 'desktop-light-picker.png');
 
-    // Search filter for CodeBot
+    // Empty search state renders localized zh-CN 没有匹配的聊天
     const search = page.locator('[data-testid="nf-forward-search"]');
+    await search.fill('__no_such_chat_target__');
+    await page.waitForTimeout(120);
+    const emptyText = (await picker.locator('.nf-fwd-empty').textContent())?.trim();
+    ok('desktop: empty list renders localized zh-CN 没有匹配的聊天', emptyText === '没有匹配的聊天', `got=${emptyText}`);
+
+    // Search filter for CodeBot
     await search.fill('CodeBot');
     await page.waitForTimeout(150);
     const botRows = page.locator('[data-testid="nf-forward-item-bot"]');
@@ -137,6 +153,13 @@ try {
     await page.waitForTimeout(150);
     const confirmCard = page.locator('[data-testid="nf-forward-confirm-card"]');
     ok('desktop: confirm card opens on target click', await confirmCard.isVisible());
+
+    const confirmTitleText = (await confirmCard.locator('.nf-fwd-confirm-title').textContent())?.trim();
+    const confirmSendText = (await confirmCard.locator('[data-testid="nf-forward-confirm-send"]').textContent())?.trim();
+    const confirmCardText = (await confirmCard.textContent()) || '';
+    ok('desktop: confirm card title renders localized zh-CN 发送给', confirmTitleText === '发送给', `got=${confirmTitleText}`);
+    ok('desktop: confirm card primary button renders localized zh-CN 发送', confirmSendText === '发送', `got=${confirmSendText}`);
+    ok('desktop: confirm card visible area contains no raw forwardPicker. keys', !confirmCardText.includes('forwardPicker.'));
 
     const previewText = await page.locator('[data-testid="nf-forward-preview"]').textContent();
     ok('desktop: preview shows original message without raw nfmsg://', previewText.includes('502') && !previewText.includes('nfmsg://'));
@@ -164,6 +187,9 @@ try {
 
     const toast = page.locator('.nf-fwd-toast');
     ok('desktop: success toast shown with jump button', await toast.isVisible());
+    const toastText = (await toast.textContent()) || '';
+    const jumpText = (await toast.locator('.nf-fwd-toast-jump').textContent())?.trim();
+    ok('desktop: toast renders localized zh-CN 已转发给 & 前往查看 without raw keys', toastText.includes('已转发给') && jumpText === '前往查看' && !toastText.includes('forwardPicker.'), `got=${toastText}`);
 
     // Inspect WS frame sent to Bot
     const sentFrame = await page.evaluate(() => {
