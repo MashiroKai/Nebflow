@@ -3105,9 +3105,50 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted, #888);
   margin-left: var(--ds-space-1h);
+  white-space: nowrap;
 }
+.fm-msg-device-receipt[data-delivery-state='sending'] {
+  opacity: 0.78;
+}
+.fm-msg-device-receipt[data-delivery-state='sent'] {
+  color: var(--color-text-muted, #888);
+}
+.fm-msg-device-receipt[data-delivery-state='delivered'],
+.fm-msg-device-receipt[data-receipt-state='delivered'],
 .fm-msg-device-receipt[data-receipt-state='read'] {
   color: rgb(var(--sapphire));
+}
+.fm-msg-device-receipt[data-delivery-state='failed'] {
+  color: var(--color-error, #e53935);
+}
+
+.fm-failed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  margin: 0 var(--ds-space-4) var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  background: var(--glass-control-bg);
+  border: 1px solid var(--color-error, #e53935);
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text);
+  flex-shrink: 0;
+}
+.fm-failed-bar[hidden] { display: none; }
+.fm-failed-bar-retry {
+  border: none;
+  background: transparent;
+  color: rgb(var(--sapphire));
+  font-weight: 600;
+  font-size: inherit;
+  cursor: pointer;
+  padding: var(--ds-space-half) var(--ds-space-1h);
+  border-radius: var(--ds-radius-button);
+}
+.fm-failed-bar-retry:hover {
+  background: var(--sapphire-tint-15);
 }
 
 /* ══ Desktop: friend, group and device conversations in the main chat area (FCC-REQ-007) ════════════════════════════

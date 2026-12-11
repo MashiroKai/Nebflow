@@ -659,6 +659,47 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   return { type: 'user', text, timestamp: ts, attachments: (attachments || []).map(a => ({ type: a.type, name: a.name, preview: a.preview })) };
 }
 
+/**
+ * fm 三窗（好友/群/设备）气泡内容渲染器 —— 迁入 chat.js 单一渲染栈（B-P1 阶段 2）。
+ * 沿用 chatItem.js 基座（messageBubbleNode / attachmentArea / messageFooter）与
+ * chat.js 文本/引用/外链安全渲染管线；严禁接入流式增量、工具卡、AskUser、busy 中断。
+ * @param {HTMLElement} bubble
+ * @param {{
+ *   quoteNode?: HTMLElement|null,
+ *   body?: string,
+ *   hidePlaceholder?: boolean,
+ *   looksLikeMarkdown?: (text: string) => boolean,
+ *   bindExtLinks?: (el: HTMLElement) => void,
+ *   attachments?: any[],
+ *   buildAttachmentGroup?: (atts: any[]) => HTMLElement|null,
+ * }} [spec]
+ * @returns {HTMLElement|null}
+ */
+export function renderFmBubbleContent(bubble, spec = {}) {
+  if (!bubble) return null;
+  bubble.innerHTML = '';
+  if (spec.quoteNode) bubble.appendChild(spec.quoteNode);
+  const body = spec.body || '';
+  if (body && !spec.hidePlaceholder) {
+    if (typeof spec.looksLikeMarkdown === 'function' && spec.looksLikeMarkdown(body)) {
+      const wrap = document.createElement('div');
+      wrap.className = 'fm-msg-text fm-msg-md';
+      wrap.innerHTML = window.renderMarkdown(body, { parseVoice: false, security: 'external' });
+      if (typeof spec.bindExtLinks === 'function') spec.bindExtLinks(wrap);
+      bubble.appendChild(wrap);
+    } else {
+      const node = document.createElement('div');
+      node.className = 'fm-msg-text';
+      appendTextWithRefs(node, body);
+      bubble.appendChild(node);
+    }
+  }
+  const atts = Array.isArray(spec.attachments) ? spec.attachments : [];
+  return (atts.length > 0 && typeof spec.buildAttachmentGroup === 'function')
+    ? spec.buildAttachmentGroup(atts)
+    : null;
+}
+
 // ---------- 用户附件落盘路径回传（attachmentsSaved） ----------
 // 用户附件点击统一批（2026-10-08）：后端把附件落盘（uploads/<sid>/…，或命中本机
 // 原文件）并写 ui.json 后，向请求方连接回传 {type:'attachmentsSaved', sessionId,

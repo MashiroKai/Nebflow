@@ -3464,6 +3464,12 @@ export default {
   // 直聊 / 设备面**零新增**（复用上方 `deviceSent` / `deviceRead` 两枚既有键）。
   'messages.receiptReadCount': '已读 {read}/{total}',
   'messages.receiptSentCount': '已送达 {sent}/{total}',
+  'messages.deliverySending': '发送中',
+  'messages.deliverySent': '已发送',
+  'messages.deliveryDelivered': '已送达',
+  'messages.deliveryFailed': '发送失败',
+  'messages.retryFailedBatch': '有 {n} 条消息发送失败',
+  'messages.retryAll': '重试',
   'messages.deviceServerUnavailable': '服务端历史暂不可用 —— 已切换为本机历史。',
   'messages.deviceSendFailed': '消息未发出。内容未丢失，请重试。',
   'messages.deviceSendUnavailable': '本机设备身份不可用，暂不能发送。',

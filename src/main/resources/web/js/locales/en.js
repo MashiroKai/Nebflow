@@ -3550,6 +3550,12 @@ export default {
   // plus the same derivation's delivered count. Direct/device faces add none.
   'messages.receiptReadCount': 'Read {read}/{total}',
   'messages.receiptSentCount': 'Sent {sent}/{total}',
+  'messages.deliverySending': 'Sending',
+  'messages.deliverySent': 'Sent',
+  'messages.deliveryDelivered': 'Delivered',
+  'messages.deliveryFailed': 'Failed',
+  'messages.retryFailedBatch': '{n} message(s) failed to send',
+  'messages.retryAll': 'Retry',
   'messages.deviceServerUnavailable': 'Server history unavailable — showing this device\'s local history.',
   'messages.deviceSendFailed': 'Message not sent. Nothing was lost — try again.',
   'messages.deviceSendUnavailable': 'This device\'s identity is unavailable — sending is off.',

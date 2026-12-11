@@ -102,11 +102,55 @@ const IN_FLIGHT = new Set([PHASE.QUEUED, PHASE.SENDING, PHASE.PROGRESS, PHASE.RE
  * @param {HTMLElement} node 气泡节点（`.fm-msg`）
  * @param {string} phase `PHASE.*`
  */
+function setDeliveryChip(node, deliveryState, text, counts) {
+  if (!node || !node.querySelector) return null;
+  const existing = node.querySelector('.fm-msg-device-receipt');
+  if (!deliveryState || !text) {
+    if (existing) existing.remove();
+    return null;
+  }
+  const meta = existing ? existing.parentElement : node.querySelector('.fm-msg-meta, .pop-stack-group-footer');
+  if (!meta) return null;
+  const target = /** @type {HTMLElement} */ (existing || document.createElement('span'));
+  if (!existing) {
+    target.className = 'fm-msg-device-receipt';
+    meta.appendChild(target);
+  }
+  if (target.textContent !== text) target.textContent = text;
+  target.dataset.deliveryState = deliveryState;
+  if (deliveryState === 'delivered') {
+    target.dataset.receiptState = 'delivered';
+  } else {
+    target.removeAttribute('data-receipt-state');
+  }
+  const total = Number(counts && counts.total);
+  if (deliveryState === 'delivered' && Number.isFinite(total) && total > 0) {
+    target.dataset.receiptTotal = String(total);
+    target.dataset.receiptCount = String(Number((counts && counts.delivered) || 0));
+  } else {
+    target.removeAttribute('data-receipt-total');
+    target.removeAttribute('data-receipt-count');
+  }
+  return deliveryState;
+}
+
 export function applyPhase(node, phase) {
   if (!node || !node.classList) return;
   node.classList.toggle('fm-sending', IN_FLIGHT.has(phase));
   node.classList.toggle('fm-failed', phase === PHASE.ERROR || phase === PHASE.FAILED);
   node.dataset.sendPhase = phase === PHASE.SENT ? 'confirmed' : 'local-pending';
+  if (IN_FLIGHT.has(phase)) {
+    setDeliveryChip(node, 'sending', t('messages.deliverySending'));
+  } else if (phase === PHASE.SENT) {
+    const existing = node.querySelector('.fm-msg-device-receipt');
+    if (!existing || existing.dataset.deliveryState !== 'delivered') {
+      setDeliveryChip(node, 'sent', t('messages.deliverySent'));
+    }
+  } else if (phase === PHASE.ERROR || phase === PHASE.FAILED) {
+    setDeliveryChip(node, 'failed', t('messages.deliveryFailed'));
+  } else if (phase === PHASE.CANCELLED) {
+    setDeliveryChip(node, null, null);
+  }
 }
 
 /**
@@ -150,55 +194,34 @@ export function bindRetry(node, onRetry) {
 function receiptText(st, counts) {
   const total = Number(counts && counts.total);
   if (!(Number.isFinite(total) && total > 0)) {
-    return st === 'read' ? t('messages.deviceRead') : t('messages.deviceSent');
-  }
-  if (st === 'read') {
-    return t('messages.receiptReadCount', { read: Number((counts && counts.read) || 0), total });
+    return t('messages.deliveryDelivered');
   }
   return t('messages.receiptSentCount', { sent: Number((counts && counts.delivered) || 0), total });
 }
 
 /**
  * 回执位（S6 能力位）的**唯一呈现点** —— 设备面（无计数）与好友 / 群面（群聊带计数）
- * 共用一份实现；「有 slot 才画、无 slot **不画空槽**」是唯一形态纪律。
- *
- * 🔴 本函数**不含任何回执取数逻辑**（取数在 `messages.js::refreshConvReceipts`，
- * 按 v1.2 契约接线）⇒ 调用方喂 state/counts 即可。
+ * 共用一份实现；发送中 → 已发送 → 已送达 三档清晰上屏（红线：上游无已读回执协议
+ * 时只做「已送达」档，严禁造假「已读」）。
  * @param {HTMLElement} node 气泡节点（`.fm-msg`）
- * @param {'sent'|'read'|null} state 回执态（`null`/假值 ⇒ 撤画）
+ * @param {'sent'|'read'|'delivered'|null} state 回执态（`null`/假值 ⇒ 落回 confirmed 的「已发送」或撤画）
  * @param {{read?: number, delivered?: number, total?: number}|null} [counts]
  *   群聊计数面（`total` = `memberCount`）；缺席 ⇒ 非计数形态（设备 / 直聊）
- * @returns {'sent'|'read'|null} 实际呈现态
+ * @returns {'delivered'|'sent'|null} 实际呈现态
  */
 export function applyReceipt(node, state, counts) {
   if (!node || !node.querySelector) return null;
-  const wrap = node;
-  const chip = wrap.querySelector('.fm-msg-device-receipt');
-  const st = (state === 'sent' || state === 'read') ? state : null;
-  if (!st) {
-    if (chip) chip.remove();
-    return null;
+  const hasDelivery = state === 'sent' || state === 'read' || state === 'delivered';
+  if (hasDelivery) {
+    return setDeliveryChip(node, 'delivered', receiptText(state, counts), counts);
   }
-  const meta = chip ? chip.parentElement : wrap.querySelector('.fm-msg-meta');
-  if (!meta) return null;
-  const target = /** @type {HTMLElement} */ (chip || document.createElement('span'));
-  if (!chip) {
-    target.className = 'fm-msg-device-receipt';
-    meta.appendChild(target);
+  if (node.dataset && node.dataset.sendPhase === 'confirmed' && !node.classList.contains('fm-failed')) {
+    return setDeliveryChip(node, 'sent', t('messages.deliverySent'));
   }
-  const text = receiptText(st, counts);
-  if (target.textContent !== text) target.textContent = text;
-  target.dataset.receiptState = st;
-  // 计数面 dataset（QA 机械读数面；非计数形态 ⇒ 摘键，禁留陈旧值）。
-  const total = Number(counts && counts.total);
-  if (Number.isFinite(total) && total > 0) {
-    target.dataset.receiptTotal = String(total);
-    target.dataset.receiptCount = String(Number((st === 'read' ? counts.read : counts.delivered) || 0));
-  } else {
-    target.removeAttribute('data-receipt-total');
-    target.removeAttribute('data-receipt-count');
+  if (!node.classList.contains('fm-sending') && !node.classList.contains('fm-failed')) {
+    setDeliveryChip(node, null, null);
   }
-  return st;
+  return null;
 }
 
 // ── 未决乐观项登记表（U-b 语义**参数化**：好友 / 群 = `chatMsgs`，设备 = `deviceMsgs`）──

@@ -7321,3 +7321,70 @@ body.mobile-layer #rules-overlay #rules-modal {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
 }
+
+/* ── B-P1 阶段 2 手机端专项：转发选择器 / 引用块 / 引用条删除钮 / 失败重试条 ── */
+body.mobile-layer .nf-fwd-overlay.is-mobile {
+  z-index: 330;
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-dialog {
+  height: 100dvh;
+  max-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header {
+  min-height: calc(var(--mtap, 44px) + 8px);
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header-cancel,
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-clear,
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-item,
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-cancel,
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-send,
+body.mobile-layer .nf-fwd-toast-jump {
+  min-height: var(--mtap, 44px);
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-input,
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-note {
+  font-size: 16px;
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-card {
+  width: calc(100vw - 32px);
+  max-width: 358px;
+}
+body.mobile-layer .nf-fwd-toast {
+  z-index: 340;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100vw - 24px);
+}
+
+body.mobile-layer .fm-quote-strip .fm-quote-remove {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+body.mobile-layer .fm-quote-strip .fm-quote-remove::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+}
+body.mobile-layer .fm-flow .fm-quote-block {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+body.mobile-layer .fm-flow .fm-quote-block[data-quote-jump="ready"] {
+  min-height: 36px;
+}
+body.mobile-layer .mobile-page[data-page='conversation'] .fm-failed-bar:not([hidden]) {
+  position: absolute;
+  left: var(--dock-inset-x);
+  right: var(--dock-inset-x);
+  bottom: calc(var(--mobile-dock-clearance) + var(--mobile-composer-measured, 56px) + 6px);
+  margin: 0;
+  z-index: 3;
+}
+body.mobile-layer .fm-failed-bar-retry {
+  min-height: var(--mtap, 44px);
+  display: inline-flex;
+  align-items: center;
+}
