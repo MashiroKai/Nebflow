@@ -114,11 +114,15 @@ object SmallLlmMemoryExtractor:
           taskExists = taskExists,
           ledgerLookup = ledgerLookup
         )
-        runIO
+        // 四缺口·③（2026-12-10 作者令）：每次真实提炼尝试都落心跳（attempt/success/
+        // failure 各一行）——「上线≠在跑」的可观测面；零心跳 = 管线从未触发。
+        IO { StructuredMemoryStore.recordHeartbeat(dataRoot, "attempt") } *> runIO
+          .flatMap(_ => IO(StructuredMemoryStore.recordHeartbeat(dataRoot, "success")))
           .timeoutTo(
             timeout,
             IO {
               logger.warnSync(s"[memory-extract] timed out after $timeout for window=$windowKey; degrading silently")
+              StructuredMemoryStore.recordHeartbeat(dataRoot, "failure", Some("timeout"))
               scala.util.Try(
                 MemoryOutputValidator.recordFailure(
                   dataRoot,
@@ -134,6 +138,7 @@ object SmallLlmMemoryExtractor:
           .handleErrorWith { e =>
             IO {
               logger.warnSync(s"[memory-extract] failed for window=$windowKey: ${e.getMessage}; degrading silently")
+              StructuredMemoryStore.recordHeartbeat(dataRoot, "failure", Some("llm_error"))
               scala.util.Try(
                 MemoryOutputValidator.recordFailure(
                   dataRoot,

@@ -29,7 +29,8 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
     dueTime: Option[Long] = None,
     nextCheckAt: Option[Long] = None,
     staleAfter: Option[Long] = None,
-    lastEvidenceAt: Option[Long] = None,
+    // 缺省 = 新鲜证据（四刀·③ 兜底档位假定「已被追踪」；无证据场景显式传 None）
+    lastEvidenceAt: Option[Long] = Some(T0),
     phase: Option[String] = Some("impl"),
     updatedAt: Long = T0 - 10_000L
   ): TaskEntry =
@@ -74,6 +75,38 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
     )
     assertEquals(
       TaskLedgerDueReminder.detectTier(entry("7", status = Status.Completed, dueTime = Some(T0 - 100L)), T0),
+      None
+    )
+
+  test("四刀·③ stale-evidence: open with missing or aged evidence derives the fallback tier"):
+    // 缺证据 → 派生兜底档位
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("e1", lastEvidenceAt = None), T0),
+      Some(TaskLedgerDueReminder.DueTier.StaleEvidence)
+    )
+    // 证据超龄（>30 天窗口）→ 派生兜底档位
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(
+        entry("e2", lastEvidenceAt = Some(T0 - TaskLedgerDueReminder.EvidenceStaleWindowMs - 1000L)),
+        T0
+      ),
+      Some(TaskLedgerDueReminder.DueTier.StaleEvidence)
+    )
+    // 证据新鲜 → 不派生（其余档位不受影响）
+    assertEquals(TaskLedgerDueReminder.detectTier(entry("e3", lastEvidenceAt = Some(T0 - 1000L)), T0), None)
+    // 高优先档位（overdue）仍压过 stale-evidence
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("e4", dueTime = Some(T0 - 1000L), lastEvidenceAt = None), T0),
+      Some(TaskLedgerDueReminder.DueTier.Overdue)
+    )
+    // 同优先级平手时保留先到的原档位（DueT7d 与 stale-evidence 同级，列表序在先者胜）
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("e6", dueTime = Some(T0 + 6 * DayMs), lastEvidenceAt = None), T0),
+      Some(TaskLedgerDueReminder.DueTier.DueT7d)
+    )
+    // 终态不触发
+    assertEquals(
+      TaskLedgerDueReminder.detectTier(entry("e5", status = Status.Completed, lastEvidenceAt = None), T0),
       None
     )
 

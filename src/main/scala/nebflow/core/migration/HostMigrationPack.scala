@@ -116,6 +116,13 @@ object HostMigrationPack:
       "排除 -wal/-shm 临时页；含全部记忆索引与元数据"
     ),
     DataRootInventoryEntry(
+      "structured-memory",
+      InventoryTier.A,
+      "SQLite（sqlite-jdbc WAL）",
+      "VACUUM INTO 事务级在线一致性导出",
+      "排除 -wal/-shm 临时页；含结构化记忆事实/演化事件/proposedCases 待审队列与提炼心跳（账本双库片 1c 补登记，2026-12-10）"
+    ),
+    DataRootInventoryEntry(
       "social-db",
       InventoryTier.A,
       "SQLite（sqlite-jdbc WAL）",
@@ -694,6 +701,7 @@ object HostMigrationPack:
     collectTree(dataRoot / "chains", "chains", "chains", out)
     collectDbDir(dataRoot, opts.dryRun, out)
     collectSqliteDir(dataRoot / "memory-db", "memory-db", "memory-db", opts.dryRun, out)
+    collectSqliteDir(dataRoot / "structured-memory", "structured-memory", "structured-memory", opts.dryRun, out)
     collectSqliteDir(dataRoot / "social-db", "social-db", "social-db", opts.dryRun, out)
     collectTree(dataRoot / "profile-db", "profile-db", "profile-db", out)
     collectTree(dataRoot / "plugins", "plugins", "plugins", out)

@@ -670,6 +670,7 @@ class HostMigrationPackApplySpec extends FunSuite:
         "chains",
         "db",
         "memory-db",
+        "structured-memory",
         "profile-db",
         "plugins",
         "weekly-report",
