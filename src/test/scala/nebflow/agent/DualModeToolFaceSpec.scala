@@ -95,7 +95,9 @@ class DualModeToolFaceSpec extends FunSuite:
       val face = CoreProbe.allowedWithDelegateMode(definition, delegateSession = mode.isDefined, delegateMode = mode)
       assert(face.contains("Bash"), clue(definition.name))
       assert(!face.contains("message_record_search"))
-      assert(!face.contains("send_message_to_main_chat"))
+      // 转交通道统一批（2026-12-12）：非 ask 角色照样只拿 SendMessage（bot: 目标即统一
+      // 交办通道），旧 ask 专属转交工具已不存在于任何授权面。
+      assert(face.contains("SendMessage"))
       assert(!face.contains("GitQuery"))
   }
 

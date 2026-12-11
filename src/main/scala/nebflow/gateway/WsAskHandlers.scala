@@ -5,7 +5,6 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.AgentCommand
-import nebflow.core.AskHandoffPort
 import nebflow.core.ask.{
   AskCooldown,
   AskGatewayServices,
@@ -21,16 +20,16 @@ import scala.concurrent.duration.*
 /* ═══════════════════════════════════════════════════════════════════════════
  * Canvas ask mode · WS 域（机制稿 §2/§3.3/§4/§7，实施批 2026-10-28）
  *
- * 入站四帧（WsDispatch 注册；出站流式帧沿用 AgentStreamEvent 通道——sessionId
+ * 入站三帧（WsDispatch 注册；出站流式帧沿用 AgentStreamEvent 通道——sessionId
  * = `ask-<hash>`，前端 ask 拦截面路由进气泡列，与主会话视图零交集）：
- *   askOpen     {file:{absPath,name}, mainSessionId?} → askState（绑定 + 历史
+ *   askOpen     {file:{absPath,name}} → askState（绑定 + 历史
  *               回放 + 冷却组装腿；§4「按文件路径+会话键持久化，跨重启复现」）
  *   askQuestion {sessionId, content} → dispatchUserText（真实用户文本链路，
  *               source="ask-dock"；textDelta/done 流式回填气泡）
- *   askHandoff  {sessionId, question} → §7 转交（dock 输入条腿；与工具腿同
- *               限频 1/min/文件，同一 AskHandoffPort 投递面）
  *   askReply    {sessionId, content} → §7 回问（主会话侧 → ask 会话，
  *               ExternalEvent(source="main")，「主会话回问：」前缀在注入文本）
+ * 转交（原 `askHandoff` dock 腿）已随转交通道统一批（作者 2026-12-12 裁定）退役：
+ * 交办一律由会话内工具经 HandoffToBotPort 投递，回执帧 `handoffReceipt`（非本层）。
  * ═══════════════════════════════════════════════════════════════════════════ */
 private[nebflow] object WsAskHandlers:
 
@@ -40,7 +39,6 @@ private[nebflow] object WsAskHandlers:
     "askOpen" -> handleAskOpen,
     "askStatusGet" -> handleAskStatusGet,
     "askQuestion" -> handleAskQuestion,
-    "askHandoff" -> handleAskHandoff,
     "askReply" -> handleAskReply,
     "askNoteGet" -> handleAskNoteGet,
     "askNotePut" -> handleAskNotePut,
@@ -260,7 +258,6 @@ private[nebflow] object WsAskHandlers:
       .getOrElse(
         raw.hcursor.downField("name").as[String].getOrElse("file")
       )
-    val mainSessionId = raw.hcursor.downField("mainSessionId").as[String].getOrElse("")
     val device = raw.hcursor
       .downField("file")
       .downField("device")
@@ -315,7 +312,6 @@ private[nebflow] object WsAskHandlers:
                     device = device
                   )
                   sid = binding.id
-                  _ <- if mainSessionId.nonEmpty then svc.registry.refreshMainSession(sid, mainSessionId) else IO.unit
                   msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
                   statusSnap <- resolveAskStatus(ctx, svc, sid, None)
                   modelOv <- sharedResources.sessionModelOverrides.get.map(
@@ -365,7 +361,6 @@ private[nebflow] object WsAskHandlers:
             for
               binding <- svc.registry.bind(canonical, fileName, device = device)
               sid = binding.id
-              _ <- if mainSessionId.nonEmpty then svc.registry.refreshMainSession(sid, mainSessionId) else IO.unit
               freshBinding <- svc.registry.byId(sid).map(_.getOrElse(binding))
               _ <- svc
                 .assembleIfDue(sid, freshBinding)
@@ -530,8 +525,6 @@ private[nebflow] object WsAskHandlers:
                   svc
                     .assembleIfDue(sid, binding)
                     .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal): ${e.getMessage}")) *>
-                    // 交互前刷新转交目标（主会话可能已切换）。
-                    refreshMainIfReported(svc, sid, raw) *>
                     applyAskQuestionOverrides(ctx, svc, sid, raw) *>
                     // PDF note/ask 批（2026-11-18）· 懒解析触发点：给 ask 发的消息是
                     // 解析的唯一触发器。绑定 PDF 时在后台起（或 join）解析——
@@ -545,11 +538,6 @@ private[nebflow] object WsAskHandlers:
               }
     end if
   end handleAskQuestion
-
-  private def refreshMainIfReported(svc: nebflow.core.ask.AskServices, sid: String, raw: Json): IO[Unit] =
-    raw.hcursor.downField("mainSessionId").as[String].toOption.filter(_.nonEmpty) match
-      case Some(m) => svc.registry.refreshMainSession(sid, m)
-      case None => IO.unit
 
   private def applyAskQuestionOverrides(
     ctx: WsDispatchCtx,
@@ -609,86 +597,6 @@ private[nebflow] object WsAskHandlers:
           }
           .start
           .void
-
-  // ── askHandoff：dock 输入条转交腿（§7；与工具腿同限频同投递面）────────────
-
-  private def handleAskHandoff(
-    ctx: WsDispatchCtx,
-    text: String,
-    wsSend: Json => IO[Unit],
-    watch: ExplorerWatchSession
-  ): IO[Unit] =
-    val raw = WsDispatch.parsedJson(text)
-    val sid = raw.hcursor.downField("sessionId").as[String].getOrElse("")
-    val task = raw.hcursor
-      .downField("task")
-      .as[String]
-      .toOption
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .orElse(raw.hcursor.downField("question").as[String].toOption.map(_.trim).filter(_.nonEmpty))
-      .getOrElse("")
-    val paths = raw.hcursor.downField("paths").as[List[String]].toOption.getOrElse(Nil).map(_.trim).filter(_.nonEmpty)
-    val reason = raw.hcursor.downField("reason").as[String].toOption.getOrElse("")
-    val expected = raw.hcursor.downField("expected").as[String].toOption.getOrElse("")
-    val targetBotId = raw.hcursor.downField("targetBotId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    // gitviz 批（2026-11-19 第二轮）· 结构化 git 件：面板「多选 + 合并」钮与问答
-    // agent 的对话交办**产出同一份字段**（作者令「两个入口收敛到同一个出口」）。
-    // 它是**请求**不是执行凭据：本处理器只把四件投进主会话，零 git 操作。
-    val gitReq = raw.hcursor.downField("git").focus.flatMap { j =>
-      val c = j.hcursor
-      c.downField("branches").as[List[String]].toOption.filter(_.nonEmpty).map { branches =>
-        AskHandoffPort.GitRequest(
-          project = c.downField("project").as[String].toOption.getOrElse(""),
-          branches = branches.map(_.trim).filter(_.nonEmpty),
-          target = c.downField("target").as[String].toOption.getOrElse("").trim,
-          intent = c.downField("intent").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("merge"),
-          notes = c.downField("notes").as[List[String]].toOption.getOrElse(Nil).map(_.trim).filter(_.nonEmpty),
-          source = c.downField("source").as[String].toOption.getOrElse("panel").trim
-        )
-      }
-    }
-
-    if !AskSessions.isAskSession(sid) then askError(wsSend, sid, "askHandoff: sessionId must be an ask- session")
-    else if task.isEmpty then askError(wsSend, sid, "askHandoff: empty task")
-    else
-      AskGatewayServices.instance match
-        case None => askError(wsSend, sid, "ask mode unavailable on this instance")
-        case Some(svc) =>
-          svc.registry.byId(sid).flatMap {
-            case None => askError(wsSend, sid, "askHandoff: no file binding for this session")
-            case Some(binding) =>
-              // ask-scope 批（2026-11-18）：dock 腿与工具腿同一份结构化请求 + 同一帧。
-              val req = AskHandoffPort.Request(
-                askSessionId = sid,
-                file = binding.file,
-                fileName = binding.fileName,
-                question = AskHandoffPort.handoffSummary(task, paths, reason, expected),
-                leg = "ask-dock",
-                task = task,
-                paths = paths,
-                reason = reason,
-                expected = expected,
-                git = gitReq,
-                targetBotId = targetBotId
-              )
-              AskHandoffPort.deliver(req).flatMap {
-                case Right(_) =>
-                  send(
-                    wsSend,
-                    nebflow.core.ask.AskHandoffWire
-                      .ackFrame(sid, ok = true, "", nebflow.core.ask.AskHandoffWire.of(req))
-                  )
-                case Left(err) =>
-                  send(
-                    wsSend,
-                    nebflow.core.ask.AskHandoffWire
-                      .ackFrame(sid, ok = false, err.message, nebflow.core.ask.AskHandoffWire.of(req))
-                  )
-              }
-          }
-    end if
-  end handleAskHandoff
 
   // ── askReply：主会话回问腿（§7 反向；前缀由本层注入文本携带）──────────────
 

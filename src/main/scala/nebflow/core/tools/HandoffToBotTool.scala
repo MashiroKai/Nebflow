@@ -189,7 +189,20 @@ object HandoffToBotTool extends Tool:
               "contextRefs" -> contextRefs.asJson,
               "availableBots" -> candidates.map(encodeBotCandidate).asJson
             )
-            IO.pure(Right(payload.spaces2))
+            // 候选点选面同样走 `handoffReceipt` 帧（转交通道统一批 2026-12-12）：
+            // 面板状态行据此渲染候选 Bot 点选（点选仍走既有 /handoff/select 幂等腿），
+            // 不再是 ask 专属的第三条回执帧。
+            val pushWs = ctx.wsSend match
+              case Some(send) =>
+                send(
+                  Json.obj(
+                    "type" -> "handoffReceipt".asJson,
+                    "sessionId" -> ctx.sessionId.getOrElse("").asJson,
+                    "receipt" -> payload
+                  )
+                ).handleError(_ => ())
+              case None => IO.unit
+            pushWs.as(Right(payload.spaces2))
           case Right(Right(bot)) =>
             val req = HandoffToBotPort.Request(
               sourceSessionId = ctx.sessionId.getOrElse(""),

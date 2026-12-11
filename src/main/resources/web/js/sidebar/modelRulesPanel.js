@@ -15,7 +15,6 @@ import { setHtmlTree } from './../dom.js';
 import { createAskPanel, claimAskShell, releaseAskShell } from './../askPanel.js';
 import { createAskFab, placeAskAnchor } from './../askFab.js';
 import { sendWs, addAskFrameSink } from './../ws.js';
-import state from './../state.js';
 
 const MODES = ['follow', 'slots', 'rules'];
 
@@ -226,8 +225,8 @@ export function mountModelRulesSection(host, footer) {
       activeSession: () => fileSession, canSubmit: () => !!askPath,
       draftReferences: referenceText, clearDraftReferences: clearReferences,
       ensureSession: async () => fileSession,
-      ensureBound: s => { s.stateSent = true; sendWs({ type: 'askOpen', file: { absPath: path, name: s.fileName }, mainSessionId: state.activeSessionId || '' }); },
-      send: (s, content, attachments) => sendWs({ type: 'askQuestion', sessionId: s.sid, content, mainSessionId: state.activeSessionId || '', ...(attachments?.length ? { attachments } : {}) }),
+      ensureBound: s => { s.stateSent = true; sendWs({ type: 'askOpen', file: { absPath: path, name: s.fileName } }); },
+      send: (s, content, attachments) => sendWs({ type: 'askQuestion', sessionId: s.sid, content, ...(attachments?.length ? { attachments } : {}) }),
       frameKind: msg => ({ askState: 'state', textDelta: 'delta', done: 'done', interrupted: 'interrupted', error: 'error', askError: 'error', user: 'user' })[msg.type] || null,
     } });
     askOff = addAskFrameSink(msg => {
@@ -254,7 +253,7 @@ export function mountModelRulesSection(host, footer) {
     requestAnimationFrame(positionAsk);
     footer?.querySelector('.rules-footer-ask')?.classList.add('open');
     fileSession.stateSent = true;
-    sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName }, mainSessionId: state.activeSessionId || '' });
+    sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName } });
   };
 
   const refreshStaging = async () => {

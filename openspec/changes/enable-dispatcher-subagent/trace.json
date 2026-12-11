@@ -87,7 +87,7 @@
       "implementation": [
         "src/main/scala/nebflow/agent/AgentCore.scala",
         "src/main/scala/nebflow/core/ask/AskSessions.scala",
-        "src/main/scala/nebflow/core/tools/AskTools.scala",
+        "src/main/scala/nebflow/core/tools/MessageRecordSearchTool.scala",
         "src/main/scala/nebflow/core/tools/registry.scala",
         "src/main/scala/nebflow/core/delegate/KernelChildSpawnGate.scala",
         "src/main/scala/nebflow/agent/SharedResources.scala"
@@ -192,7 +192,7 @@
       "scenario": "DSA-SCN-009",
       "implementation": [
         "src/main/scala/nebflow/core/ask/AskContextAssembler.scala",
-        "src/main/scala/nebflow/core/tools/AskTools.scala",
+        "src/main/scala/nebflow/core/ask/AskPathBoundary.scala",
         "openspec/changes/enable-dispatcher-subagent/ask-verification.md"
       ],
       "tests": [

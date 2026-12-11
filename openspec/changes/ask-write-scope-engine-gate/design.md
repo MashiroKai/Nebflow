@@ -57,8 +57,9 @@ change.
 ### D2 — A refusal carries the route out
 
 Refusal text is generated at one place (`AskPathBoundary.refusal`) in three parts: *reason* +
-"本会话只能编辑它对应的那份文档" + the sanctioned route (hand it to the main session via
-`send_message_to_main_chat`). An out-of-scope request is not a failure but a *wrong channel*;
+"本会话只能编辑它对应的那份文档" + the sanctioned route (hand the task to the target Bot via
+`HandoffToBot` / `SendMessage(to="bot:...")` — the one handoff channel since the
+2026-12-12 unification). An out-of-scope request is not a failure but a *wrong channel*;
 putting the route in the refusal converts a wall into a lane change.
 
 ### D3 — Every verdict is audited, and the shell is not a second write channel
@@ -73,12 +74,15 @@ cannot become an unrecorded second write path.
 
 ### D4 — The handoff is structured, and it is visible
 
-`send_message_to_main_chat` moves from free text to four fields — `task` (required),
-`paths`, `reason`, `expected` — over the existing main-session channel; `question` stays as a
-compatibility alias. One encoding (`AskHandoffWire`) serves the human-readable injected body,
-the machine-readable injection metadata, and the `askHandoffAck` panel frame. The Ask dock
-renders a dedicated status row ("已转交主会话" + summary) instead of silently consuming the ack:
-a handoff the user cannot see is a handoff the user cannot trust.
+A handoff carries four structured fields — `task` (required), `paths`, `reason`, `expected`.
+Since the 2026-12-12 unification the request is delivered by the single channel every other
+identity already uses (`HandoffToBotTool` → `HandoffToBotPort.deliver`, whose only live
+implementation is `WebSocketRoutes.installHandoffToBotFace`): target selection is Bot-bound
+(explicit id / 1:1 project binding / user-picked candidate), the target session is the Bot's,
+and the receipt surface is the one `handoffReceipt` WS frame — no Ask-only wire encoding, no
+second ack frame. The Ask dock renders the delivered state ("已转交 <Bot 名> · 在它的会话里
+续聊") or the candidate picker instead of silently consuming a frame: a handoff the user
+cannot see is a handoff the user cannot trust.
 
 ### D5 — The tool inventory is derived, never hand-copied
 

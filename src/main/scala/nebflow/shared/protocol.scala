@@ -427,7 +427,7 @@ object UiMessage:
      * INJECTED 加上地址，使编排方可通过 Mail 续聊」）：`ask:<会话id>` 形态
      * （单源 = `nebflow.core.delegate.MailAddress.AskPrefix` + 会话 id）。
      *
-     * 写点 = ask handoff 注入行（`WebSocketRoutes` installAskHandoffFace 的
+     * 写点 = Bot 交办注入行（`WebSocketRoutes` installHandoffToBotFace 的
      * ExternalEvent metadata `askMailAddress` → `AgentActor#emitInjectedUserEvent`
      * 唯一发射点随行）；前端在该注入泡（ASK · INJECTED）的标签行渲染**可复制**
      * 地址 chip（后台代理面板 bg-task-addr 先例：面板零推导，引擎字段是唯一

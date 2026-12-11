@@ -24,7 +24,7 @@
 //       消息时显示」）：已读收起 → pulse/点零亮；闭窗推流 → 绿点（--color-primary
 //       #07c160）+ pulse；再开即读 → 点熄
 //   T6  v2.1 减法·转交/回问（§7）：转交钮自 UI 撤除（两箭头减为一枚右侧发送钮）；
-//       askHandoffAck 回执收进不可见处（零 sys 气泡）；注入 user 帧（主会话回问）
+//       handoffReceipt 回执收进状态行（零 sys 气泡，转交通道统一批 2026-12-12）；注入 user 帧（主会话回问）
 //       → user 族气泡带「主会话回问：」前缀（问答面两族制）；error 落助手气泡槽
 //   T7  主会话零交集（§8-2 视图排他）：ask 流式全程 #chat .bubble 计数不变
 //   T8  UI 纪律（§8-2）：dock max-h 316（E-2）、零遮罩（新增阻塞层计数零）、
@@ -132,7 +132,9 @@ function ok(name, cond, detail = '') {
 
 // ── ask 会话 mock 面（routeWebSocket 的 server 侧）──
 /** @type {any} */ let askWs = null;               // 活跃 page 的 ws 句柄（单页 spec）
-const inbound = [];                                // page → server 帧留档（协议断言面）
+const inbound = [];
+/** 交办点选腿（POST /handoff/select）留档（转交通道统一批 2026-12-12）。 */
+const selectPosts = [];                                // page → server 帧留档（协议断言面）
 let replayDelay = 0;                               // askState 回放延迟（T14 注水先行面；0 = 即时）
 function wsSend(obj) { if (askWs) askWs.send(JSON.stringify(obj)); }
 function askStateReply(m, fileName, messages) {
@@ -171,7 +173,14 @@ async function bootPage(browser, { viewport = { width: 1600, height: 1000 }, col
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 300)));
+  // 交办点选腿（POST /api/sessions/<sid>/handoff/select）留档：既有幂等点选面，
+  // 断言「点选确实走同一条腿」而不只是 UI 变化。
   await page.route('**/api/**', (r) => r.fulfill({ json: {} }));
+  // Playwright 路由后注册者优先 ⇒ 交办点选腿在 catch-all **之后**注册才生效。
+  await page.route('**/api/sessions/*/handoff/select', (r) => {
+    selectPosts.push({ url: r.request().url(), body: r.request().postData() || '' });
+    return r.fulfill({ json: { status: 'delivered', selectedBotId: 'bot-beta', selectedBotName: 'Beta' } });
+  });
   await page.route(/\/api\/nf-file\?/, nfFileRoute());
   await installTicketMock(page);
   await page.routeWebSocket(/\/ws/, (ws) => {
@@ -410,7 +419,9 @@ try {
   ok('T3b askQuestion 携带提问原文', !!askQ && askQ.content === 'τ 为什么取 30 天？');
   const askedSid = askQ ? askQ.sessionId : '';
   // 主会话 id 随帧上报（转交目标刷新面）
-  ok('T3c askQuestion 携带 mainSessionId（§7 转交目标）', !!askQ && typeof askQ.mainSessionId === 'string' && askQ.mainSessionId.length > 0, String(askQ && askQ.mainSessionId));
+  // 转交通道统一批（2026-12-12）：不再随帧上报「转交目标主会话」——交办目标由引擎
+  // 按项目绑定现算（HandoffToBotTool.resolveTargetBot），帧面因此更窄。
+  ok('T3c askQuestion 不再携带退役的 mainSessionId（交办目标由引擎按项目绑定现算）', !!askQ && askQ.mainSessionId === undefined, JSON.stringify(askQ && askQ.mainSessionId));
   // mock 服务端流式应答
   const userBub = await page.waitForSelector('.ask-dock .ask-bub.user', { timeout: 3000 });
   const userText = await userBub.textContent();
@@ -440,6 +451,12 @@ try {
     wsSend({ type: 'textDelta', sessionId: askedSid, delta: d });
     await sleep(60);
   }
+  // 增量落泡是逐帧异步的：先等目标文本出现再读（原断言在 sleep(60) 后即读，
+  // 在慢机器上必假阴性——base 同红，见本批 evidence）。
+  await page.waitForFunction(
+    () => ([...document.querySelectorAll('.ask-dock .ask-bub.ai')].at(-1)?.textContent || '').includes('τ=30 半衰期 ≈21 天。'),
+    { timeout: 5000 },
+  ).catch(() => {});
   const aiMid = await page.evaluate(() => [...document.querySelectorAll('.ask-dock .ask-bub.ai')].at(-1)?.textContent || '');
   ok('T3f textDelta 增量更新正文', aiMid.includes('τ=30 半衰期 ≈21 天。'), aiMid.slice(0, 50));
   wsSend({ type: 'done', sessionId: askedSid });
@@ -450,13 +467,18 @@ try {
   });
   const streamGone = await page.$('.ask-dock .nf-workline');
   ok('T3g done 定稿（转录保留 + 流式行消失，无完成标记）', aiFinal.includes('τ=30 半衰期 ≈21 天') && !streamGone && !(await page.$('.ask-dock .ask-bub.typing')), aiFinal.slice(-30));
-  await page.locator('.ask-process-details summary').click();
-  const processText = await page.locator('.ask-process-details').innerText();
-  ok('T3g1 展开完整思考与长工具参数', processText.includes('正在分析近因加权') && processText.includes(longArg) && processText.includes('读取完成'));
+  // 过程件形态（workline 批后）：思考/长工具参数只在**回合内**的工作线里可见（T3e/T3e2
+  // 已逐项钉住），done 之后不再常驻展开区——旧的 `.ask-process-details` 折叠块已随
+  // workline 单件化退役（base 上这两条因此必红：元素已不存在）。
+  const wlHostLeft = await page.evaluate(() => {
+    const host = document.querySelector('.ask-dock .ask-workline-host');
+    return { present: !!host, text: host ? (host.textContent || '').trim() : '' };
+  });
+  ok('T3g1 done 后过程件零常驻（工作线已收，思考/长参数不残留）', wlHostLeft.text === '', JSON.stringify(wlHostLeft));
   await openFile(page, '状态隔离测试.md');
   await openFile(page, '记忆检索调优笔记.md');
-  await page.locator('.ask-process-details summary').click();
-  ok('T3g2 切回重渲后完整过程仍可展开', (await page.locator('.ask-process-details').innerText()).includes(longArg));
+  ok('T3g2 切回后转录复现且过程件仍零常驻', (await page.evaluate(() => ([...document.querySelectorAll('.ask-dock .ask-bub.ai')].at(-1)?.textContent || ''))).includes('τ=30')
+    && (await page.evaluate(() => (document.querySelector('.ask-dock .ask-workline-host')?.textContent || '').trim())) === '');
   const fabState = await page.evaluate(() => {
     const f = document.querySelector('.ask-fab');
     const dot = getComputedStyle(f.querySelector('.ask-sess-dot'));
@@ -574,7 +596,9 @@ try {
     !!askOpenB && !!askOpenB.file && sidOf(askOpenB.file.absPath) === sidOf(absB) && sidOf(absB) !== askedSid,
     `${askedSid} → ${askOpenB && askOpenB.file ? askOpenB.file.absPath : '(no askOpen)'}`);
   const badgeB = await page.evaluate(() => ({
-    retired: document.querySelectorAll('.ask-dock .ask-sess, .ask-ghost, .ask-handoff').length,
+    // 转交通道统一批（2026-12-12）：`.ask-handoff` 是**状态行**（不是旧转交钮）——
+    // 退场判据改钉「行内没有按钮」（候选 chips 出现在 selection_required 态）。
+    retired: document.querySelectorAll('.ask-dock .ask-sess, .ask-ghost, .ask-handoff button').length,
     firstUser: (document.querySelector('.ask-dock .ask-bub.user') || {}).textContent || '',
   }));
   ok('T4b v2.1 减法：ghost/徽标/转交钮零残留，切卡即切 B 转录',
@@ -645,11 +669,15 @@ try {
   const t6a = await page.evaluate(() => {
     const row = document.querySelector('.ask-dock .ask-input');
     const btns = row ? [...row.querySelectorAll('button')] : [];
+    const turnBtns = btns.filter((b) => b.classList.contains('ds-turn-btn'));
     const stop = /** @type {HTMLElement|null} */ (row && row.querySelector('.ask-stop'));
     return {
-      n: btns.filter((b) => getComputedStyle(/** @type {HTMLElement} */ (b)).display !== 'none').length,
-      cls: btns.map((b) => b.className),
-      hasHandoff: !!document.querySelector('.ask-dock .ask-handoff'),
+      // 本轮判据收窄到**发送/中断对**（回合按钮单源批后输入条另有附件/型号/安全
+      // 三档件，全量按钮计数必红——那是后续批次的能力，不是转交钮回潮）。
+      n: turnBtns.filter((b) => getComputedStyle(/** @type {HTMLElement} */ (b)).display !== 'none').length,
+      cls: turnBtns.map((b) => b.className),
+      // 转交钮已退场：`.ask-handoff` 现存形态是状态行（div），行内无按钮即无转交钮。
+      hasHandoff: document.querySelectorAll('.ask-dock .ask-handoff button').length > 0,
       stopHidden: !!stop && getComputedStyle(stop).display === 'none',
     };
   });
@@ -665,16 +693,87 @@ try {
   ok('T6a v2.1 单箭头 + 中断钮对：转交钮退场，idle 可见按钮唯一 = .ask-send（.ask-stop 隐）',
     !t6a.hasHandoff && t6a.n === 1 && String(t6a.cls[0]).split(/\s+/)[0] === 'ask-send' && t6a.stopHidden === true,
     JSON.stringify(t6a));
-  // 转交回执（服务端 ack 帧）收进不可见处：零 sys 气泡、气泡总数不变
+  // 转交回执（唯一帧 handoffReceipt · delivered）：面板状态行显示「已转交 <Bot 名> ·
+  // 在它的会话里续聊」，气泡面零生长、零 sys 气泡（v2.1 减法纪律不变）。
   const before6b = await page.evaluate(() => document.querySelectorAll('.ask-dock .ask-bub').length);
-  wsSend({ type: 'askHandoffAck', sessionId: askedSid, ok: true, question: 'τ 为什么取 30 天？' });
+  wsSend({
+    type: 'handoffReceipt',
+    sessionId: askedSid,
+    receipt: {
+      targetKind: 'bot', targetBotId: 'bot-alpha', targetBotName: 'Alpha',
+      targetSessionId: 'bot-sess-alpha', taskTitle: '跨文件合并并跑构建', taskDetail: '合并 + 构建',
+      status: 'delivered',
+    },
+  });
   await sleep(300);
-  const t6b = await page.evaluate(() => ({
-    n: document.querySelectorAll('.ask-dock .ask-bub').length,
-    sys: document.querySelectorAll('.ask-dock .ask-bub.sys').length,
-  }));
-  ok('T6b v2.1 回执收进不可见处：ack 帧后零 sys 气泡、气泡面不生长',
-    t6b.sys === 0 && t6b.n === before6b, `bubbles=${before6b}→${t6b.n} sys=${t6b.sys}`);
+  const t6b = await page.evaluate(() => {
+    const row = document.querySelector('.ask-dock [data-ask-handoff]');
+    return {
+      n: document.querySelectorAll('.ask-dock .ask-bub').length,
+      sys: document.querySelectorAll('.ask-dock .ask-bub.sys').length,
+      rowHidden: row ? row.hidden : null,
+      tag: row && row.querySelector('.ask-handoff-tag') ? row.querySelector('.ask-handoff-tag').textContent : '',
+      body: row && row.querySelector('.ask-handoff-body') ? row.querySelector('.ask-handoff-body').textContent : '',
+      chips: row ? row.querySelectorAll('.ask-handoff-chip').length : 0,
+    };
+  });
+  ok('T6b 唯一回执帧 delivered：状态行「已转交 + 目标 Bot + 续聊提示」，气泡面零生长',
+    t6b.sys === 0 && t6b.n === before6b && t6b.rowHidden === false && t6b.tag.includes('已转交')
+      && t6b.body.includes('Alpha') && t6b.body.includes('续聊') && t6b.chips === 0,
+    JSON.stringify(t6b));
+  // T6b2 候选点选（selection_required）：同一行内出候选 Bot chips，点击走既有幂等
+  // 点选腿（POST /api/sessions/<sid>/handoff/select，本 spec 已 route 掉 /api/**）⇒
+  // 成功后本行转 delivered（目标 = 用户点选的那个 Bot，绝不猜、不回落 default）。
+  wsSend({
+    type: 'handoffReceipt',
+    sessionId: askedSid,
+    receipt: {
+      status: 'selection_required',
+      handoffId: 'handoff-abcdef123456',
+      taskTitle: '跨文件合并并跑构建',
+      taskDetail: '合并 + 构建',
+      contextRefs: [],
+      availableBots: [
+        { id: 'bot-alpha', name: 'Alpha', sessionId: 'bot-sess-alpha', intro: '代码实施' },
+        { id: 'bot-beta', name: 'Beta', sessionId: 'bot-sess-beta', intro: '部署' },
+      ],
+    },
+  });
+  await sleep(300);
+  const t6b2a = await page.evaluate(() => {
+    const row = document.querySelector('.ask-dock [data-ask-handoff]');
+    return {
+      rowHidden: row ? row.hidden : null,
+      tag: row && row.querySelector('.ask-handoff-tag') ? row.querySelector('.ask-handoff-tag').textContent : '',
+      chips: row ? [...row.querySelectorAll('.ask-handoff-chip')].map((c) => c.textContent) : [],
+      bubbles: document.querySelectorAll('.ask-dock .ask-bub').length,
+    };
+  });
+  ok('T6b2a selection_required：状态行内渲染候选 Bot chips（0/多绑定由用户点选），气泡面零生长',
+    t6b2a.rowHidden === false && t6b2a.tag.includes('选择') && t6b2a.chips.join(',') === 'Alpha,Beta'
+      && t6b2a.bubbles === before6b, JSON.stringify(t6b2a));
+  selectPosts.length = 0;
+  await page.evaluate(() => {
+    const row = document.querySelector('.ask-dock [data-ask-handoff]');
+    row.querySelectorAll('.ask-handoff-chip')[1].click();
+  });
+  await sleep(400);
+  const t6b2b = await page.evaluate(() => {
+    const row = document.querySelector('.ask-dock [data-ask-handoff]');
+    return {
+      rowHidden: row ? row.hidden : null,
+      tag: row && row.querySelector('.ask-handoff-tag') ? row.querySelector('.ask-handoff-tag').textContent : '',
+      body: row && row.querySelector('.ask-handoff-body') ? row.querySelector('.ask-handoff-body').textContent : '',
+      chips: row ? row.querySelectorAll('.ask-handoff-chip').length : 0,
+    };
+  });
+  ok('T6b2b 点选候选 ⇒ 既有幂等点选腿一次调用（带 handoffId/targetBotId）⇒ 状态行转 delivered',
+    selectPosts.length === 1
+      && JSON.parse(selectPosts[0].body || '{}').targetBotId === 'bot-beta'
+      && JSON.parse(selectPosts[0].body || '{}').handoffId === 'handoff-abcdef123456'
+      && t6b2b.rowHidden === false && t6b2b.tag.includes('已转交') && t6b2b.body.includes('Beta')
+      && t6b2b.chips === 0,
+    `${JSON.stringify(selectPosts)} ${JSON.stringify(t6b2b)}`);
   // 主会话回问（注入 user 帧进 ask 会话）→ §7 契约：以用户消息形态呈现
   wsSend({ type: 'user', sessionId: askedSid, injected: true, text: '主会话回问：需要我帮你做什么？' });
   await sleep(300);
@@ -714,7 +813,8 @@ try {
   const t10a = await page.evaluate(() => ({
     ghost: document.querySelectorAll('.ask-ghost').length,
     sess: document.querySelectorAll('.ask-dock .ask-sess').length,
-    handoff: document.querySelectorAll('.ask-handoff').length,
+    // 状态行本体保留（唯一回执帧的呈现面），退场的是行内**按钮**（转交钮）。
+    handoff: document.querySelectorAll('.ask-handoff button').length,
   }));
   ok('T10a v2.1 退场件零残留（ghost 提示行 / session 徽标 / 转交钮）',
     t10a.ghost === 0 && t10a.sess === 0 && t10a.handoff === 0, JSON.stringify(t10a));

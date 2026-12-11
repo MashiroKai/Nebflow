@@ -63,7 +63,7 @@ class SpecRegressionGateSpec extends FunSuite:
     )
     (repo, wtDir, baseSha, sourceSha)
 
-  test("GIT-HANDOFF-01: GitVizHandoffTool routes panel request through AskHandoffPort without advancing refs") {
+  test("GIT-HANDOFF-01: GitVizHandoffTool routes the request through the Bot handoff port without advancing refs") {
     val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo ok"}"""
     val (repo, _, baseSha, _) = initRepo("repo-handoff", policy)
     val ctx = ToolContext(

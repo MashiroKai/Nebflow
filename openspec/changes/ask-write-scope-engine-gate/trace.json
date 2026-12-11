@@ -72,24 +72,20 @@
       "requirement": "CAE-REQ-103",
       "scenario": "CAE-SCN-105",
       "implementation": [
-        "src/main/scala/nebflow/core/ask/AskHandoffWire.scala",
-        "src/main/scala/nebflow/gateway/WsAskHandlers.scala",
+        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/AgentRuntimePort.scala",
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
         "src/main/resources/web/js/askDock.js",
         "src/main/resources/web/css/ask.css"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/core/ask/AskWriteScopeSpec.scala",
-          "name": "G: the handoff request is structured, machine-readable and surfaces as a panel frame"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/ask/AskHandoffChainSpec.scala",
-          "name": "H1: a cross-file request produces a structured handoff the main session receives, and the panel frame is visible"
+          "path": "src/test/scala/nebflow/core/tools/AskHandoffChainSpec.scala",
+          "name": "H1 ask 会话经统一通道投递：显式目标送达，结构化请求与 handoffReceipt 回执齐备"
         },
         {
           "path": "tests/ask-scope-handoff-shots.mjs",
-          "name": "已转交主会话"
+          "name": "已转交"
         }
       ]
     },
@@ -97,14 +93,14 @@
       "requirement": "CAE-REQ-103",
       "scenario": "CAE-SCN-106",
       "implementation": [
-        "src/main/scala/nebflow/core/tools/AskTools.scala",
+        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
         "src/main/scala/nebflow/core/AgentRuntimePort.scala",
-        "src/main/scala/nebflow/gateway/WsAskHandlers.scala"
+        "src/main/scala/nebflow/core/ask/AskSessions.scala"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/core/ask/AskHandoffChainSpec.scala",
-          "name": "H2: out-of-scope or unavailable handoffs refuse explicitly — never hang, never silence"
+          "path": "src/test/scala/nebflow/core/tools/AskHandoffChainSpec.scala",
+          "name": "H3 越界/不可用一律显式拒，不挂死、不静默、不推回执帧"
         }
       ]
     },

@@ -71,6 +71,14 @@ final case class AssembledAskContext(
   fingerprint: AskFingerprint
 )
 
+/**
+ * ask 会话的项目身份（作者 2026-12-12 裁定②）：文档归属哪个项目、该项目绑定了哪些
+ * Bot（名字 / id / 一句 intro）。**只读快照**，组装时解析一次（每会话一条）。
+ */
+final case class AskBoundBot(id: String, name: String, intro: String)
+
+final case class AskProjectIdentity(projectName: String, boundBots: List[AskBoundBot])
+
 object AskContextAssembler:
 
   /**
@@ -205,7 +213,12 @@ object AskContextAssembler:
    * 四条判据 / 超出即默认转交 / 转交自包含四件 / 作者当场明令的例外）。
    * {file_name}/{file_path} 占位在此渲染；终稿评审（§9-6 开放项）落地时只改本函数。
    */
-  def promptFor(fileName: String, absPath: String, contextBlock: String): String =
+  def promptFor(
+    fileName: String,
+    absPath: String,
+    contextBlock: String,
+    identity: Option[AskProjectIdentity] = None
+  ): String =
     val persona =
       s"""你是 Stand 主会话 Agent 的文件问答分身（ask mode）。你与主会话同源同身份，但：
 
@@ -220,9 +233,9 @@ object AskContextAssembler:
 用它，不要答「读不到文件」）。
 
 [Tools] 使用当前会话实际提供的工具及普通授权规则。修改当前绑定文件《$fileName》（$absPath）时，
-优先使用 ask_edit / ask_write（在画布呈现在线差异审阅，方便用户对照前后变化）。需要协作时可通过
-send_message_to_main_chat 向主会话发送结构化请求；转交是可选的。
-主会话的回问以用户消息形态出现（前缀「主会话回问：」），照常作答。
+优先使用 ask_edit / ask_write（在画布呈现在线差异审阅，方便用户对照前后变化）。需要协作时用
+HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应的 Bot 会话；转交是可选的。
+主会话/Bot 的回问以用户消息形态出现（前缀「主会话回问：」），照常作答。
 
 【透明】只以消息气泡说话：不描述工具调用过程、不展示检索流水；检索引用以来源
 标注内联在答案里。答不出时直说「这份文件与检索范围内没有依据」，并给出最接近
@@ -231,8 +244,66 @@ send_message_to_main_chat 向主会话发送结构化请求；转交是可选的
 【口吻】与主会话一致：简体中文、直接、给结论再给依据；长答案先一句话结论。
 
 【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
-    persona + "\n\n" + contextBlock + pdfAddendumFor(fileName)
+    val identityBlock = identitySection(identity)
+    val identityPart = if identityBlock.isEmpty then "" else identityBlock + "\n\n"
+    persona + "\n\n" + identityPart + contextBlock + pdfAddendumFor(fileName)
   end promptFor
+
+  /**
+   * 项目身份解析（作者 2026-12-12 裁定②）· **纯函数**：`resolveProjectBotsForFile` 的
+   * 结果 → 身份快照。项目未命中 ⇒ None（无身份段）；命中即给身份快照，**即便绑定
+   * Bot 为 0 个**（0 个= 交办时候选 = 全部 Bot 由用户点选，不是「没有目标」）。
+   * 解析异常由调用方降级成 `ProjectBotResolution(None, Nil)` ⇒ 同样 None（问答不阻塞）。
+   */
+  def identityFrom(resolution: Option[AskSessions.ProjectBotResolution]): Option[AskProjectIdentity] =
+    resolution
+      .flatMap(r => r.projectName.map(n => n.trim).filter(_.nonEmpty).map(n => (n, r.boundBots)))
+      .map { case (project, bots) =>
+        AskProjectIdentity(
+          projectName = project,
+          boundBots = bots.filter(b => b.id.trim.nonEmpty || b.name.trim.nonEmpty).map { b =>
+            AskBoundBot(id = b.id.trim, name = b.name.trim, intro = oneLine(b.intro))
+          }
+        )
+      }
+
+  private def oneLine(raw: String): String =
+    val s = Option(raw).getOrElse("").replaceAll("\\s+", " ").trim
+    if s.length > 80 then s.take(80) + "…" else s
+
+  /**
+   * 【项目身份】段（作者 2026-12-12 裁定②③）：所属项目 + 绑定 Bot 名单 + 转交指引。
+   *
+   * 转交口径 = **唯一通道 HandoffToBot / SendMessage(to="bot:...")**（腿①
+   * 的 ask 专属转交工具已退役）：未指定目标且项目恰绑 1 个 Bot ⇒ 自动送达；
+   * 0 个或多个 ⇒ 引擎弹候选由用户点选（0 绑定时候选 = 全部 Bot）。**绝不猜、
+   * 绝不回落 default Bot**——所以本段明确禁止模型自己挑「看起来最像」的那个。
+   */
+  def identitySection(identity: Option[AskProjectIdentity]): String =
+    identity match
+      case None => ""
+      case Some(id) =>
+        val bots = id.boundBots
+        val roster =
+          if bots.isEmpty then "（本项目暂未绑定 Bot）"
+          else
+            bots.map { b =>
+              val nm = if b.name.nonEmpty then b.name else b.id
+              val idPart = if b.id.nonEmpty && b.id != nm then s"（${b.id}）" else ""
+              val intro = if b.intro.nonEmpty then s"：${b.intro}" else ""
+              s"· $nm$idPart$intro\n"
+            }.mkString
+        val route =
+          if bots.size == 1 then
+            s"本项目恰好绑定 1 个 Bot（${if bots.head.name.nonEmpty then bots.head.name else bots.head.id}）⇒ 未指定目标时自动送达。"
+          else if bots.isEmpty then "本项目没有绑定 Bot ⇒ 交办时引擎会给出全部 Bot 的候选，由用户点选（不要自己猜）。"
+          else "本项目绑定多个 Bot ⇒ 未明确说交给谁时，引擎会给出候选由用户点选（不要自己猜）。"
+        s"""【项目身份】本文档归属项目「${id.projectName}」。
+绑定 Bot（交办候选）：
+$roster
+【转交指引】实施 / 修改 / 部署类任务（要动文件、要跑命令、要改分支）用 HandoffToBot，
+或等价的 SendMessage(to="bot:<Bot id 或名字>") 交给对应 Bot 会话；问答、讲解、只读调研
+自己做，不必转交。$route 首次转交后用户可在面板上点选，别替用户选。""".trim
 
   /**
    * PDF note/ask 批（2026-11-18）· PDF 模式补章：绑定 .pdf 时追加。三件事：

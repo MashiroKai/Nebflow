@@ -45,7 +45,6 @@ object AskSessions:
     // delegate / subagent 等次级 agent 仍不装载 Card。
     Set(
       "message_record_search",
-      "send_message_to_main_chat",
       "ask_edit",
       "ask_write",
       "PdfPage",
@@ -209,7 +208,7 @@ object AskSessions:
   /**
    * gitviz 分支管理问答的会话前缀。**故意仍以 [[Prefix]]（`ask-`）起头**：既有
    * ask 判据（[[isAskSession]]）、WS ask 拦截面（web/js/ws.js 的 `startsWith('ask-')`）、
-   * `askHandoffAck` 回执帧、会话持久化面全部照旧命中——这就是作者要的「复用同一条
+   * `handoffReceipt` 回执帧、会话持久化面全部照旧命中——这就是作者要的「复用同一条
    * 路」，不新造第二套会话族。`-gv-` 段是**项目域**判据（纯前缀，不查表）。
    */
   val GitVizPrefix = "ask-gv-"
@@ -310,14 +309,12 @@ final case class AskTerminalRecord(
   resultPreview: String = ""
 )
 
-/** 一个 ask 绑定：文件 ↔ 会话 ↔ 最近已知的控制台主会话（转交目标，§7）。 */
+/** 一个 ask 绑定：文件 ↔ 会话（跨重启复现文件归属的最小状态）。 */
 final case class AskBinding(
   id: String,
   file: String,
   fileName: String,
   createdAt: Long,
-  /** 转交目标主会话（askOpen 时由前端随帧上报刷新；缺省空 = 转交不可用）。 */
-  mainSessionId: String = "",
   /**
    * 绑定域（gitviz 分支管理问答批，2026-11-19 第二轮）：
    *   · `"file"` = 既有文件 ask（`file` 是文件绝对路径，`fileName` 是显示名）；
@@ -466,7 +463,9 @@ final class AskSessionRegistry(dataRoot: os.Path):
                       f <- item.hcursor.downField("file").as[String].toOption
                       n <- item.hcursor.downField("fileName").as[String].toOption
                       c <- item.hcursor.downField("createdAt").as[Long].toOption
-                      m = item.hcursor.downField("mainSessionId").as[String].toOption.getOrElse("")
+                      // 历史字段 `mainSessionId`（转交目标主会话刷新批）已随转交通道统一
+                      // 退役：读到即忽略，不迁移历史（转交目标现在每次由 HandoffToBotTool
+                      // 按项目绑定现算）。
                       k = item.hcursor
                         .downField("kind")
                         .as[String]
@@ -515,7 +514,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
                         .filter(_.nonEmpty)
                         .flatMap(nebflow.core.SafetyMode.fromWire)
                         .map(nebflow.core.SafetyMode.toString)
-                    yield AskBinding(id, path, n, c, m, k, device, terminal, modelRef, thinking, safetyMode)
+                    yield AskBinding(id, path, n, c, k, device, terminal, modelRef, thinking, safetyMode)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -538,7 +537,6 @@ final class AskSessionRegistry(dataRoot: os.Path):
               "file" -> b.file.asJson,
               "fileName" -> b.fileName.asJson,
               "createdAt" -> b.createdAt.asJson,
-              "mainSessionId" -> b.mainSessionId.asJson,
               "kind" -> b.kind.asJson,
               "device" -> b.device.asJson,
               "pointer" -> b.pointer.map { case (pointerDevice, pointerPath) =>
@@ -664,7 +662,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
             case Some(reused) =>
               putUpdated(reused.copy(fileName = fileName, file = spelling))
             case None =>
-              val fresh = AskBinding(id, spelling, fileName, System.currentTimeMillis(), "", kind, device)
+              val fresh = AskBinding(id, spelling, fileName, System.currentTimeMillis(), kind, device)
               bindingsRef.set(cur + (id -> fresh))
               aliasRef.set(buildAliasMap(cur + (id -> fresh)))
               persist(bindingsRef.get)
@@ -674,16 +672,6 @@ final class AskSessionRegistry(dataRoot: os.Path):
 
   def all: IO[List[AskBinding]] =
     IO(bindingsRef.get.values.toList.sorted(using Ordering.by[AskBinding, String](_.file)))
-
-  /** 转交目标主会话刷新（askOpen 随帧上报；§7 转交与回问的投递根）。 */
-  def refreshMainSession(id: String, mainSessionId: String): IO[Unit] =
-    IO {
-      bindingsRef.get.get(id).foreach { b =>
-        if b.mainSessionId != mainSessionId then
-          bindingsRef.set(bindingsRef.get + (id -> b.copy(mainSessionId = mainSessionId)))
-          persist(bindingsRef.get)
-      }
-    }
 
   /** 重组调度状态（内存态，每会话一份）。 */
   private val assemblyRef =

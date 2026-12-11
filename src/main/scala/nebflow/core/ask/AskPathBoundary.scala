@@ -46,7 +46,7 @@ object AskPathBoundary:
 
   /** 转交建议（拒绝文案必带——越界不是死路，是转交主会话）。 */
   val HandoffHint: String =
-    "hand it to the main session with send_message_to_main_chat (structured handoff: task / paths / reason / expected)"
+    "hand it to a Bot session with HandoffToBot (or SendMessage(to=\"bot:...\")) — this session must not write outside its bound document"
 
   /** 拒绝文案单点：原因 + 规则 + 转交建议（三者缺一不可，显式可读，绝不静默）。 */
   def refusal(why: String): String =

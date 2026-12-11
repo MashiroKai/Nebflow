@@ -13,7 +13,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
-          "name": "GIT-HANDOFF-01: GitVizHandoffTool routes panel request through AskHandoffPort without advancing refs"
+          "name": "GIT-HANDOFF-01: GitVizHandoffTool routes the request through the Bot handoff port without advancing refs"
         }
       ]
     },

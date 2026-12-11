@@ -465,109 +465,14 @@ object SendConfirmPort:
         )
 end SendConfirmPort
 
-// Canvas ask mode（2026-10-28 实施批）：主会话转交/回问注册器（M2 先例同款）。
-/**
- * ask 会话 ↔ 主会话的单向信使（机制稿 §7）注册器：core 消费面 =
- * `SendMessageToMainChatTool`（ask 工具腿）与 `WsAskHandlers`（dock 转交腿，
- * 经注册器同一面——两条腿同限频、同呈现契约，禁出现第二条投递原语）。
- * Face 实现 = agent 侧 `ensureAgent(主会话) ! ExternalEvent(source="ask")`
- * （injected 气泡 + 来源行「来自文件问答 · <文件名>」的引擎呈现链），
- * 注册点 = WebSocketRoutes 构造行（ensureAgent 私有，唯有该处可装）。
- * 未注册兜底 = fail-closed Left（对齐 SendConfirmPort「禁静默直发」）。
- */
-object AskHandoffPort:
-
-  /** 一次转交/回问投递请求（载荷形状 = 机制稿 §7 消息契约的引擎侧投影）。 */
-  final case class Request(
-    askSessionId: String,
-    file: String,
-    fileName: String,
-    question: String,
-    /** 来源腿："ask-tool"（分身工具）/ "ask-dock"（输入条转交钮）/ "main-reply"（主会话回问）。 */
-    leg: String,
-    /** 检索引用（§7 context_refs，形状引擎不解释、随注入帧透传）。 */
-    contextRefs: List[io.circe.Json] = Nil,
-    /**
-     * ask-scope 批（2026-11-18）· 结构化转交请求四件（作者令「复杂任务转交主会话：
-     * 做什么、涉及哪些路径、为什么需要主会话、期望产出」）。机器可读面 = 本四字段
-     * （注入帧 metadata.handoff + askHandoffAck.handoff 同一单源）；人读面 =
-     * `question`（缺省由四件渲染，见 handoffSummary）。
-     */
-    task: String = "",
-    paths: List[String] = Nil,
-    reason: String = "",
-    expected: String = "",
-    /**
-     * gitviz 分支管理问答批（2026-11-19 第二轮）· 结构化交办请求的 **git 件**。
-     *
-     * 作者令「做事就转发给主会话，比如不仅可以上面多选进行合并，也可以跟这个 agent
-     * 说，它转交」+「两个入口收敛到同一个出口」。因此面板的「多选 + 合并」钮与问答
-     * agent 的对话交办**产出同一份 request**，区别只在 `source`（`panel` / `ask`）。
-     *
-     * 分支清单 / 目标线 / 意图 / 理由 是固定四件（人读 `task`/`paths`/`reason`/
-     * `expected` 仍照旧携带压扁版，机器读本字段）。`None` = 非 gitviz 交办（既有
-     * 文件 ask 行为逐字不变）。
-     */
-    git: Option[GitRequest] = None,
-    /** Phase 3: optional explicit target Bot ID (or bot sessionId) when handing off from Canvas Ask. */
-    targetBotId: Option[String] = None
-  )
-
-  /**
-   * gitviz 交办请求的机器可读件（分支清单 · 目标线 · 意图 · 理由 + 逐项备注 + 入口来源）。
-   *
-   * 🔴 它是**请求**，不是执行凭据：本结构不授任何写能力，投递面仍是根会话（bot-default），
-   * 由根会话按落支规则派发执行（作者「写操作唯一执行者 = 根会话」）。
-   */
-  final case class GitRequest(
-    /** 项目名（交办对象的工作区上下文，供主会话定位仓库）。 */
-    project: String,
-    /** 分支清单（精确分支名）。 */
-    branches: List[String],
-    /** 目标线（合并进哪一支）。 */
-    target: String,
-    /** 意图：merge / branch / delete / push / rebase / tag。 */
-    intent: String,
-    /** 逐项备注（面板多选写下的备注，随请求带走）。 */
-    notes: List[String] = Nil,
-    /** 入口来源："panel"（多选+合并钮）/ "ask"（对话里说的）。 */
-    source: String = "panel"
-  )
-
-  /**
-   * 结构化转交请求的人读单行（`question` 缺省值单点）：四件齐全时按
-   * 「任务 + 涉及路径数 + 期望产出」压缩，缺件按现有信息降级，全空 = ""。
-   */
-  def handoffSummary(task: String, paths: List[String], reason: String, expected: String): String =
-    val head = Option(task).map(_.trim).filter(_.nonEmpty).getOrElse("")
-    val pathNote =
-      if paths.isEmpty then ""
-      else s"（涉及 ${paths.length} 个路径：${paths.take(3).mkString(", ")}${if paths.length > 3 then ", …" else ""}）"
-    val tail = Option(expected).map(_.trim).filter(_.nonEmpty).map(e => s" 期望产出：$e").getOrElse("")
-    (head + pathNote + tail).trim
-
-  /** Face：投递进主会话（injected 呈现 + 限频已在工具侧收敛）。 */
-  trait Face:
-    def deliver(req: Request): IO[Either[nebflow.core.tools.ToolError, String]]
-  end Face
-
-  private val face = new AtomicReference[Option[Face]](None)
-
-  def install(f: Face): Unit = face.set(Some(f))
-
-  def clear(): Unit = face.set(None)
-
-  /** 未注册 = fail-closed（转交不可用是显式错误，不是静默丢弃）。 */
-  def deliver(req: Request): IO[Either[nebflow.core.tools.ToolError, String]] =
-    face.get match
-      case Some(f) => f.deliver(req)
-      case None =>
-        IO.pure(Left(nebflow.core.tools.ToolError("Bot 会话转交通道未就绪（AskHandoffPort 未注册）——请稍后再试")))
-end AskHandoffPort
-
 /**
  * Phase 3: HandoffToBot delivery port (core -> gateway bridge).
  * Delivers structured tasks from Temp / Canvas Ask / Bot sessions into a target Bot's session.
+ *
+ * 转交通道统一（作者 2026-12-12 裁定）：本端口是**唯一**的交办投递面。此前的
+ * 「文件问答 → 主会话」第二条原语（旧 `AskHandoff*` 端口 + ask 专属自由文本转交
+ * 工具 + ask 专属回执帧）已随本裁定整体退役——ask 与 gitviz 的交办一律经本端口
+ * 投递，回执帧统一为 `handoffReceipt`（工具侧 HandoffToBotTool 单点发出）。
  */
 object HandoffToBotPort:
 

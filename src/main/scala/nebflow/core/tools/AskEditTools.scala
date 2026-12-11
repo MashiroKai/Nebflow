@@ -79,7 +79,7 @@ object AskEditTools:
       "(per-block accept / reject, or accept-all / reject-all; rejecting reverts). " +
       "Tell the user briefly that the change is in place and can be reviewed in canvas."
 
-  /** 绑定回查（SendMessageToMainChatTool 同款纪律）。 */
+  /** 绑定回查（HandoffToBotTool 同款纪律）。 */
   private[tools] def bindingFor(sid: String): IO[Option[nebflow.core.ask.AskBinding]] =
     IO.pure(AskGatewayServices.instance.map(_.registry)).flatMap {
       case Some(r) => r.byId(sid)

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// ask-scope-handoff-shots.mjs — ask 写面收窄批（2026-11-18）· Ask 面板「已转交主会话」
-// 状态行的形态证据（GIF + 逐帧 PNG）。
+// ask-scope-handoff-shots.mjs — Ask 面板「已转交」状态行的形态证据（GIF + 逐帧 PNG）。
+// 转交通道统一批（2026-12-12）：回执帧 = 唯一 `handoffReceipt`，状态行文案 =
+// 「已转交 <目标 Bot 名> · 在它的会话里续聊」。
 //
 // 作者验收条目 3/7：「转交必须机器可读 + UI 可见（Ask 面板要有明确状态，如「已转交
 // 主会话」+ 转交内容摘要），不许静默」「UI 形态若属交互/动效改动必须有 GIF（≤10MB，
@@ -10,7 +11,8 @@
 // 形态：沿用 canvas-ask-dock.spec.mjs 的自足夹具（静态服务真实 web/ 源码树 + 
 // routeWebSocket mock 服务端），**不改产品代码、不连后端**。帧序列由真实页面驱动：
 //   ① 开 dock（.ask-fab）→ ② 提问（用户气泡）→ ③ 回答流式落泡 → ④ 引擎推
-//   askHandoffAck（工具腿/ dock 腿同一帧）⇒ 面板状态行「已转交主会话 + 摘要」出现。
+//   唯一回执帧 `handoffReceipt`（工具侧 HandoffToBotTool 单点发出）⇒ 面板状态行
+//   「已转交 <目标 Bot 名> · 在它的会话里续聊」出现。
 //
 // Usage: node tests/ask-scope-handoff-shots.mjs [--out <dir>]
 // 产物：<out>/desktop-dark.gif / desktop-light.gif / mobile-dark.gif + frames/<form>/*.png
@@ -58,12 +60,14 @@ await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
 
 const sidOf = (absPath) => 'ask-' + createHash('sha256').update(absPath, 'utf8').digest('hex').slice(0, 8);
 
-/** 一次转交的结构化载荷（与 AskHandoffWire.json 逐字段同名）。 */
+/** 一次转交的回执载荷（与 HandoffToBotTool 的 handoffReceipt.receipt 逐字段同名）。 */
 const HANDOFF = {
-  task: '把 notes.md 与 other.md 合并成一份 README，并跑一次构建',
-  paths: ['/tmp/canvas-ask-fixture/notes.md', '/tmp/canvas-ask-fixture/other.md'],
-  reason: '跨文件 + 需要跑构建命令，本会话只有只读 shell',
-  expected: '合并后的 README + 构建结果',
+  targetKind: 'bot',
+  targetBotId: 'bot-alpha',
+  targetBotName: 'Alpha',
+  targetSessionId: 'bot-sess-alpha',
+  taskTitle: '把 notes.md 与 other.md 合并成一份 README，并跑一次构建',
+  taskDetail: '· 做什么：跨文件合并 + 跑一次构建\n· 期望产出：合并后的 README + 构建结果',
 };
 
 async function boot(browser, { viewport, colorScheme, mobile }) {
@@ -178,13 +182,8 @@ async function shootForms(browser) {
     await sleep(180); await shot();
     ws().send(JSON.stringify({ type: 'textDelta', sessionId: sid, delta: '它要跨文件还要跑构建，本会话只有这一份文档的编辑权。' }));
     await sleep(180); await shot();
-    // ④ 引擎推 askHandoffAck（工具腿/dock 腿同一帧）⇒ 面板状态行出现
-    ws().send(JSON.stringify({
-      type: 'askHandoffAck', sessionId: sid, ok: true,
-      summary: `${HANDOFF.task} · ${HANDOFF.paths.length} 个路径 · 期望：${HANDOFF.expected}`,
-      question: HANDOFF.task,
-      handoff: { askSessionId: sid, file: '/tmp/canvas-ask-fixture/notes.md', fileName: 'notes.md', leg: 'ask-tool', ...HANDOFF },
-    }));
+    // ④ 引擎推唯一回执帧 handoffReceipt ⇒ 面板状态行出现（目标 Bot + 续聊提示）
+    ws().send(JSON.stringify({ type: 'handoffReceipt', sessionId: sid, receipt: { ...HANDOFF, status: 'delivered' } }));
     await sleep(160); await shot();
     ws().send(JSON.stringify({ type: 'textDelta', sessionId: sid, delta: '已把它整件转交主会话（它可回问），我继续留在这份文件上。' }));
     await sleep(200); await shot();
@@ -204,8 +203,8 @@ async function shootForms(browser) {
         w: Math.round(r.width), h: Math.round(r.height),
       };
     });
-    const pass = reading.present && !reading.hidden && reading.tag.includes('已转交主会话')
-      && reading.text.includes('README') && reading.h > 0;
+    const pass = reading.present && !reading.hidden && reading.tag.includes('已转交')
+      && reading.text.includes(HANDOFF.targetBotName) && reading.h > 0;
     console.log(`${pass ? 'PASS' : 'FAIL'}  ${form.key}  statusRow=${JSON.stringify(reading)}  pageerrors=${errors.length}`);
     if (errors.length) console.log('   pageerror:', errors.slice(0, 3).join(' | '));
     await page.context().close();

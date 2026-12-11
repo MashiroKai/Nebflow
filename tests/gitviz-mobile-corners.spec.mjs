@@ -200,7 +200,7 @@ try {
   await dark.page.fill('.gitviz-ask-input textarea', '把 feat/a、feat/b 合进 feat/base');
   await dark.page.click('.gitviz-ask-send');
   await dark.page.waitForFunction(() => (window.__gitvizDevBridge?.handoffs || []).length > 0, { timeout: 15000 });
-  // 回执帧（askHandoffAck）由服务端另推 ⇒ 等**产品渲染出的** sys 气泡出现再读快照，
+  // 回执帧（handoffReceipt，转交通道统一批 2026-12-12）由服务端另推 ⇒ 等**产品渲染出的** sys 气泡出现再读快照，
   // 否则拿到的是 ack 到达前的中间态（假阴性）。
   await dark.page.waitForFunction(
     () => [...document.querySelectorAll('.gitviz-ask-bub.is-sys')].some((b) => b.textContent.includes('已转交主会话')),
@@ -220,7 +220,7 @@ try {
   assert.ok(f.git.target.length > 0, 'C5 目标线必须非空');
   assert.equal(f.git.intent, 'merge');
   assert.ok(['panel', 'ask'].includes(f.git.source), `C5 入口来源必须可分辨: ${f.git.source}`);
-  // 回执气泡可见（UI 状态面 = askHandoffAck 消费）
+  // 回执气泡可见（UI 状态面 = handoffReceipt 消费）
   assert.ok(ask.bubbles.some((b) => b.text.includes('已转交主会话')), `C5 面板必须有可见回执: ${JSON.stringify(ask.bubbles)}`);
   await dark.page.screenshot({ path: `${OUT}/m2-375-dark-ask-handoff.png`, animations: 'disabled' });
 
