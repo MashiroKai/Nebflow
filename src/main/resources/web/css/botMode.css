@@ -1937,6 +1937,94 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   white-space: nowrap;
 }
 
+.nf-dc-flip-char {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  line-height: 1.35;
+}
+
+.nf-dc-flip-char.is-flipping-up {
+  animation: nfFlipInUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nf-dc-flip-char.is-flipping-up::before {
+  content: attr(data-prev);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: nfFlipOutUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nf-dc-flip-char.is-flipping-down {
+  animation: nfFlipInDown 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nf-dc-flip-char.is-flipping-down::before {
+  content: attr(data-prev);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: nfFlipOutDown 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nfFlipInUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0.2;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes nfFlipOutUp {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+}
+
+@keyframes nfFlipInDown {
+  from {
+    transform: translateY(-100%);
+    opacity: 0.2;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes nfFlipOutDown {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-dc-flip-char.is-flipping-up,
+  .nf-dc-flip-char.is-flipping-down {
+    animation: none;
+  }
+  .nf-dc-flip-char.is-flipping-up::before,
+  .nf-dc-flip-char.is-flipping-down::before {
+    display: none;
+    animation: none;
+  }
+}
+
 @media (max-width: 767px) {
   .nf-delegate-card-row > div {
     max-width: 100%;

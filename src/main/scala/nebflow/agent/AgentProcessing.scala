@@ -124,6 +124,23 @@ private[agent] object AgentProcessing:
                       .warn(s"usage record failed: ${e.getMessage}")
                   )
               case _ => IO.unit
+          val liveTokenStatsIO: IO[Unit] =
+            if !isSubagent then IO.unit
+            else
+              updatedState.sessionId match
+                case Some(sid) if sid.trim.nonEmpty =>
+                  resources.usageRecordStore
+                    .sessionUsage(sid)
+                    .flatMap {
+                      case Some(summary) =>
+                        val frame = nebflow.core.delegate.DelegateCard.statsUpdateFrame(
+                          tokenUsage = Some(nebflow.core.delegate.DelegateCard.tokenUsageJson(summary))
+                        )
+                        state.wsSend(frame).handleErrorWith(_ => IO.unit)
+                      case None => IO.unit
+                    }
+                    .handleErrorWith(_ => IO.unit)
+                case _ => IO.unit
           // 卡片批收卡钩子（2026-11-21 补接）：成功调用 ⇒ 若本代理在失败表内则发
           // llmFailureRecovered / 收窄后的组快照；无失败态 ⇒ None，零刷帧。
           val recoveredIO: IO[Unit] =
@@ -132,7 +149,7 @@ private[agent] object AgentProcessing:
                 case Some(frame) => updatedState.wsSend(frame).handleErrorWith(_ => IO.unit)
                 case None => IO.unit
             )
-          usageEvent *> usageRecordIO *> recoveredIO *> handleLlmCompleteBranch(
+          usageEvent *> usageRecordIO *> liveTokenStatsIO *> recoveredIO *> handleLlmCompleteBranch(
             agentDef,
             resources,
             depth,

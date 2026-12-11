@@ -819,3 +819,124 @@ test('displays model, diffStats (+N -M), tokenUsage, calm bg-task waiting, throt
 
   await context.close();
 });
+
+test('live delegateStatsUpdate pushes real-time diff/netTokens with rolling flip counter and captures desktop/mobile evidence', async ({
+  browser,
+}) => {
+  const TASK_EVIDENCE_DIR = resolve('../../tmp/task-delegate-card-diff-token-model-switch-20261211/evidence');
+  mkdirSync(TASK_EVIDENCE_DIR, { recursive: true });
+
+  const now = Date.now();
+  const cardsDb = {
+    'delegate-live-flip-1': {
+      found: true,
+      id: 'delegate-live-flip-1',
+      name: '笔记极简与入插件',
+      project: 'stand',
+      status: 'running',
+      liveRunning: true,
+      model: 'gemini-4-hydrogen',
+      diffStats: { additions: 14, deletions: 3, files: 2, source: 'worktree' },
+      tokenUsage: {
+        inputTokens: 42000,
+        outputTokens: 1800,
+        cacheReadTokens: 35000,
+        totalTokens: 43800,
+        netTokens: 8800,
+        rounds: 3,
+      },
+      createdAt: now - 48000,
+    },
+  };
+
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  const { sendWs } = await setupAppRoutes(page, { delegateCards: cardsDb });
+  await page.goto(srv.baseUrl + '/');
+  await page.waitForSelector('#chat');
+  await page.waitForTimeout(300);
+
+  await page.evaluate(
+    async ({ c1 }) => {
+      const { restoreFromBackendHistory } = await import('/js/persistence.js');
+      const state = (await import('/js/state.js')).default;
+      state.activeSessionId = 'sess-1';
+      await restoreFromBackendHistory(
+        [
+          { type: 'user', content: '实时统计与翻转动效测试' },
+          {
+            type: 'tool',
+            label: 'Delegate',
+            summary: '笔记极简与入插件',
+            content: c1,
+            isError: false,
+            input: JSON.stringify({ name: '笔记极简与入插件', project: 'stand', task: '实时推送验证' }),
+          },
+        ],
+        { sessionId: 'sess-1' }
+      );
+    },
+    { c1: makeDelegateContent('delegate-live-flip-1', '笔记极简与入插件', 'stand') }
+  );
+
+  const card = page.locator('.nf-delegate-card[data-delegate-id="delegate-live-flip-1"]');
+  await expect(card).toHaveAttribute('data-status', 'running');
+  await expect(card.locator('.nf-dc-diff-add')).toHaveText('+14');
+  await expect(card.locator('.nf-dc-diff-del')).toHaveText('-3');
+  // Displays netTokens (8.8k) instead of cache-inflated totalTokens (43.8k)
+  await expect(card.locator('.nf-dc-tokens')).toHaveText('8.8k tok');
+
+  // Push real-time delegateStatsUpdate over WS
+  sendWs({
+    type: 'delegateStatsUpdate',
+    sessionId: 'sess-1',
+    nodeSessionId: 'delegate-live-flip-1',
+    diffStats: { additions: 42, deletions: 9, files: 4, source: 'worktree' },
+    tokenUsage: {
+      inputTokens: 120000,
+      outputTokens: 3200,
+      cacheReadTokens: 108000,
+      totalTokens: 123200,
+      netTokens: 15200,
+      rounds: 7,
+    },
+  });
+
+  // Wait for throttled refresh + check rolling flip counter DOM & tabular-nums
+  await expect(card.locator('.nf-dc-diff-add')).toHaveText('+42');
+  await expect(card.locator('.nf-dc-diff-del')).toHaveText('-9');
+  await expect(card.locator('.nf-dc-tokens')).toHaveText('15.2k tok');
+
+  const flipCheck = await card.evaluate((el) => {
+    const flipping = el.querySelectorAll('.nf-dc-flip-char.is-flipping-up');
+    const prevs = Array.from(flipping).map((n) => n.getAttribute('data-prev'));
+    const rightEl = el.querySelector('.nf-dc-meta-right');
+    const tabular = rightEl ? getComputedStyle(rightEl).fontVariantNumeric : '';
+    return { flipCount: flipping.length, prevs, tabular };
+  });
+  expect(flipCheck.flipCount).toBeGreaterThan(0);
+  expect(flipCheck.tabular).toContain('tabular-nums');
+
+  // Desktop Dark 1440x900 screenshot
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(260);
+  await page.screenshot({ path: join(TASK_EVIDENCE_DIR, 'desktop-dark-1440x900.png') });
+
+  // Mobile Dark 390x844 screenshot
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(async () => {
+    const { navigateTo } = await import('/js/mobile/navController.js').catch(() => ({}));
+    if (typeof navigateTo === 'function') navigateTo('chat');
+  });
+  await page.waitForTimeout(250);
+  await expect(card).toBeVisible();
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(mobileOverflow).toBe(false);
+  await page.screenshot({ path: join(TASK_EVIDENCE_DIR, 'mobile-dark-390x844.png') });
+
+  await context.close();
+});

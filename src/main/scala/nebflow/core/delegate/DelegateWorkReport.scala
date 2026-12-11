@@ -273,12 +273,68 @@ object DelegateWorkReport:
       case ci if ci.parents.lengthCompare(2) >= 0 => (ci.sha, ci.parents.head)
     }
 
+  private val IgnoredLockfileNames: Set[String] = Set(
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "cargo.lock",
+    "poetry.lock",
+    "composer.lock",
+    "gemfile.lock"
+  )
+
+  private def isIgnoredDiffPath(path: String): Boolean =
+    val lower = path.trim.replace('\\', '/').toLowerCase
+    val base = lower.lastIndexOf('/') match
+      case -1 => lower
+      case i => lower.substring(i + 1)
+    IgnoredLockfileNames.contains(base)
+
+  /**
+   * Resolve the effective base commit for a delegate worktree diff.
+   * Picks the merge-base with HEAD that is closest to HEAD (fewest commits
+   * in `mergeBase..HEAD`, preferring `rec.baseSha` on ties). This prevents
+   * cross-branch inflation (e.g. +275k/-84k) when `rec.baseSha` points to an
+   * older integration line (such as `main`) while the delegate branched off
+   * `origin/feat/base`, or when `baseBranch` has moved ahead.
+   */
+  private[delegate] def resolveWorktreeBase(repo: os.Path, rec: DelegateRegistry.Record): Option[String] =
+    val headSha = GitWorktrees.headSha(repo)
+    val baseShaOpt = rec.baseSha.map(_.trim).filter(_.nonEmpty)
+    val baseBranchOpt = rec.baseBranch.map(_.trim).filter(_.nonEmpty)
+    val rawCandidates =
+      baseShaOpt.toList ++
+        baseBranchOpt.toList ++
+        baseBranchOpt.map(b => s"origin/$b").toList ++
+        List("origin/feat/base", "feat/base", "origin/main", "main")
+    val candidates = rawCandidates.distinct
+
+    headSha match
+      case None => baseShaOpt.orElse(baseBranchOpt)
+      case Some(_) =>
+        val resolved = candidates.zipWithIndex.flatMap { case (ref, idx) =>
+          val mb =
+            os.proc("git", "-C", repo.toString, "merge-base", "HEAD", ref).call(check = false, mergeErrIntoOut = true)
+          if mb.exitCode != 0 then None
+          else
+            val sha = mb.out.trim()
+            if sha.isEmpty then None
+            else
+              val cntRes = os
+                .proc("git", "-C", repo.toString, "rev-list", "--count", s"$sha..HEAD")
+                .call(check = false, mergeErrIntoOut = true)
+              val dist =
+                if cntRes.exitCode == 0 then cntRes.out.trim().toLongOption.getOrElse(Long.MaxValue) else Long.MaxValue
+              Some((sha, dist, idx))
+        }
+        resolved.sortBy { case (_, dist, idx) => (dist, idx) }.headOption.map(_._1).orElse(Some("HEAD"))
+
   /**
    * Read-only diff stats for a delegate receipt card (fail-soft).
    * Priority:
    *   1. Declared merge commit (`mergeDiffStat(rec)`), if already merged;
-   *   2. Dedicated worktree / baseSha diff (`git diff --numstat <base>` or `HEAD`
-   *      when `worktree` is present), covering committed + uncommitted changes.
+   *   2. Dedicated worktree / baseSha diff (`git diff --numstat <effectiveBase>`),
+   *      covering committed + uncommitted changes while filtering binary & lockfiles.
    * Returns `None` when non-git, read-only (0/0), or no isolated worktree/base.
    */
   def worktreeDiffStat(rec: DelegateRegistry.Record): Option[DiffSummary] =
@@ -288,20 +344,21 @@ object DelegateWorkReport:
         .map(m => DiffSummary(m.added, m.removed, m.files.size, "merge"))
         .orElse {
           val wtOpt = rec.worktree.map(_.trim).filter(_.nonEmpty)
-          val baseOpt = rec.baseSha.map(_.trim).filter(_.nonEmpty).orElse(rec.baseBranch.map(_.trim).filter(_.nonEmpty))
           if wtOpt.isEmpty && rec.baseSha.forall(_.trim.isEmpty) then None
           else
             val repo = os.Path(wtOpt.getOrElse(rec.cwd))
             if !os.exists(repo) || !GitWorktrees.isGitRepo(repo) then None
             else
-              val refOpt = baseOpt.orElse(Option.when(wtOpt.isDefined)("HEAD"))
-              refOpt.flatMap { ref =>
+              resolveWorktreeBase(repo, rec).flatMap { ref =>
                 val res = os
                   .proc("git", "-C", repo.toString, "diff", "--numstat", ref)
                   .call(check = false, mergeErrIntoOut = true)
                 if res.exitCode != 0 then None
                 else
-                  val (added, removed, files) = parseNumstatOutput(res.out.trim())
+                  val (_, _, allFiles) = parseNumstatOutput(res.out.trim())
+                  val files = allFiles.filterNot(f => isIgnoredDiffPath(f.path))
+                  val added = files.map(_.added).sum
+                  val removed = files.map(_.removed).sum
                   Option.when(added > 0 || removed > 0 || files.nonEmpty)(
                     DiffSummary(added, removed, files.size, "worktree")
                   )
