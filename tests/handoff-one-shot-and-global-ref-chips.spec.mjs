@@ -228,6 +228,9 @@ test('Handoff selection card is one-shot (locks immediately, prevents double-cli
 
   const receiptCard = page.locator('#chat .nf-handoff-receipt-card').first();
   await expect(receiptCard).toBeVisible();
+  await expect(receiptCard).toHaveAttribute('data-expanded', '0');
+  await receiptCard.click();
+  await expect(receiptCard).toHaveAttribute('data-expanded', '1');
   await expect(receiptCard.locator('.nf-hr-detail .msg-token-chip')).toHaveCount(1);
   await expect(receiptCard.locator('.nf-hr-detail .delegate-ref-chip')).toHaveCount(1);
   await expect(receiptCard.locator('.nf-hr-detail')).not.toContainText('{{msg:');

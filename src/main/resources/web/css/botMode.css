@@ -1408,6 +1408,36 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   gap: 8px;
 }
 
+.nf-hr-head-left {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.nf-hr-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.nf-hr-toggle {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  user-select: none;
+}
+
+.nf-handoff-receipt-card.is-collapsible {
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.nf-handoff-receipt-card.is-collapsible:hover {
+  border-color: rgb(var(--sapphire, 59 130 246) / 0.45);
+}
+
 .nf-hr-badge {
   display: inline-flex;
   align-items: center;
@@ -1485,6 +1515,16 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.nf-hr-body[hidden],
+.nf-hr-detail[hidden],
+.nf-hr-extra[hidden] {
+  display: none;
+}
+
+.nf-handoff-receipt-card.is-collapsible:not(.is-expanded) .nf-hr-title {
+  margin-bottom: 0;
 }
 
 .nf-bs-header {
@@ -2112,18 +2152,6 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   overflow-wrap: anywhere;
 }
 
-.nf-hm-summary {
-  margin-top: 3px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--color-text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
 .nf-hm-full {
   margin-top: 6px;
   padding-top: 6px;
@@ -2133,8 +2161,7 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
-.nf-hm-full[hidden],
-.nf-hm-summary[hidden] {
+.nf-hm-full[hidden] {
   display: none;
 }
 
