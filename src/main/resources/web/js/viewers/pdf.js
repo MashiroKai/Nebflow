@@ -301,6 +301,12 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
       return;
     }
     tl.dataset.textLayerScale = String(scale);
+    try {
+      pane.dispatchEvent(new CustomEvent('nf-pdf-textlayer-rendered', {
+        bubbles: true,
+        detail: { pane, page: n, textLayer: tl },
+      }));
+    } catch { /* noop */ }
   }
 
   async function renderPage(n, token, gen) {

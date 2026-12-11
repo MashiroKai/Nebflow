@@ -126,6 +126,8 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）：侧车 JSON 独立持久化。
+      CanvasNotesRoutes.routes(ctx) <+>
       // Canvas `url` 页签内置浏览器流受控路由：/api/canvas/browser-open / browser-close
       Option(wsRoutes)
         .map(ws => CanvasBrowserRoutes.routes(ctx, ws.browserTakeoverTickets))
