@@ -358,6 +358,49 @@ class PromptSectionsSpec extends munit.FunSuite:
     val blocks = buildConditionalBlocks(ctx)
     assert(!blocks.contains("# Mounted Projects"), "non-root agents must not see the mounted-projects section")
 
+  test("MountedProjectList.renderLinesWithLocation pins assigned projects before [只读] projects"):
+    val entries = List(
+      MountedProjectList.MountedProjectEntry(
+        name = "alpha-ro",
+        workspace = "/ws/alpha-ro",
+        deviceDisplay = "local",
+        platform = Some("windows"),
+        description = Some("Read only repo"),
+        readOnly = true
+      ),
+      MountedProjectList.MountedProjectEntry(
+        name = "zeta-rw",
+        workspace = "/ws/zeta-rw",
+        deviceDisplay = "local",
+        platform = Some("windows"),
+        description = Some("Assigned repo"),
+        readOnly = false
+      )
+    )
+    val rendered = MountedProjectList.renderLinesWithLocation(entries)
+    val lines = rendered.split("\n").toList
+    assertEquals(lines.size, 2)
+    assert(lines(0).startsWith("- zeta-rw "), s"assigned project must come first: $rendered")
+    assert(!lines(0).contains("[只读]"), s"assigned project must not be marked read-only: ${lines(0)}")
+    assert(lines(1).startsWith("- alpha-ro "), s"unassigned project must come after: $rendered")
+    assert(lines(1).contains("[只读]"), s"unassigned project must carry [只读]: ${lines(1)}")
+
+  test("Mounted Projects section injects ReadOnlyBoundaryRule iff [只读] is present"):
+    val roCtx = PromptContext(
+      isRootAgent = true,
+      mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw\n- alpha-ro (local): /ws/alpha-ro [只读]"
+    )
+    val roBlocks = buildConditionalBlocks(roCtx)
+    assert(roBlocks.contains(MountedProjectList.ReadOnlyBoundaryRule))
+    assert(roBlocks.contains("严禁"))
+
+    val rwOnlyCtx = PromptContext(
+      isRootAgent = true,
+      mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw"
+    )
+    val rwOnlyBlocks = buildConditionalBlocks(rwOnlyCtx)
+    assert(!rwOnlyBlocks.contains(MountedProjectList.ReadOnlyBoundaryRule))
+
   // ============================================================
   // Report block discipline (output 块注入链核验批 2026-10-31):
   // order-375 独立段，逐字承载 Defaults.OutputBlockRule，root-only。

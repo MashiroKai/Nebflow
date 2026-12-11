@@ -23,6 +23,7 @@
 
 import { fetchProjects } from './nodeData.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
+import { t } from './i18n.js';
 import state, { uiBridge } from './state.js';
 import { showDocumentTermCard, closeDocumentTermCard } from './documentTermCard.js';
 import { resolveBotDisplayName } from './components/botIdentityPill.js';
@@ -140,18 +141,23 @@ function resolveActiveBotScope() {
   return { isResidentBot: false, botId: null, projectIds: null };
 }
 
-function scopeProjectsForActiveSession(projects) {
+function partitionProjectsForActiveSession(projects) {
   const valid = projects.filter((p) => p && typeof p.name === 'string' && p.name);
   const scope = resolveActiveBotScope();
-  if (!scope || !scope.isResidentBot) return valid;
+  if (!scope || !scope.isResidentBot) {
+    return valid.map((p) => ({ project: p, readOnly: false }));
+  }
+  /** @type {(p: any) => boolean} */
+  let isAssigned;
   if (Array.isArray(scope.projectIds)) {
     const allowed = new Set(scope.projectIds);
-    return valid.filter((p) => allowed.has(p.name) || (p.id && allowed.has(p.id)));
+    isAssigned = (p) => allowed.has(p.name) || (!!p.id && allowed.has(p.id));
+  } else if (scope.botId) {
+    isAssigned = (p) => Array.isArray(p.botIds) && p.botIds.includes(scope.botId);
+  } else {
+    isAssigned = () => false;
   }
-  if (scope.botId) {
-    return valid.filter((p) => Array.isArray(p.botIds) && p.botIds.includes(scope.botId));
-  }
-  return [];
+  return valid.map((p) => ({ project: p, readOnly: !isAssigned(p) }));
 }
 
 function resolveProjectBotNames(project) {
@@ -183,25 +189,37 @@ registerProvider({
   blockDigitStart: true,
   blockHexColor: true,
   /**
-   * 候选源：共享清单 → 按会话身份分流（常驻 Bot 只见已分配项目；临时会话/主会话见全部已挂载项目）。
-   * 展示项目名、工作区路径、设备与负责 Bot（与临时会话 Bot 上下文对齐）。
-   * @returns {Promise<Array<{name: string, subtitle: string, badges: string[], detail: string, createdAt: number}>>}
+   * 候选源：共享清单 → 按会话身份分区（常驻 Bot 优先展示已分配项目，未分配项目标「只读」排在后面；
+   * 临时会话/主会话见全部已挂载项目且不标只读）。
    */
-  load: () => getProjectsCached().then((projects) => scopeProjectsForActiveSession(projects)
-    .map((p) => {
+  load: () => getProjectsCached().then((projects) => partitionProjectsForActiveSession(projects)
+    .map(({ project: p, readOnly }) => {
       const workspace = typeof p.workspace === 'string' ? p.workspace : '';
       const device = typeof p.device === 'string' ? p.device : '';
       const botNames = resolveProjectBotNames(p);
       const subtitle = [workspace, device].filter(Boolean).join(' · ');
+      const badges = readOnly
+        ? [{ text: t('mention.readOnly'), kind: 'readonly' }, ...botNames]
+        : botNames;
       return {
         name: p.name,
         subtitle,
-        badges: botNames,
+        badges,
+        readOnly,
         detail: [workspace, device, ...botNames].filter(Boolean).join(' '),
         createdAt: Number.isFinite(p.createdAt) ? Number(p.createdAt) : 0,
       };
     })),
-  rank: (items, query) => rankCandidates(items, query),
+  rank: (items, query) => {
+    const ranked = rankCandidates(items, query);
+    const assigned = [];
+    const readOnly = [];
+    for (const item of ranked) {
+      if (item.readOnly) readOnly.push(item);
+      else assigned.push(item);
+    }
+    return assigned.concat(readOnly);
+  },
   // 全名逐字插入（含空格 / 中文名），零引号零转义 —— 提示词层按全名匹配。
   insertText: (item) => '#' + item.name,
 });
