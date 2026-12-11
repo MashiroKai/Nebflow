@@ -491,8 +491,9 @@ function renderAutoTerms(mdViewer, data, projectName, absPath) {
   }
 
   // 消解 + 挂面：命中才留链接（歧义/越界 = 退回裸文本，绝不猜）。
-  mdViewer.querySelectorAll('a.nf-term').forEach((el) => {
+  mdViewer.querySelectorAll('a.nf-term:not(.nf-path-mention)').forEach((el) => {
     const a = /** @type {HTMLAnchorElement} */ (el);
+    if (!a.dataset.term && a.dataset.wikiMention) return;
     const key = String(a.dataset.term || '').trim().toLowerCase();
     const hit = key ? resolveTermKey(key, data, projectName || null) : null;
     if (!hit) {
@@ -820,10 +821,13 @@ export function injectTermIntoGraphCache(termObj, projectName) {
       id: proj ? `${proj}:${rel}` : rel,
       rel,
       title: 'Glossary',
+      device: 'self',
       project: proj || undefined,
       terms: [],
     };
     data.nodes.push(node);
+  } else if (!node.device) {
+    node.device = 'self';
   }
   if (!Array.isArray(node.terms)) node.terms = [];
   const key = String(termObj.name).trim().toLowerCase();
@@ -852,9 +856,9 @@ export function injectTermIntoGraphCache(termObj, projectName) {
  */
 export async function refreshAutoTermsInPane(paneEl, projectName, absPath) {
   if (!paneEl) return 0;
-  const mdViewer = paneEl.classList?.contains('md-viewer')
+  const mdViewer = (paneEl.classList?.contains('canvas-md-viewer') || paneEl.classList?.contains('md-viewer'))
     ? paneEl
-    : /** @type {HTMLElement|null} */ (paneEl.querySelector?.('.md-viewer'));
+    : /** @type {HTMLElement|null} */ (paneEl.querySelector?.('.canvas-md-viewer, .md-viewer'));
   if (!mdViewer) return 0;
   let data = wikiIndexCache && wikiIndexCache.data ? wikiIndexCache.data : null;
   if (!data) {

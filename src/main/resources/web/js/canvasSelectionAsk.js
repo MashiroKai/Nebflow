@@ -198,21 +198,40 @@ function hideAnchor() {
   currentSelection = null;
 }
 
-function canvasSafeBounds() {
+function isElVisible(el) {
+  if (!el || !el.isConnected || el.hidden) return false;
+  const st = getComputedStyle(el);
+  if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+function resolveCanvasHost(paneEl) {
+  if (paneEl && paneEl.isConnected) {
+    const mobilePage = paneEl.closest('.mf-canvas-page');
+    if (mobilePage && isElVisible(mobilePage)) return mobilePage;
+  }
+  const content = document.getElementById('canvas-content');
+  if (content && isElVisible(content)) return content;
+  const panel = document.getElementById('canvas-panel');
+  if (panel && isElVisible(panel)) return panel;
+  return paneEl || null;
+}
+
+function canvasSafeBounds(paneEl) {
   const vv = window.visualViewport;
   const vw = vv && vv.width ? vv.width : window.innerWidth;
   const vh = vv && vv.height ? vv.height : window.innerHeight;
   const vLeft = vv ? vv.offsetLeft : 0;
   const vTop = vv ? vv.offsetTop : 0;
 
-  const panel = document.getElementById('canvas-panel');
-  const content = document.getElementById('canvas-content') || panel;
-  const cr = content ? content.getBoundingClientRect() : { left: vLeft, top: vTop, right: vLeft + vw, bottom: vTop + vh };
+  const host = resolveCanvasHost(paneEl || currentSelection?.paneEl);
+  const cr = host ? host.getBoundingClientRect() : { left: vLeft, top: vTop, right: vLeft + vw, bottom: vTop + vh };
 
   let minTop = Math.max(vTop + 8, cr.top + 8);
-  for (const sel of ['#canvas-head', '.canvas-tabs', '.canvas-toolbar']) {
+  for (const sel of ['.canvas-header', '#canvas-tab-bar', '#canvas-head', '.canvas-tabs', '.canvas-toolbar', '.mf-canvas-ring', '.mf-canvas-bar']) {
     const el = document.querySelector(sel);
-    if (!el) continue;
+    if (!el || !isElVisible(el)) continue;
     const r = el.getBoundingClientRect();
     if (r.height > 0 && r.bottom > minTop && r.top < cr.bottom) {
       minTop = Math.max(minTop, r.bottom + 6);
@@ -221,8 +240,8 @@ function canvasSafeBounds() {
 
   let maxBottom = Math.min(vTop + vh - 12, cr.bottom - 12);
   for (const sel of ['.reader-chrome-bar', '.reader-bar', '.ask-fab']) {
-    const el = panel ? panel.querySelector(sel) : document.querySelector(sel);
-    if (!el) continue;
+    const el = host ? host.querySelector(sel) : document.querySelector(sel);
+    if (!el || !isElVisible(el)) continue;
     const r = el.getBoundingClientRect();
     if (r.height > 0 && r.top < maxBottom && r.bottom > cr.top) {
       maxBottom = Math.min(maxBottom, r.top - 8);
@@ -245,7 +264,7 @@ function placeAnchor(sel) {
   const w = btn.offsetWidth || 40;
   const h = btn.offsetHeight || 40;
   const gap = 8;
-  const b = canvasSafeBounds();
+  const b = canvasSafeBounds(sel.paneEl);
   const rr = sel.rect;
 
   const minLeft = b.left;
@@ -279,25 +298,36 @@ function isIgnoredTarget(node) {
   return false;
 }
 
-function readDomSelection() {
+function isPaneSelectionHost(pane) {
+  if (!pane || !isElVisible(pane)) return false;
+  if (pane.closest('.mf-canvas-page')) return true;
+  const content = document.getElementById('canvas-content');
   const panel = document.getElementById('canvas-panel');
-  if (!panel || panel.hidden || getComputedStyle(panel).display === 'none') return null;
-  const content = document.getElementById('canvas-content') || panel;
+  if (panel && panel.classList.contains('is-filter-empty')) return false;
+  if (content && content.contains(pane)) {
+    if (!isElVisible(content)) return false;
+    const anyActive = content.querySelector('.canvas-tab-pane.active');
+    return anyActive ? pane.classList.contains('active') : true;
+  }
+  return Boolean(panel && panel.contains(pane) && isElVisible(panel));
+}
+
+function readDomSelection() {
   const sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
   const range = sel.getRangeAt(0);
-  if (!content.contains(range.commonAncestorContainer)) return null;
   if (isIgnoredTarget(range.startContainer) || isIgnoredTarget(range.endContainer)) return null;
 
   const text = String(sel.toString() || '');
   if (!text.trim()) return null;
 
-  const activePane = content.querySelector('.canvas-tab-pane:not([hidden]):not([style*="display: none"])')
-    || /** @type {Element|null} */ (range.commonAncestorContainer.nodeType === 1
-      ? range.commonAncestorContainer
-      : range.commonAncestorContainer.parentElement)?.closest('.canvas-tab-pane');
-
-  if (!activePane || !activePane.contains(range.commonAncestorContainer)) return null;
+  const commonEl = /** @type {Element|null} */ (range.commonAncestorContainer.nodeType === 1
+    ? range.commonAncestorContainer
+    : range.commonAncestorContainer.parentElement);
+  const activePane = commonEl?.closest('.canvas-tab-pane');
+  if (!activePane || !isPaneSelectionHost(activePane) || !activePane.contains(range.commonAncestorContainer)) {
+    return null;
+  }
 
   let rect = range.getBoundingClientRect();
   if (!rect || (rect.width <= 0 && rect.height <= 0)) {
@@ -306,7 +336,7 @@ function readDomSelection() {
   }
   if (!rect || (rect.width <= 0 && rect.height <= 0)) return null;
 
-  const scope = activePane.querySelector('.md-viewer, .text-reader, .large-text, .pdf-pages, .epub-viewer, .mobi-viewer') || activePane;
+  const scope = activePane.querySelector('.canvas-md-viewer, .md-viewer, .text-reader, .canvas-txt-scroll, .large-text, .pdf-pages, .epub-viewer, .mobi-viewer') || activePane;
   let before = '';
   let after = '';
   try {
@@ -341,7 +371,7 @@ function readDomSelection() {
     paneEl: /** @type {HTMLElement} */ (activePane),
     absPath: entry?.absPath || entry?.filePath || '',
     fileName: entry?.title || '',
-    project: entry?.project || null,
+    project: entry?.project || activePane.dataset?.project || null,
   };
   if (isPdf) pdfSnapshot = snap;
   return snap;
@@ -378,7 +408,7 @@ function openFollowUp(sel) {
   }
 }
 
-function onAnchorClick() {
+async function onAnchorClick() {
   const sel = currentSelection || pressedSelection || readDomSelection() || pdfSnapshot;
   if (pressReleaseTimer) {
     clearTimeout(pressReleaseTimer);
@@ -407,15 +437,17 @@ function onAnchorClick() {
   const followUp = () => openFollowUp(savedSel);
   const followUpLabel = tt('追问', 'Ask follow-up');
 
-  showTermTipCustom(virtualAnchor, {
+  const requestId = 'csx' + (++explainSeq) + '-' + Date.now().toString(36);
+  pendingExplain = { requestId, sel: savedSel, virtualAnchor, title, followUp, followUpLabel };
+
+  await showTermTipCustom(virtualAnchor, {
     title,
     content: tt('解释中…', 'Explaining…'),
     followUp,
     followUpLabel,
   });
 
-  const requestId = 'csx' + (++explainSeq) + '-' + Date.now().toString(36);
-  pendingExplain = { requestId, sel: savedSel, virtualAnchor, title, followUp, followUpLabel };
+  if (!pendingExplain || pendingExplain.requestId !== requestId) return;
 
   const ok = sendWs({
     type: 'selectionExplain',
@@ -535,10 +567,8 @@ function scheduleSync(delay = 40) {
 function handleIframeMessage(e) {
   if (!e.data || !Object.prototype.hasOwnProperty.call(e.data, '_nfCanvasSelection')) return;
   if (pressingAnchor) return;
-  const panel = document.getElementById('canvas-panel');
-  if (!panel || panel.hidden || getComputedStyle(panel).display === 'none') return;
 
-  const iframes = panel.querySelectorAll('iframe[data-nf-canvas-html]');
+  const iframes = document.querySelectorAll('.canvas-tab-pane iframe[data-nf-canvas-html]');
   let matchedIframe = null;
   for (const f of iframes) {
     if (f.contentWindow === e.source) {
@@ -548,6 +578,9 @@ function handleIframeMessage(e) {
   }
   if (!matchedIframe) return;
 
+  const paneEl = /** @type {HTMLElement|null} */ (matchedIframe.closest('.canvas-tab-pane'));
+  if (!paneEl || !isPaneSelectionHost(paneEl)) return;
+
   const payload = e.data._nfCanvasSelection;
   if (!payload || !String(payload.text || '').trim() || !payload.rect) {
     if (currentSelection && currentSelection.kind === 'iframe') hideAnchor();
@@ -555,6 +588,7 @@ function handleIframeMessage(e) {
   }
 
   const ir = matchedIframe.getBoundingClientRect();
+  if (ir.width <= 0 || ir.height <= 0) return;
   const baseW = matchedIframe.offsetWidth || ir.width || 1;
   const baseH = matchedIframe.offsetHeight || ir.height || 1;
   const sx = ir.width / baseW;
@@ -570,7 +604,6 @@ function handleIframeMessage(e) {
   };
 
   const entry = activeCanvasEntry();
-  const paneEl = /** @type {HTMLElement|null} */ (matchedIframe.closest('.canvas-tab-pane'));
   placeAnchor({
     kind: 'iframe',
     text: String(payload.text),
@@ -582,7 +615,7 @@ function handleIframeMessage(e) {
     paneEl,
     absPath: entry?.absPath || entry?.filePath || '',
     fileName: entry?.title || '',
-    project: entry?.project || null,
+    project: entry?.project || paneEl.dataset?.project || null,
   });
 }
 
