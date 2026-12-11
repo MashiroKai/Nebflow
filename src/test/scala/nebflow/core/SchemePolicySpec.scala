@@ -58,21 +58,22 @@ class SchemePolicySpec extends FunSuite:
 
   // ── write gate ────────────────────────────────────────────
 
-  test("SettableAgents = the three roles + the model-slot wire names (f12de863c); retired spellings stay resolvable") {
-    // f12de863c（roles 收敛批 P1-1/P1-2/P1-3）：写闸并入 ModelRoles.Slots 的槽
-    // wire 名（REST GET/PUT /agents/:name/model 的合法槽面），三角色照旧。
-    // 恰集 = 角色 ∪ 槽 wire 名——写闸必须严格跟随槽注册表，不得有额外临时名。
+  test(
+    "SettableAgents = Nebula + the converged 3-slot wire names (main/subagent/small-llm); retired slots are not settable"
+  ) {
     assertEquals(
       SchemePolicy.SettableAgents,
-      Set("Nebula", "project-dispatcher", executorName) ++ ModelRoles.Slots.map(_._1),
-      "the write gate must be exactly roles + slot wire names (no ad-hoc additions)"
+      Set("Nebula", "main", "subagent", "small-llm"),
+      "the write gate must contain only Nebula and converged slot wire names"
     )
-    // P0-1/P1-2 old-data face: a stored retired-name sidecar keeps the pre-merge
-    // settability (resolveRetired single-point table) — the convergence does NOT
-    // silently move those chains onto the Nebula primary chain.
-    // （kernel 兼有槽 wire 名身份；general 走退役改名表。）
-    assert(SchemePolicy.isSettable("kernel"), "kernel keeps settability (slot wire name + rename table)")
-    assert(SchemePolicy.isSettable("general"), "retired name general keeps settability via the rename table")
+    assert(!SchemePolicy.isSettable("kernel"), "retired hidden slot kernel must not be settable")
+    assert(!SchemePolicy.isSettable("node"), "retired hidden slot node must not be settable")
+    assert(
+      !SchemePolicy.isSettable("project-dispatcher"),
+      "retired hidden slot project-dispatcher must not be settable"
+    )
+    assert(!SchemePolicy.isSettable(executorName), "executor nebflow must not override Nebula")
+    assert(!SchemePolicy.isSettable("general"), "retired name general must not be settable")
     assert(!SchemePolicy.isSettable("some-custom"), "custom names are not settable")
   }
 
@@ -87,13 +88,23 @@ class SchemePolicySpec extends FunSuite:
     }
   }
 
-  test("each follower role with an own chain resolves to it (fork)") {
+  test("converged follower slots (subagent, small-llm) with own chain resolve to it (fork)") {
     withRoot("fork") { root =>
       writeNebula(root, Some(lowCost))
-      for name <- List(executorName, "project-dispatcher") do
+      for name <- List("subagent", "small-llm") do
         val (chain, from) = SchemePolicy.resolveModel(name, Some(other))
         assertEquals(chain, other, s"$name own chain must win")
         assertEquals(from, SchemePolicy.OwnChainSource, s"$name resolvedFrom")
+    }
+  }
+
+  test("retired slots (kernel/node/project-dispatcher/nebflow) ignore stored own chain and follow Nebula") {
+    withRoot("retired-follow") { root =>
+      writeNebula(root, Some(lowCost))
+      for name <- List("kernel", "node", "project-dispatcher", executorName, "general") do
+        val (chain, from) = SchemePolicy.resolveModel(name, Some(other))
+        assertEquals(chain, lowCost, s"retired '$name' must follow Nebula")
+        assertEquals(from, SchemePolicy.NebulaChainSource, s"retired '$name' resolvedFrom")
     }
   }
 

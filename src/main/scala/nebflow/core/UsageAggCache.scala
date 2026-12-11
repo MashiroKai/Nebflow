@@ -107,10 +107,60 @@ object UsageAggCacheFile:
  */
 object UsageAggCache:
 
-  val SchemaVersion: Int = 1
+  val SchemaVersion: Int = 2
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
   val Dims: Set[String] = Set("provider", "model", "agent", "hour", "day")
+
+  private val UuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$".r
+
+  private val SubagentLegacyAgents: Set[String] = Set(
+    "nebflow",
+    "kernel",
+    "node",
+    "project-dispatcher",
+    "dispatcher",
+    "general",
+    "subagent",
+    "executor"
+  )
+
+  private def classifyAgentOrSessionToken(raw: String): Option[String] =
+    val s = raw.trim
+    if s.isEmpty then None
+    else
+      val lower = s.toLowerCase
+      if lower.startsWith("delegate-") ||
+        lower.startsWith("subagent-") ||
+        lower.startsWith("dispatcher-") ||
+        lower.startsWith("dag-") ||
+        lower.startsWith("node-") ||
+        lower.startsWith("kernel-") ||
+        SubagentLegacyAgents.contains(lower)
+      then Some(ModelRoles.SubagentWire)
+      else if lower.startsWith("bot-sess-") then Some(s"bot:${s.drop("bot-sess-".length)}")
+      else if lower.startsWith("bot:") then Some(s"bot:${s.drop("bot:".length)}")
+      else if lower.startsWith("ask-") ||
+        lower.startsWith("temp-") ||
+        lower == "nebula" ||
+        lower == "main" ||
+        UuidPattern.matches(lower)
+      then Some(SchemePolicy.NebulaName)
+      else None
+
+  /**
+   * Canonicalize raw `(agent, sessionId)` into the converged 3-class usage key:
+   *   - main sessions (`Nebula` / `main` / `ask-*` / `temp-*` / bare UUIDs) -> `"Nebula"`
+   *   - Bot sessions (`bot-sess-<id>` / `bot:<id>`) -> `"bot:<id>"`
+   *   - all subagents (`delegate-*` / `subagent-*` / `dispatcher-*` / `dag-*` / `node-*` / `kernel-*`
+   *     and legacy slot/executor names `nebflow` / `kernel` / `node` / `project-dispatcher` / `general`) -> `"subagent"`
+   *   - auxiliary kernel call sites (`session-auto-title`, etc.) and custom names -> preserved as-is.
+   */
+  def canonicalAgent(agent: String, sessionId: Option[String]): String =
+    sessionId
+      .flatMap(classifyAgentOrSessionToken)
+      .orElse(classifyAgentOrSessionToken(agent))
+      .getOrElse(agent.trim)
 
   private val HourKeyPattern = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$".r
 
@@ -146,7 +196,7 @@ object UsageAggCache:
     )
 
   def cellOf(r: LlmUsageRecord, hourKey: String): UsageAggCell =
-    UsageAggCell(hourKey, r.provider, r.model, r.agent, countersOf(r))
+    UsageAggCell(hourKey, r.provider, r.model, canonicalAgent(r.agent, r.sessionId), countersOf(r))
 
   /** Merge two disjoint cell tables (prefix + delta); output order is the on-disk invariant. */
   def mergeCells(base: List[UsageAggCell], delta: List[UsageAggCell]): List[UsageAggCell] =

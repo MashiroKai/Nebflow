@@ -18,9 +18,10 @@ class UsageRecordStoreSpec extends FunSuite:
     input: Int = 1000,
     output: Int = 100,
     cacheRead: Int = 900,
-    cacheWrite: Int = 0
+    cacheWrite: Int = 0,
+    sessionId: Option[String] = Some("s1")
   ): LlmUsageRecord =
-    LlmUsageRecord(ts, provider, model, agent, Some("s1"), input, output, cacheRead, cacheWrite)
+    LlmUsageRecord(ts, provider, model, agent, sessionId, input, output, cacheRead, cacheWrite)
 
   test("record then loadAll round-trips all fields") {
     val dir = os.temp.dir()
@@ -369,6 +370,44 @@ class UsageRecordStoreSpec extends FunSuite:
         )
       )
     )
+  }
+
+  test("canonicalAgent unifies delegate/legacy slots into subagent, separates bots, and groups main sessions") {
+    val dir = os.temp.dir()
+    val s = store(dir)
+    val mainUuid = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
+    // Main sessions -> Nebula
+    s.record(record(1000L, agent = "Nebula", sessionId = Some(mainUuid), input = 100)).unsafeRunSync()
+    s.record(record(2000L, agent = "Nebula", sessionId = Some("ask-1234"), input = 200)).unsafeRunSync()
+    s.record(record(3000L, agent = mainUuid, sessionId = Some(mainUuid), input = 300)).unsafeRunSync()
+    // Bot session -> bot:<id>
+    s.record(record(4000L, agent = "Nebula", sessionId = Some("bot-sess-bot-alpha"), input = 400)).unsafeRunSync()
+    // Subagents & legacy hidden slots -> subagent
+    s.record(record(5000L, agent = "nebflow", sessionId = Some("delegate-nebflow-11112222"), input = 500))
+      .unsafeRunSync()
+    s.record(record(6000L, agent = "kernel", sessionId = Some("delegate-kernel-33334444"), input = 600)).unsafeRunSync()
+    s.record(record(7000L, agent = "project-dispatcher", sessionId = Some("dispatcher-5555"), input = 700))
+      .unsafeRunSync()
+    s.record(record(8000L, agent = "node", sessionId = Some("dag-6666"), input = 800)).unsafeRunSync()
+    s.record(record(9000L, agent = "delegate-nebflow-9999", sessionId = None, input = 900)).unsafeRunSync()
+    s.record(record(10000L, agent = "general", sessionId = None, input = 1000)).unsafeRunSync()
+    // Kernel auxiliary call site stays distinct
+    s.record(record(11000L, agent = "session-auto-title", sessionId = None, input = 50)).unsafeRunSync()
+
+    val byAgent = s.aggregate(Some("agent"), None, None).unsafeRunSync()
+    assertEquals(
+      byAgent.buckets.map(b => b.key -> b.inputTokens).toMap,
+      Map(
+        "Nebula" -> 600L,
+        "bot:bot-alpha" -> 400L,
+        "subagent" -> 4500L,
+        "session-auto-title" -> 50L
+      )
+    )
+    val subOnly = s.aggregate(None, None, None, agent = Some("subagent")).unsafeRunSync()
+    assertEquals(subOnly.count, 6)
+    assertEquals(subOnly.totalInput, 4500L)
+    assertEquals(byAgent, s.aggregateFull(Some("agent"), None, None).unsafeRunSync())
   }
 
 end UsageRecordStoreSpec
