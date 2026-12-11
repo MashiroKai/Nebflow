@@ -75,24 +75,24 @@ object CanvasTabProjectResolver:
         ProjectStore.isLocalDevice(p)
 
   private def extractDataRootProjectSubdir(normPath: String, normDataRoot: String): Option[String] =
-    if normDataRoot.nonEmpty then
-      val projBase = (if normDataRoot.endsWith("/") then normDataRoot else normDataRoot + "/") + "projects/"
-      if normPath.startsWith(projBase) then
-        val rest = normPath.drop(projBase.length)
-        val seg = rest.takeWhile(_ != '/')
-        if seg.nonEmpty then return Some(seg)
+    val fromDataRoot =
+      if normDataRoot.nonEmpty then
+        val projBase = (if normDataRoot.endsWith("/") then normDataRoot else normDataRoot + "/") + "projects/"
+        if normPath.startsWith(projBase) then
+          val seg = normPath.drop(projBase.length).takeWhile(_ != '/')
+          if seg.nonEmpty then Some(seg) else None
+        else None
+      else None
+    def fromMarker(marker: String): Option[String] =
+      val idx = normPath.indexOf(marker)
+      if idx >= 0 then
+        val seg = normPath.drop(idx + marker.length).takeWhile(_ != '/')
+        if seg.nonEmpty then Some(seg) else None
+      else None
     // Legacy/junction ~/.stand/projects/<name>/ or ~/.nebflow/projects/<name>/
-    val markerStand = "/.stand/projects/"
-    val markerNeb = "/.nebflow/projects/"
-    val idxStand = normPath.indexOf(markerStand)
-    if idxStand >= 0 then
-      val seg = normPath.drop(idxStand + markerStand.length).takeWhile(_ != '/')
-      if seg.nonEmpty then return Some(seg)
-    val idxNeb = normPath.indexOf(markerNeb)
-    if idxNeb >= 0 then
-      val seg = normPath.drop(idxNeb + markerNeb.length).takeWhile(_ != '/')
-      if seg.nonEmpty then return Some(seg)
-    None
+    fromDataRoot
+      .orElse(fromMarker("/.stand/projects/"))
+      .orElse(fromMarker("/.nebflow/projects/"))
 
   def matchProjectByPath(
     rawPath: String,

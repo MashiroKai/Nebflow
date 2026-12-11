@@ -88,7 +88,8 @@ private[nebflow] object PortalTunnelTestSupport:
     path: String,
     headers: Vector[(String, String)],
     framesToSend: List[String] = Nil,
-    expectedReplyCount: Int = 0
+    expectedReplyCount: Int = 0,
+    waitUntilFrames: List[String] => Boolean = _ => true
   ): IO[(WsOpenResult, List[String])] =
     Dispatcher.parallel[IO].use { _ =>
       val faces = new PortalHostFaces(gatewayPort = port)
@@ -112,7 +113,10 @@ private[nebflow] object PortalTunnelTestSupport:
           framesToSend.foreach(msg => bridge.enqueueFrame(WsFrame(rid, "text", msg.getBytes(UTF_8), fin = true)))
         _ <-
           if res.accepted && expectedReplyCount > 0 then
-            waitUntil(5.seconds)(IO(decodeTextFrames(fake, rid).size >= expectedReplyCount)).void
+            waitUntil(5.seconds)(IO {
+              val frames = decodeTextFrames(fake, rid)
+              frames.size >= expectedReplyCount && waitUntilFrames(frames)
+            }).void
           else IO.unit
         _ <- fiber.cancel *> bridge.teardown()
         textFrames = decodeTextFrames(fake, rid)

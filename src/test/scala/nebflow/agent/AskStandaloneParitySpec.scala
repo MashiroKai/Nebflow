@@ -33,6 +33,11 @@ class AskStandaloneParitySpec extends FunSuite:
     val oldLog = nebflow.core.LlmLogWriter.isEnabled
     val system = ActorSystem("ask-standalone-parity")
     PathUtil.setDataRoot(root / "data")
+    os.write.over(
+      PathUtil.configJsonWritePath(PathUtil.dataRoot),
+      """{"safety":{"defaultMode":"auto-all"}}""",
+      createFolders = true
+    )
     nebflow.core.LlmLogWriter.setEnabled(false)
     val file = root / "notes.md"
     os.write(file, "alpha marker\n")

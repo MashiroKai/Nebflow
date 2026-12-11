@@ -1,7 +1,7 @@
 package nebflow.gateway
 
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 import nebflow.shared.{Branding, Config}
 
 import java.net.URI

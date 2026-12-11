@@ -6,7 +6,8 @@ import nebflow.core.project.{ProjectDef, ProjectOrigin}
 
 class CanvasTabProjectResolverSpec extends CatsEffectSuite:
 
-  private val dataRoot = os.Path("D:/stand-data")
+  private val dataRoot =
+    if scala.util.Properties.isWin then os.Path("D:/stand-data") else os.Path("/stand-data")
 
   private val projects = List(
     ProjectDef(
@@ -107,10 +108,13 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
   }
 
   test("resolves dataRoot/projects/<name>/ and ~/.stand/projects/<name>/") {
+    val dataRootProjPath =
+      if scala.util.Properties.isWin then """D:\stand-data\projects\stand\.stand\docs\Memory__20261204.md"""
+      else "/stand-data/projects/stand/.stand/docs/Memory__20261204.md"
     assertEquals(
       CanvasTabProjectResolver.resolve(
         None,
-        Some("""D:\stand-data\projects\stand\.stand\docs\Memory__20261204.md"""),
+        Some(dataRootProjPath),
         None,
         None,
         projects,
@@ -200,17 +204,18 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
   }
 
   test("backfillTabsJson idempotently fills missing project and preserves explicit project") {
+    val dataRootUri = dataRoot.toString.replace('\\', '/')
     val raw = parser
       .parse(
-        """{
-          |  "v": 2,
-          |  "tabs": [
-          |    { "id": "projects", "title": "Projects", "type": "projects", "absPath": null },
-          |    { "id": "file:1", "title": "Memory.md", "type": "markdown", "absPath": "D:/stand-data/projects/stand/.stand/docs/Memory.md" },
-          |    { "id": "file:2", "title": "Explicit.md", "type": "markdown", "absPath": "D:/stand/stand/a.md", "project": "custom-proj" },
-          |    { "id": "file:3", "title": "Upload.md", "type": "markdown", "absPath": "D:/stand-data/uploads/sess-pscube-1/note.md" }
-          |  ]
-          |}""".stripMargin
+        s"""{
+           |  "v": 2,
+           |  "tabs": [
+           |    { "id": "projects", "title": "Projects", "type": "projects", "absPath": null },
+           |    { "id": "file:1", "title": "Memory.md", "type": "markdown", "absPath": "$dataRootUri/projects/stand/.stand/docs/Memory.md" },
+           |    { "id": "file:2", "title": "Explicit.md", "type": "markdown", "absPath": "D:/stand/stand/a.md", "project": "custom-proj" },
+           |    { "id": "file:3", "title": "Upload.md", "type": "markdown", "absPath": "D:/stand-data/uploads/sess-pscube-1/note.md" }
+           |  ]
+           |}""".stripMargin
       )
       .toOption
       .get

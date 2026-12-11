@@ -202,7 +202,8 @@ class PortalTunnelBrowserWsAuthSpec extends CatsEffectSuite:
           "/ws",
           clientHeaders,
           List("""{"type":"liveSessions"}"""),
-          expectedReplyCount = 1
+          expectedReplyCount = 1,
+          waitUntilFrames = _.exists(_.contains("liveSessionsResult"))
         )
       yield
         val hdrs = captured.asScala.toList

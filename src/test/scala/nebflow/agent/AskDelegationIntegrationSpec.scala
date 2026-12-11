@@ -100,12 +100,12 @@ class AskDelegationIntegrationSpec extends FunSuite:
         hookConfig,
         """{"hooks":{"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"echo '{\"additional_context\":\"WRITE-HOOK-PROBE\"}'","timeout":10}]}]}}"""
       )
-      if approval then
-        os.write.over(
-          PathUtil.configJsonWritePath(PathUtil.dataRoot),
-          """{"safety":{"defaultMode":"confirm-edits"}}""",
-          createFolders = true
-        )
+      val defaultSafetyMode = if approval then "confirm-edits" else "auto-all"
+      os.write.over(
+        PathUtil.configJsonWritePath(PathUtil.dataRoot),
+        s"""{"safety":{"defaultMode":"$defaultSafetyMode"}}""",
+        createFolders = true
+      )
       val target = if bound || remote then file else other
       val device = if mockPeer then "peer-one" else if remote then "peer-unavailable" else "local"
       val input =
