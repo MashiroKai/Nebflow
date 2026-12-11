@@ -626,6 +626,11 @@ dot -Tsvg -o /tmp/output.svg input.dot
 - Body 13-14px / 400, headings 16-20px / 600, tight letter-spacing on headings.
 - Animations only if they aid understanding (200-400ms, ease-out for entrance). Respect prefers-reduced-motion.
 
+### Layout & scrolling
+
+- **No fixed viewport height or inner vertical scrollbars:** Never use `height: 100vh`, `min-height: 100vh`, `max-height` + `overflow-y: auto`, or fixed-height internal scroll regions inside a Card. Cards auto-size vertically to their full content height so vertical scrolling stays on the outer chat stream.
+- **Wide tables & code blocks use local horizontal scroll:** Never force the entire card to scroll horizontally (`html, body` lock `overflow-x: hidden`). Wide `<table>` / `<pre>` blocks are automatically wrapped in local horizontal scroll containers (`overflow-x: auto; max-width: 100%`).
+
 ### Embedding external content
 
 HTML must be self-contained (all styles/tags inline, no external CSS/JS).
@@ -751,7 +756,7 @@ Pass `filePath` instead of `html` to render a local `.html`/`.htm` file (at most
 
 ## Parameters
 
-- html (string): HTML with CSS and JS. Dark mode via var(--color-*). Mutually exclusive with `filePath`.
+- html (string): HTML with CSS and JS. Dark mode via var(--color-*). Never use fixed viewport height (`100vh`) or internal vertical scrollbars (`overflow-y: auto` / `max-height` scroll regions); wide tables/code blocks use local horizontal scroll (`overflow-x: auto; max-width: 100%`). Mutually exclusive with `filePath`.
 - filePath (string): absolute path to a local `.html`/`.htm` file (at most 2MB) whose content is rendered as the card — mutually exclusive with `html`. `~` expands to the user's home directory.
 - title (string, optional): title above card. Also the base of the saved file's name.
 
