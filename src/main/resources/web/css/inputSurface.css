@@ -230,7 +230,7 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
    装配点 —— js/input/secondaryComposer.js 的「次级 LLM 输入框」模板（材质同样由
    JS 挂 `.nf-glass` 供），故取同一条外壳圆角。 */
 .ta-reply-input {
-  border-radius: var(--nf-field-shell-radius, var(--ds-radius-xl));
+  border-radius: var(--nf-field-shell-radius, var(--ds-radius-shell));
 }
 .ask-input {
   background: var(--nf-field-shell-bg);
@@ -240,7 +240,7 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
 /* 快速决策卡页悬浮控件带（作者令 2026-11-21 ①⑥）：同一装配点
    （js/input/secondaryComposer.js）的第二份实例 ⇒ 同一条外壳圆角。 */
 .ta-qd-answer-input {
-  border-radius: var(--nf-field-shell-radius, var(--ds-radius-xl));
+  border-radius: var(--nf-field-shell-radius, var(--ds-radius-shell));
 }
 /* raised 态（卡片内容滚出可视区后，JS 写 data-qd-raised="1"）：外壳抬一档影。
    造型值归本文件（I2 单一源）；选择器比 `.ta-qd-answer-input { box-shadow:none }` 高一档。 */

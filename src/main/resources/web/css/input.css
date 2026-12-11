@@ -2102,7 +2102,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 }
 
 /* 思考强度选择胶囊：复用 .mchain-chip + .composer-model 同款选择框样式、触控命中盒与交互态；
-   靠右排列并紧挨着模型选择胶囊（右侧紧凑芯片组），保持角弧外标准芯片圆角（< h/2，非硬胶囊）。 */
+   靠右排列并紧挨着模型选择胶囊（右侧紧凑芯片组），与同组胶囊统一使用标准全圆角胶囊弧度。 */
 .composer-chips .composer-think {
   margin-left: auto;
   margin-right: 0;
@@ -2126,16 +2126,14 @@ body.mobile-layer #input-bar.composer-has-chips {
   cursor: pointer;
 }
 
-/* ── 两枚胶囊的圆角：对称胶囊 + 同心和谐（唯一处）──────────────────────────
-   四角同取 --nf-conc-r-pill（= h / 2 = 11px），与外框 R_outer − inset（20 − 9 = 11px）
-   精确同心。选择器带 `.composer-chips` 前缀 ⇒ 特异性高于 `.mchain-chip`（sidebar.css），
-   不受加载顺序影响；`.mchain-chip` 族本身不动。 */
-.composer-chips .composer-status,
-.composer-chips .composer-model {
-  border-radius: var(--nf-conc-r-pill);
-}
-.composer-chips .composer-model.composer-think {
-  border-radius: var(--ds-radius-chip);
+/* ── 输入条四枚胶囊的圆角：统一全圆角胶囊 + 同心和谐（唯一处）──────────────
+   状态 / 权限 / 思考 / 模型四枚胶囊四角统一取 --nf-conc-r-pill（= h / 2 = 11px，
+   无外框上下文时回退 --ds-radius-pill），与外框 R_outer − inset（20 − 9 = 11px）
+   精确同心。特异性 (0,2,0) 高于 `.mchain-chip`（sidebar.css），不受加载顺序影响；
+   `.mchain-chip` 族本身不动。 */
+.mchain-chip.composer-status,
+.mchain-chip.composer-model {
+  border-radius: var(--nf-conc-r-pill, var(--ds-radius-pill));
 }
 /* 触控命中盒外扩（视觉不变；手机可点面 ≥36px 高）。 */
 .composer-model::after {

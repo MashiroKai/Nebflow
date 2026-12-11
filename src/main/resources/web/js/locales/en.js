@@ -2011,8 +2011,6 @@ export default {
   'composer.think.title': 'Thinking effort',
   'composer.think.chip': 'Think · {label}',
   'composer.safety.title': 'Permission level',
-  'composer.safety.follow': 'Follow default ({mode})',
-  'composer.safety.followBot': 'Follow Bot default ({mode})',
   'composer.safety.confirmEdits': 'Confirm edits',
   'composer.safety.autoEdits': 'Auto edits',
   'composer.safety.autoAll': 'Auto all',

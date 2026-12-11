@@ -531,19 +531,11 @@ function renderSafety() {
 
 function buildSafetyMenuRows(menuEl, snap) {
   menuEl.textContent = '';
-  const followKey = snap.botDefault ? 'composer.safety.followBot' : 'composer.safety.follow';
-  const followRow = menuRow({
-    ref: 'follow',
-    text: t(followKey, { mode: safetyLabel(snap.inherited) }),
-    current: snap.source !== 'override',
-  });
-  followRow.dataset.mode = '';
-  menuEl.appendChild(followRow);
   for (const mode of SAFETY_MODES) {
     const row = menuRow({
       ref: mode,
       text: safetyLabel(mode),
-      current: snap.source === 'override' && snap.mode === mode,
+      current: snap.mode === mode,
     });
     row.dataset.mode = mode;
     menuEl.appendChild(row);

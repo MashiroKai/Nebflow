@@ -1950,8 +1950,6 @@ export default {
   'composer.think.title': '思考强度',
   'composer.think.chip': '思考 · {label}',
   'composer.safety.title': '权限分级',
-  'composer.safety.follow': '跟随默认 ({mode})',
-  'composer.safety.followBot': '跟随 Bot 默认 ({mode})',
   'composer.safety.confirmEdits': '逐次确认',
   'composer.safety.autoEdits': '自动编辑',
   'composer.safety.autoAll': '全部放行',

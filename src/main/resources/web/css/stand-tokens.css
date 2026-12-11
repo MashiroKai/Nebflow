@@ -732,7 +732,7 @@ html[data-theme="light"] {
      焦点环是全站一种颜色，不再由输入面另立一套（原 --nf-field-ring / -w / -offset
      三槽删除，0 引用由 scripts/check-focus-ring.mjs F6 钉住）。 */
   /* 输入条外壳档（.ask-input 等「装着输入件的条」）：与 #input-bar 同族圆角 */
-  --nf-field-shell-radius: var(--ds-radius-xl);
+  --nf-field-shell-radius: var(--ds-radius-shell);
   --nf-field-shell-bg: var(--color-surface);
   /* 错误态边（同一种形态的状态档，不是第二套形态） */
   --nf-field-border-invalid: var(--color-error);

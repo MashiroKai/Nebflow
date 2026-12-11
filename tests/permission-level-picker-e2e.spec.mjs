@@ -221,12 +221,43 @@ try {
   const initialMode = await chip.getAttribute('data-mode');
   record('composer-safety-default', initialMode === 'confirm-edits', `mode=${initialMode}`);
 
-  // 2. Open composer shield dropdown & verify solid surface + switch to auto-all
+  // 2. Open composer shield dropdown & verify 3 items (no follow-default), solid surface, active highlight, & unified capsule radii
   await chip.click();
   const menu = page.locator('#composer-safety-menu');
   await menu.waitFor({ state: 'visible', timeout: 3000 });
+  const menuItems = await menu.locator('button[data-mode]').evaluateAll((els) =>
+    els.map((el) => ({ mode: el.getAttribute('data-mode'), selected: el.getAttribute('aria-selected') }))
+  );
+  record(
+    'composer-safety-menu-no-follow',
+    menuItems.length === 3 &&
+      menuItems.map((x) => x.mode).join(',') === 'confirm-edits,auto-edits,auto-all' &&
+      menuItems[0].selected === 'true',
+    JSON.stringify(menuItems)
+  );
   const menuBg = await menu.evaluate((el) => getComputedStyle(el).backgroundColor);
   record('composer-safety-menu-opaque', menuBg !== 'rgba(0, 0, 0, 0)' && menuBg !== 'transparent', `bg=${menuBg}`);
+
+  const desktopGeom = await page.evaluate(() => {
+    const bar = document.getElementById('input-bar');
+    const chips = ['composer-status-chip', 'composer-safety-chip', 'composer-think-chip', 'composer-model-chip']
+      .map((id) => document.getElementById(id))
+      .filter(Boolean)
+      .map((el) => {
+        const cs = getComputedStyle(el);
+        return { id: el.id, r: cs.borderTopLeftRadius, h: cs.height };
+      });
+    const m = document.getElementById('composer-safety-menu');
+    return {
+      barRadius: bar ? getComputedStyle(bar).borderTopLeftRadius : '',
+      menuRadius: m ? getComputedStyle(m).borderTopLeftRadius : '',
+      chips,
+    };
+  });
+  const desktopRadiiMatch =
+    desktopGeom.chips.length === 4 &&
+    desktopGeom.chips.every((c) => c.r === desktopGeom.chips[0].r && c.h === desktopGeom.chips[0].h);
+  record('desktop-composer-radius-unified', desktopRadiiMatch, JSON.stringify(desktopGeom));
 
   // Capture Desktop Dark screenshot with shield menu open
   await page.screenshot({ path: join(SHOTS, 'desktop-dark-composer-shield.png') });
@@ -270,7 +301,7 @@ try {
     const host = document.createElement('div');
     host.id = 'ask-e2e-host';
     host.className = 'ask-input';
-    host.style.cssText = 'position:fixed;left:24px;bottom:24px;width:460px;z-index:9999;background:var(--ds-surface);padding:12px;border-radius:16px;';
+    host.style.cssText = 'position:fixed;left:24px;bottom:24px;width:460px;z-index:9999;padding:12px;';
     document.body.appendChild(host);
     mod.mountAskComposerChips(host, () => 'ask-perm-e2e-1');
   });
@@ -279,6 +310,34 @@ try {
   await askChip.click();
   const askMenu = page.locator('.composer-safety-menu:visible').last();
   await askMenu.waitFor({ state: 'visible', timeout: 3000 });
+  const askMenuItems = await askMenu.locator('button[data-mode]').evaluateAll((els) =>
+    els.map((el) => ({ mode: el.getAttribute('data-mode'), selected: el.getAttribute('aria-selected') }))
+  );
+  record(
+    'ask-safety-menu-no-follow',
+    askMenuItems.length === 3 && askMenuItems.map((x) => x.mode).join(',') === 'confirm-edits,auto-edits,auto-all',
+    JSON.stringify(askMenuItems)
+  );
+  const askGeom = await page.evaluate(() => {
+    const mainBar = document.getElementById('input-bar');
+    const askBar = document.getElementById('ask-e2e-host');
+    const chips = [...document.querySelectorAll('#ask-e2e-host .ask-composer-chips .mchain-chip')].map((el) => {
+      const cs = getComputedStyle(el);
+      return { cls: el.className, r: cs.borderTopLeftRadius, h: cs.height };
+    });
+    return {
+      mainBarRadius: mainBar ? getComputedStyle(mainBar).borderTopLeftRadius : '',
+      askBarRadius: askBar ? getComputedStyle(askBar).borderTopLeftRadius : '',
+      chips,
+    };
+  });
+  record(
+    'ask-composer-radius-unified',
+    askGeom.mainBarRadius === askGeom.askBarRadius &&
+      askGeom.chips.length === 3 &&
+      askGeom.chips.every((c) => c.r === askGeom.chips[0].r && c.h === askGeom.chips[0].h),
+    JSON.stringify(askGeom)
+  );
   await page.screenshot({ path: join(SHOTS, 'desktop-light-ask-shield.png') });
   await askMenu.locator('button[data-mode="confirm-edits"]').click();
   await page.waitForTimeout(150);
@@ -314,6 +373,19 @@ try {
   record('mobile-no-overflow', !overflow, `overflow=${overflow}`);
   await mChip.click();
   await mPage.locator('#composer-safety-menu').waitFor({ state: 'visible', timeout: 3000 });
+  const mItems = await mPage.locator('#composer-safety-menu button[data-mode]').count();
+  const mGeom = await mPage.evaluate(() => {
+    const chips = ['composer-status-chip', 'composer-safety-chip', 'composer-think-chip', 'composer-model-chip']
+      .map((id) => document.getElementById(id))
+      .filter(Boolean)
+      .map((el) => ({ id: el.id, r: getComputedStyle(el).borderTopLeftRadius, h: getComputedStyle(el).height }));
+    return chips;
+  });
+  record(
+    'mobile-composer-no-follow-and-radius',
+    mItems === 3 && mGeom.length === 4 && mGeom.every((c) => c.r === mGeom[0].r && c.h === mGeom[0].h),
+    JSON.stringify({ mItems, mGeom })
+  );
   await mPage.screenshot({ path: join(SHOTS, 'mobile-dark-composer-shield.png') });
   await mobile.close();
 } finally {
