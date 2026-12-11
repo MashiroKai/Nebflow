@@ -47,17 +47,34 @@ test('Desktop 1280x800 light & dark: sidebar narrowed to 208px default and 164px
         const sb = document.getElementById('sidebar');
         const ab = document.getElementById('activity-bar');
         const sbp = document.getElementById('sidebar-panel');
+        const expTitle = document.getElementById('panel-title-explorer');
+        const expHeader = expTitle?.closest('.explorer-header');
+        const panelTitles = [...document.querySelectorAll('#sidebar-panel .panel-title')].map((el) => ({
+          text: el.textContent?.trim() || '',
+          scrollW: el.scrollWidth,
+          clientW: el.clientWidth,
+        }));
         return {
           sidebarW: Math.round(sb.getBoundingClientRect().width),
           activityBarW: Math.round(ab.getBoundingClientRect().width),
           sidebarPanelW: Math.round(sbp.getBoundingClientRect().width),
           overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          explorerTitleText: expTitle?.textContent?.trim() || '',
+          explorerTitleScrollW: expTitle ? expTitle.scrollWidth : 0,
+          explorerTitleClientW: expTitle ? expTitle.clientWidth : 0,
+          explorerHeaderOverflow: expHeader ? expHeader.scrollWidth - expHeader.clientWidth : 0,
+          panelTitles,
         };
       });
 
       expect(geom.sidebarW).toBe(208);
       expect(geom.activityBarW).toBe(48);
       expect(geom.overflowX).toBeLessThanOrEqual(0);
+      expect(geom.explorerTitleScrollW).toBeLessThanOrEqual(geom.explorerTitleClientW);
+      expect(geom.explorerHeaderOverflow).toBeLessThanOrEqual(0);
+      for (const pt of geom.panelTitles) {
+        expect(pt.scrollW).toBeLessThanOrEqual(pt.clientW);
+      }
 
       await s.page.screenshot({
         path: join(EVIDENCE_DIR, `desktop-${dark ? 'dark' : 'light'}-1280x800.png`),

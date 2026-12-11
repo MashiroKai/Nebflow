@@ -338,10 +338,11 @@
   position: relative;
 }
 .explorer-header {
-  padding: var(--ds-space-block-y) 14px var(--ds-space-1);
+  padding: var(--ds-space-block-y) 10px var(--ds-space-1);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--ds-space-1);
   flex-shrink: 0;
 }
 .explorer-title {
@@ -350,13 +351,10 @@
   color: var(--color-frame-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  /* picker-device-switch 批：头部新增常驻设备 chip 后空间收紧——标题收窄省略
-     （禁换行撑高头部），把余量让给 chip + 动作排。 */
-  flex: 0 1 auto;
-  min-width: 0;
+  /* picker-device-switch 批：头部新增常驻设备 chip 后空间收紧——标题保持不折行，
+     窄侧栏下优先保证「文件」等短标题完整显示，长设备名由 .dev-nm 省略让位。 */
+  flex: 0 0 auto;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .explorer-folder-btn,
 .explorer-action-btn {
@@ -382,6 +380,21 @@
 
 .explorer-actions {
   flex: 0 0 auto; /* picker-device-switch 批：常驻 chip 入列后动作排不得被压缩 */
+}
+.explorer-header .explorer-actions.ui-pill-group--compact {
+  height: 26px;
+  padding: 2px;
+  gap: 1px;
+}
+.explorer-header .explorer-actions.ui-pill-group--compact > .ui-pill-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+.explorer-header .explorer-actions.ui-pill-group--compact > .ui-pill-btn > svg {
+  width: 13px;
+  height: 13px;
 }
 
 
@@ -834,9 +847,13 @@
 .explorer-dev-anchor {
   position: relative;
   display: inline-flex;
-  margin-left: var(--ds-space-2);
+  margin-left: var(--ds-space-1);
   min-width: 0;
   flex: 0 1 auto; /* 窄栏里与标题分余量，不让动作排出排 */
+}
+.explorer-header .dev-chip {
+  padding: var(--ds-space-half) var(--ds-space-1h);
+  gap: 3px;
 }
 .explorer-dev-anchor .dev-chip {
   margin-left: 0;
