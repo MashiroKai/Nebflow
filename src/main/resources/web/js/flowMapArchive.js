@@ -1034,7 +1034,7 @@ function renderDetail(/** @type {LayerCtx} */ ctx, /** @type {ChainMember} */ n)
   const blockedPanel = fb ? `
     <div class="flow-blocked-panel">
       <div class="flow-blocked-head">
-        <span class="flow-blocked-badge">${FLAG_SVG}${esc(t('flowmap.blockedTitle'))}</span>
+        <span class="flow-blocked-badge">${FLAG_SVG}${esc(t('flowmap.blocked'))}</span>
         ${fb.category ? `<span class="flow-blocked-category">${esc(String(fb.category))}</span>` : ''}
         <span class="flow-blocked-count">${esc(t('flowmap.blockedRounds', { n: String(Number(n.blockCount) || 0) }))}</span>
       </div>

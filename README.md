@@ -25,7 +25,7 @@ Stand (formerly Nebflow) runs on your own machine: a single self-contained JAR s
 
 ### One entry, every agent — task dispatch on a live Flow Map
 
-Describe the goal once. A project dispatcher decomposes it into a DAG of nodes, runs each node in its own isolated git worktree, streams results back along the edges, and merges the finished chain — all of it visible live on the Flow Map.
+Describe the goal once. Stand decomposes it via `Delegate` into a DAG of Flow Map nodes, runs each node in its own isolated git worktree, streams results back along the edges, and merges the finished chain — all of it visible live on the Flow Map.
 
 <p align="center">
   <img src="docs/assets/readme/flow-map-demo.gif" alt="Task dispatch on the Stand Flow Map" width="800">
@@ -157,7 +157,7 @@ Full documentation lives at [mystand.space](https://mystand.space).
 
 ## Architecture
 
-Stand is written in **Scala 3** on **self-developed actors** (message passing and state management), with **Apache Pekko Typed** providing managed one-shot timers and native Flow result-bridge lifecycles, and **http4s / cats-effect** (HTTP, WebSocket, and side-effect orchestration), with a deliberate boundary keeping the two layers apart. Work is organized as **Projects → Nodes**: a dispatcher turns a task into a Flow Map DAG, executes each node in an isolated worktree, and collects results along the out-edges for merge. Everything ships as a single self-contained JAR you host yourself — the web UI is served from embedded resources, with no separate frontend build step.
+Stand is written in **Scala 3** on **self-developed actors** (message passing and state management), with **Apache Pekko Typed** providing managed one-shot timers and native Flow result-bridge lifecycles, and **http4s / cats-effect** (HTTP, WebSocket, and side-effect orchestration), with a deliberate boundary keeping the two layers apart. Work is organized as **Projects → Nodes**: `Delegate` turns a task into a Flow Map DAG, executes each node in an isolated worktree, and collects results along the out-edges for merge. Everything ships as a single self-contained JAR you host yourself — the web UI is served from embedded resources, with no separate frontend build step.
 
 ## Development & Contributions
 

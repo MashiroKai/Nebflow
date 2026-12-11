@@ -4,9 +4,9 @@ import nebflow.prompts.PromptCatalog
 import nebflow.shared.PathUtil
 
 /**
- * BuiltinAgents —— 四个收敛 agent 的**代码级唯一定义源**（builtin-def batch
- * 2026-10-03 作者令①：「全部的四个 agent：Nebula、dispatcher、general、kernel，
- * 都走代码硬编码，不扫盘，唯一标准源就是代码，插件面板只能做只读查看」）。
+ * BuiltinAgents —— 四个收敛 agent（Nebula、nebflow、subagent、subagent-worker）的
+ * **代码级唯一定义源**（builtin-def batch 2026-10-03；`project-dispatcher` 已在
+ * Batch 1/2 全面退役删除，不再走代码定义，也不再从磁盘加载）。
  *
  * 本对象取代旧的「磁盘定义 + 种子镜像」三层来源：
  *  - 定义面（name / description / system prompt / identity / category）= 本文件
@@ -32,11 +32,21 @@ object BuiltinAgents:
    *
    * builtin-merge 批（2026-10-03）：kernel + general 合并为执行 agent
    * `nebflow`（kernel 基础工具 + Subagent + Workflow 三面）；+`subagent`
-   * （只读侦察子面，SubagentTool 的 spawn 目标，Explore 同型）。`general`
-   * 与 `kernel` 退役（磁盘死信名沿用既有读侧跳过）。`project-dispatcher`
-   * 过渡保留——随 flow 引擎退役批一并删除。
+   * （只读侦察子面，SubagentTool 的 spawn 目标，Explore 同型）及
+   * `subagent-worker`（可写执行子面）。`general` 与 `kernel` 退役（读侧解析
+   * 兜底到 `nebflow`）；`project-dispatcher` 已彻底退役移除（见
+   * [[RetiredRemovedNames]]，读侧直接拦截为 None，禁止磁盘回落）。
    */
   val Names: Set[String] = Set("Nebula", "nebflow", "subagent", "subagent-worker")
+
+  /**
+   * 已彻底退役且不再允许磁盘回落加载的 agent 名单（Batch 2 清理）：
+   * 即使数据目录 `agents/project-dispatcher/` 仍残留旧 `agent.json`/`system.md`，
+   * [[EntityLoader]] 也必须直接返回 None，绝不加载或 spawn。
+   */
+  val RetiredRemovedNames: Set[String] = Set("project-dispatcher")
+
+  def isRetiredRemoved(name: String): Boolean = RetiredRemovedNames.contains(name)
 
   val PanelHiddenNames: Set[String] = Set.empty
 

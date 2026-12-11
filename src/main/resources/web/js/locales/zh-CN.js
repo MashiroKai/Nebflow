@@ -215,7 +215,6 @@ export default {
   'flowmap.noResultDetail': '该节点尚未产生结果（运行中/等待/悬空）。',
   // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
   'flowmap.blocked': '已阻断',
-  'flowmap.blockedTitle': '已阻断 — 待分发器处置',
   'flowmap.blockedRounds': '已被阻断 {n} 轮',
   'flowmap.blockedCategory': '原因分类',
   'flowmap.blockedDetail': '说明',
@@ -1366,8 +1365,6 @@ export default {
   'settings.secretsCount': '{n} 个密钥',
   'settings.secretsNone': '尚无密钥',
   'settings.addProvider': '+ 添加服务商',
-  // fallback 废除批（2026-11-06 20:36）：按会话类别单模型配置。
-  'settings.modelChainHint': '在输入框输入 /model 命令，按会话类别（Bot/kernel/dispatcher/node/subagent）配置各自的单个模型。',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1459,7 +1456,6 @@ export default {
   'model.loadFailedHint': '未登录或引擎不可达——登录（见顶部横幅）后点「重试」重新拉取。',
   'model.retry': '重试',
   'model.roleNebula': '{agent}',
-  'model.roleDispatcher': '任务分发器',
   'model.roleExecutor': '执行 agent',
   // P1-2 批登记项（2026-10-03）：以下两键对应已退役的 kernel/general 角色名，
   // 面板角色表收敛后**零消费点**；字典条目本身是显示面（不进 LLM 上下文），
@@ -3259,7 +3255,7 @@ export default {
   // === 插件页（2026-09-13 无审批批：在位即信任；2026-09-14 面板收敛批：
   //     封禁/解封 UI 全量退场 + 派发开关改「任务分发器可见性」并移到卡片右上，en/zh 成对） ===
   'plugins.list': '插件',
-  'plugins.listHint': '统一插件系统：技能与 MCP 以插件为单位。装好即可用。本开关只影响任务分发器对未来节点的派发（已在跑的节点保持其许可）；停用某个插件走 API / CLI（面板不提供封禁入口）',
+  'plugins.listHint': '统一插件系统：技能与 MCP 以插件为单位。装好即可用。本开关只影响未来任务派发（已在跑的节点保持其许可）；停用某个插件走 API / CLI（面板不提供封禁入口）',
   'plugins.empty': '暂无插件',
   'plugins.stateBlocked': '已封禁',
   'plugins.typeBot': 'Bot 型',
@@ -3276,8 +3272,8 @@ export default {
   'plugins.projectScopeClear': '恢复通用',
   'plugins.projectScopeSaved': '已更新「{name}」归属项目',
   'plugins.projectScopeFailed': '保存归属项目失败',
-  'plugins.blockedHint': '已封禁——该插件不进分发器目录、不会被派发；解封走 API / CLI（面板不提供入口）。',
-  'plugins.dispatchLabel': '任务分发器可见性',
+  'plugins.blockedHint': '已封禁——该插件不进派发目录、不会被分配；解封走 API / CLI（面板不提供入口）。',
+  'plugins.dispatchLabel': '派发可见性',
   'plugins.dispatchOnTitle': '派发许可已开启——可派给新节点。点击后只挡未来派发；已在跑的节点保持其许可',
   'plugins.dispatchOffTitle': '派发许可已关闭——不会再派给新节点。点击恢复派发',
   'plugins.dispatchBlockedBlocked': '已封禁——本开关不会生效；解封走 API / CLI（面板已无入口）',
@@ -3494,8 +3490,6 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  'content.agent.project-dispatcher.name': 'project-dispatcher',
-  'content.agent.project-dispatcher.desc': '项目任务分发器——负责把一批工作拆成若干可执行的节点、安排它们之间的先后与依赖，并在节点完成后汇总结果。',
   // P1-2 批登记项（2026-10-03）：下面两对键对应已退役的 general/kernel 名。
   // 本文件是**显示面字典**（contentI18n.js 自陈 DISPLAY-ONLY：服务端信号值原样
   // 保留，仅在客户端渲染点按 locale 取串），零进 LLM 上下文；且 builtin-merge 批

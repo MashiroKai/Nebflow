@@ -12,7 +12,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| [`BootDispatcherWake.scala`](BootDispatcherWake.scala) | BootDispatcherWake —— 宿主启动「自动重入」腿（方案件选项 A 档 A1「控制面唤醒腿」）。 设计正本（只读引用）： |
+| [`BootDispatcherWake.scala`](BootDispatcherWake.scala) | BootDispatcherWake —— 宿主启动「自动重入」腿（Batch 2 已默认彻底禁用，`BootDispatcherWakeEnabled=false`）。 |
 | [`BootWakeInventory.scala`](BootWakeInventory.scala) | BootWakeInventory —— 宿主启动自动重入的「落盘事实清单」构建器（选项 A 档的输入面， 采用方案件 B 档格式）。 |
 | [`ChainLedger.scala`](ChainLedger.scala) | ChainLedger —— **链号台账**（chainmodel 批二：链号台账 + 链号不变 + 退出机制三轴）。 设计正本（只读引用）：`~/.nebflow/docs/Nebflow/20260919_1218 |
 | [`ChainLedgerStore.scala`](ChainLedgerStore.scala) | ChainLedgerStore —— **链号台账的持久面与拍点**（chainmodel 批二）。 判据/算法全部在 [[ChainLedger]]（纯函数，可单测）；本类只负责三件事： |
@@ -20,7 +20,7 @@
 | [`CompletionGate.scala`](CompletionGate.scala) | 产物完整性闸门（worktree 审计 20260905 机制建议落地）——节点 completed 出口的 worktree 三合法态校验，堵「节点自报 completed 但产物滞留（沙箱 EPERM 未 commi |
 | [`DelegateFlowHosts.scala`](DelegateFlowHosts.scala) | DelegateFlowHosts —— **delegate 作用域宿主注册表与生命周期**（N1 刀1 · 设计 v3 §6/A3： 「NodeEngine 宿主从 ProjectActor 挂载链抽出 delega |
 | [`DeviceProjectMount.scala`](DeviceProjectMount.scala) | 设备项目挂载编排（跨设备项目挂载批 2026-10-25）。 语义（作者令：项目挂载到 Windows 设备验证跨设备项目功能）：项目 workspace 本体在 |
-| [`DispatchNotify.scala`](DispatchNotify.scala) | dispatch-notify —— 节点终态结果回流任务分发器的单一通知通道。 目标语义：显式开启 notifyDispatcher 标志的节点 |
+| [`DispatchNotify.scala`](DispatchNotify.scala) | dispatch-notify —— 节点终态结果通知通道（Delegate 作用域投递至创建者 delegate；项目级改投根会话 / Bot，不再触发已退役的 `project-dispatcher`）。 |
 | [`DocIndexConsumer.scala`](DocIndexConsumer.scala) | 文档索引维护消费者（P3 引擎侧归档联动批 2026-09-10，spec `20260910_process-doc-chain-attribution-spec.md` §6.2/§6.3/§9.2 项 9）。 |
 | [`FeedbackRouter.scala`](FeedbackRouter.scala) | Retry-cap escalation router (P2 retry budget, spec §2.3 gate G12): when a failed node has exhausted its automatic bounce-back retries, a single escalation notice |
 | [`FileChangeReport.scala`](FileChangeReport.scala) | Per-node file-change report: the durable artifact behind the frontend diff view for completed nodes. |
@@ -50,7 +50,7 @@
 | [`ProjectUnmount.scala`](ProjectUnmount.scala) | Project unmount 三步序（N2 project-tool 批 2026-10-06 · S17「先停任务、文件保留」+ ⑩A 软硬分档：unmount＝硬卸载、语义严于 archive）。 |
 | [`ShutdownState.scala`](ShutdownState.scala) | 优雅关机「排水中」标志（中断恢复语义批 2026-09-13，spec interrupt-recovery-semantics 规格件（内部留档） §2.3）。 |
 | [`TaskBoardHistory.scala`](TaskBoardHistory.scala) | TaskBoardHistory —— 任务板变更史（TaskBoard 升级批，2026-09-11）。 定位：TaskBoard 的「变更史」数据面——append-only JSONL，**per-workspac |
-| [`TaskBoardRenderer.scala`](TaskBoardRenderer.scala) | TaskBoardRenderer —— 任务板渲染单点（TaskBoard 设计规格 §3a/§3b，2026-09-08）。 两消费者共用：分发器注入块（renderDispatcher）与节点注入块（renderN |
+| [`TaskBoardRenderer.scala`](TaskBoardRenderer.scala) | TaskBoardRenderer —— 任务板渲染单点（TaskBoard 设计规格 §3a/§3b，2026-09-08；供节点注入块与历史渲染使用）。 |
 | [`TaskBoardStore.scala`](TaskBoardStore.scala) | TaskBoardStore —— 项目任务板存储（TaskBoard 设计规格 §1f/§1g/§2，2026-09-08， 规格稿 project-task-board 规格件（内部留档））。批 1 纯引擎层：sto |
 | [`TaskLedgerHistory.scala`](TaskLedgerHistory.scala) | TaskLedgerHistory -- the change history of the unified ledger (taskunify batch, 2026-09-24). |
 | [`TaskLedgerRenderer.scala`](TaskLedgerRenderer.scala) | TaskLedgerRenderer -- the single rendering point of the unified ledger (taskunify batch, 2026-09-24). |

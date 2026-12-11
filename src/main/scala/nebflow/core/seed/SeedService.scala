@@ -24,10 +24,10 @@ import scala.jdk.CollectionConverters.*
  * （`unmanagedResources` 已含 VERSION/brand.conf 先例，resources 无排除），无需
  * 改安装脚本。
  *
- * 种子面（builtin-def 批 2026-10-03 作者令①起 = **仅插件 + 项目**；四个收敛
- * agent（Nebula / project-dispatcher / general / kernel）已整体转为**代码定义**
+ * 种子面（builtin-def 批 2026-10-03 起 = **仅插件 + 项目**；四个收敛
+ * agent（Nebula / nebflow / subagent / subagent-worker）已整体转为**代码定义**
  * ——`nebflow.core.entity.BuiltinAgents` 单点，磁盘 agent.json/system.md 对这四名
- * 是死信，seed/agents/ 资源树与 `agents:` manifest 条目同批退役）：
+ * 是死信，`project-dispatcher` 已在 Batch 1/2 退役移除；seed/agents/ 资源树与 `agents:` manifest 条目同批退役）：
  *  - 系统插件：收缩后默认集（visual-report / slideblocks，c7501470），
  *    预装 + trusted（复用 PluginRegistry.approve）
  *  - 默认通用项目：id=general，workspace=`<root>/projects/general`，启动前挂载

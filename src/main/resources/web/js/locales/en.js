@@ -229,7 +229,6 @@ export default {
   'flowmap.noResultDetail': 'This node has no result yet (running / waiting / dangling).',
   // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
   'flowmap.blocked': 'blocked',
-  'flowmap.blockedTitle': 'Blocked — waiting for dispatcher adjustment',
   'flowmap.blockedRounds': 'Blocked ×{n}',
   'flowmap.blockedCategory': 'Category',
   'flowmap.blockedDetail': 'Detail',
@@ -1419,8 +1418,6 @@ export default {
   'settings.secretsCount': '{n} secrets',
   'settings.secretsNone': 'No secrets yet',
   'settings.addProvider': '+ Add Provider',
-  // fallback-abolition batch (2026-11-06 20:36): one model per session class.
-  'settings.modelChainHint': 'Type the /model command to configure one model per session class (Bot / kernel / dispatcher / node / subagent).',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1503,7 +1500,6 @@ export default {
   'model.loadFailedHint': 'Not signed in, or the engine is unreachable — sign in (see the top banner), then retry.',
   'model.retry': 'Retry',
   'model.roleNebula': '{agent}',
-  'model.roleDispatcher': 'Project dispatcher',
   'model.roleExecutor': 'Executor agent',
   // P1-2 batch registration (2026-10-03): the two keys below name the retired
   // kernel/general roles and have ZERO consumers since the panel role table
@@ -3350,7 +3346,7 @@ export default {
   //     batch: block/unblock UI fully retired + dispatch switch renamed «Dispatcher visibility»
   //     and moved to the card's top-right, en/zh paired) ===
   'plugins.list': 'Plugins',
-  'plugins.listHint': 'Unified plugin system: skills and MCP enable per plugin. Installed plugins are ready to use. This switch only affects what the dispatcher sees for FUTURE dispatches (nodes already running keep their grant); stopping a plugin goes through the API / CLI (the panel offers no block entry)',
+  'plugins.listHint': 'Unified plugin system: skills and MCP enable per plugin. Installed plugins are ready to use. This switch only affects FUTURE task dispatches (nodes already running keep their grant); stopping a plugin goes through the API / CLI (the panel offers no block entry)',
   'plugins.empty': 'No plugins',
   'plugins.stateBlocked': 'Blocked',
   'plugins.typeBot': 'Bot',
@@ -3367,8 +3363,8 @@ export default {
   'plugins.projectScopeClear': 'Clear (General)',
   'plugins.projectScopeSaved': 'Updated projects for "{name}"',
   'plugins.projectScopeFailed': 'Failed to save project scope',
-  'plugins.blockedHint': 'Blocked — this plugin is out of the dispatcher catalog and will not be dispatched. Unblocking goes through the API / CLI (no panel entry).',
-  'plugins.dispatchLabel': 'Dispatcher visibility',
+  'plugins.blockedHint': 'Blocked — this plugin is excluded from dispatch and will not be assigned. Unblocking goes through the API / CLI (no panel entry).',
+  'plugins.dispatchLabel': 'Dispatch visibility',
   'plugins.dispatchOnTitle': 'Dispatch permission ON — this plugin may be assigned to NEW nodes. Click to stop future dispatches; nodes already running keep their grant',
   'plugins.dispatchOffTitle': 'Dispatch permission OFF — this plugin is not assigned to new nodes. Click to allow future dispatches again',
   'plugins.dispatchBlockedBlocked': 'Blocked — this switch cannot take effect; unblock via the API / CLI (the panel has no entry for this)',
@@ -3587,8 +3583,6 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  'content.agent.project-dispatcher.name': 'project-dispatcher',
-  'content.agent.project-dispatcher.desc': 'Project task dispatcher — splits a batch of work into several executable nodes, arranges their order and dependencies, and gathers the results once the nodes are done.',
   // P1-2 batch registration (2026-10-03): the two pairs below name the retired
   // general/kernel agents. This file is a DISPLAY-ONLY dictionary (contentI18n.js
   // states so: the server keeps sending its original signal values and the client

@@ -12,7 +12,7 @@ import nebflow.shared.{AskItem, NebflowLogger, PathUtil}
 import scala.util.Try
 
 /**
- * Node 工具集（#28 阶段 0，方案 §2.2 —— 任务分发器用）。
+ * Node 工具集（#28 阶段 0，方案 §2.2 —— Flow Map 节点拓扑与执行编排）。
  *
  * 全部走工具、0 文件写入（验收①）：拓扑变更经 FlowMapStore 单事务原子更新；
  * 校验（agent 存在性 / 引用存在 / 环检测 / 1 对多 / 状态守卫 / loop detect）

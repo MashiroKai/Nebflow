@@ -1479,24 +1479,18 @@ object DispatchNotify:
     DeliveryTarget(ProjectDispatcherLabel, text => trigger(text).as(true))
 
   /**
-   * 默认触发通道：ProjectRuntimeRegistry → ProjectActor.TriggerDispatcher
-   * （与 `Mail(address="project:<名>")` 同链路；rootSessionId 用挂载根——系统发起，
-   * 与 AskAnswerReentry 同规）。best-effort：未挂载/无 actor 只 WARN。
+   * 默认触发通道（Batch 2 退役 project-dispatcher 后改投根会话 / Bot 面）：
+   * 不再发送 `ProjectCommand.TriggerDispatcher`，而是通过 `rt.engine.enqueueRootNotify`
+   * 将通知送达根会话（Nebula / Bot）；未挂载时只 WARN。
    */
   def defaultTrigger(projectName: String, rootSessionId: String): String => IO[Unit] = text =>
     ProjectRuntimeRegistry.get(projectName).flatMap {
       case Some(rt) =>
-        rt.actorRef match
-          case Some(ref) =>
-            (ref ! ProjectActor.ProjectCommand.TriggerDispatcher(text, rootSessionId, ProjectActor.SourceDispatch)).void
-          case None =>
-            NebflowLogger
-              .forName("nebflow.project.dispatch-notify")
-              .warn(s"Project '$projectName' has no actorRef — dispatch-notify skipped")
+        rt.engine.enqueueRootNotify(text, projectName, NoticeEventType)
       case None =>
         NebflowLogger
           .forName("nebflow.project.dispatch-notify")
-          .warn(s"Project '$projectName' not mounted — dispatch-notify skipped")
+          .warn(s"Project '$projectName' not mounted — root-notify skipped")
     }
 
   /**
@@ -1539,7 +1533,7 @@ object DispatchNotify:
       projectName,
       escalate,
       emitUpdated,
-      triggerOverride.getOrElse(defaultTrigger(projectName, rootSessionId)),
+      triggerOverride.getOrElse((text: String) => escalate(text, projectName)),
       budgetMax,
       windowMs = if triggerOverride.isDefined then 0L else windowMs,
       // 生产激活位：装配点（NodeEngine）不在接线解禁面 ⇒ 此处自开共享句柄

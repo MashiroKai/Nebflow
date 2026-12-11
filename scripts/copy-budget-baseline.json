@@ -208,16 +208,6 @@
       "text": "Delegate 任务由下方默认执行器执行。检测扫描 PATH 与常用安装前缀；外部 CLI 以 headless 模式在项目目录内运行。"
     },
     {
-      "key": "src/main/resources/web/js/locales/zh-CN.js::settings.modelChainHint::zh",
-      "file": "src/main/resources/web/js/locales/zh-CN.js",
-      "localeKey": "settings.modelChainHint",
-      "lang": "zh",
-      "tier": "L1 就地 hint",
-      "measured": 72,
-      "cap": 40,
-      "text": "在输入框输入 /model 命令，按会话类别（主agent/kernel/dispatcher/node/subagent）配置各自的单个模型。"
-    },
-    {
       "key": "src/main/resources/web/js/locales/zh-CN.js::askUser.secretHint::zh",
       "file": "src/main/resources/web/js/locales/zh-CN.js",
       "localeKey": "askUser.secretHint",

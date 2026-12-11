@@ -341,15 +341,16 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
   // ── ①：显式开启节点完成 → 分发器触发 + 通知文本含节点名/终态/原因码 + 结果可达 ──
 
   test(
-    "① notify-enabled node completion triggers dispatcher session (name/terminal/reason code in task text; result persisted + read hint)"
+    "① notify-enabled node completion routes to root session (name/terminal/reason code in text; result persisted + read hint; zero dispatcher session)"
   ) {
     val ws = tempRoot / "ws-notify-hit"
     os.makeDir.all(ws)
     val system = ActorSystem(s"ntf-hit-${scala.util.Random.nextInt(100000)}")
-    val llm = FuncLlm(text => if text.contains("任务分发器") then IO.pure("ok") else IO.pure("ok-final-result"))
+    val llm = FuncLlm(_ => IO.pure("ok-final-result"))
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       rt <- mountReal("ntf-hit", ws, system, res)
+      nebula <- registerNebulaCapture(res, system)
       ctx = mkCtx(res, system, ws.toString)
       _ <- nodeEdit(
         nodeInput(
@@ -363,20 +364,19 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
         ctx
       )
       _ <- waitStatus(rt, "notify-one", Set(NodeLifecycle.Completed))
-      // 分发器 spawn prompt 捕获（通知文本经 newTaskPrompt 注入）
-      _ <- waitUntil(20.seconds)(llm.inputs.get.map(_.exists(_.contains("[dispatch-notify]"))))
-      prompts <- llm.inputs.get
+      _ <- waitUntil(20.seconds)(nebula.get.map(_.exists((t, _) => t.contains("[dispatch-notify]"))))
+      deliveries <- nebula.get
+      reg <- res.agentRegistry.get
       nodeId <- idOf(rt, "notify-one")
       node <- rt.store.snapshot.map(_.nodes(nodeId))
       audit <- readAuditTypes(ws)
       resultFile = ws / ".nebflow" / "results" / s"$nodeId.md"
-      // 结果文件由 completedNode 的 mutate→persistState→writeResultFiles 同步写；防御性
-      // 确定性等待，避免瞬时读到未落盘文件抛错
       _ <- waitUntil(20.seconds)(IO.delay(os.exists(resultFile)))
       resultText <- IO.blocking(os.read(resultFile))
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
-      val prompt = prompts.find(_.contains("[dispatch-notify]")).getOrElse(fail("notify prompt must be captured"))
+      val prompt = deliveries.map(_._1).find(_.contains("[dispatch-notify]")).getOrElse(fail("notify prompt must be captured"))
+      assert(!reg.keys.exists(_.startsWith("dispatcher-")), "zero dispatcher session spawned")
       assert(prompt.contains("notify-one") && prompt.contains(nodeId), s"prompt must carry node name+id")
       assert(prompt.contains("reason=completion"), s"prompt must carry reason code")
       assert(prompt.contains("completed"), s"prompt must carry terminal state")
@@ -928,37 +928,34 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
   // ── ⑬-⑮：failed 集成（真实引擎 zombie 收敛 → deliverFailed 尾部挂接）────
 
   test(
-    "⑬ failed (out=Nebula) double delivery: Nebula gets eventType=failed AND dispatcher triggered; notify text/audit/marker asserts"
+    "⑬ failed (out=Nebula) double delivery: Nebula gets eventType=failed AND root dispatch-notify; zero dispatcher session"
   ) {
     val ws = tempRoot / "ws-fail-nebula"
     os.makeDir.all(ws)
     val system = ActorSystem(s"ntf-fn-${scala.util.Random.nextInt(100000)}")
-    val llm = FuncLlm(text => if text.contains("任务分发器") then IO.pure("ok") else IO.pure("x"))
+    val llm = FuncLlm(_ => IO.pure("x"))
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       rt <- mountReal("ntf-fn", ws, system, res)
       nebula <- registerNebulaCapture(res, system)
-      // 显式双通报边（`OutEdge.root` = {pass,failed}/result，与迁移后的 "(pass,failed)Nebula"
-      // 字面同落边形态）——⑬ 断言的正是 **failed 腿** 投递（:717），故绝不可写成 bare
-      // "Nebula"（批 A 后 = 出口标记 {pass}/signal ⇒ 零投递 ⇒ 该断言恒不可满足）。
       _ <- seedZombie(rt, "n-fn1", "fail-nebula", "dead task", List(OutEdge.root))
-      _ <- convergeFailedDeadSession(rt, "n-fn1") // #19 后：boot-recovery (c) 类驱动 failed
-      // out=Nebula 投递（eventType=failed）零回归
+      _ <- convergeFailedDeadSession(rt, "n-fn1")
       _ <- waitUntil(20.seconds)(
         nebula.get.map(_.exists((t, ev) => t.contains("[Node 'fail-nebula' failed]") && ev.contains("failed")))
       )
-      // 分发器触发（spawn prompt 捕获）
       _ <- waitUntil(20.seconds)(
-        llm.inputs.get.map(_.exists(p => p.contains("[dispatch-notify]") && p.contains("fail-nebula")))
+        nebula.get.map(_.exists((t, _) => t.contains("[dispatch-notify]") && t.contains("fail-nebula")))
       )
-      prompts <- llm.inputs.get
+      reg <- res.agentRegistry.get
       nodeId <- idOf(rt, "fail-nebula")
       node <- rt.store.snapshot.map(_.nodes(nodeId))
       audit <- readAuditTypes(ws)
       deliveries <- nebula.get
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
-      val prompt = prompts
+      assert(!reg.keys.exists(_.startsWith("dispatcher-")), "zero dispatcher session spawned")
+      val prompt = deliveries
+        .map(_._1)
         .find(p => p.contains("[dispatch-notify]") && p.contains("fail-nebula"))
         .getOrElse(fail("failed notify prompt must be captured"))
       assert(prompt.contains(s"($nodeId)"), s"prompt must carry node id, got: ${prompt.take(200)}")
@@ -966,37 +963,28 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
       assert(prompt.contains("错误摘要"), "prompt must carry err summary section")
       assert(
         prompt.contains("crash recovery: session transcript lost"),
-        s"prompt must carry the actual error text (killruling #19: the driver is now the boot-recovery class-c claim, " +
-          s"whose err text is the transcript-lost one), got: ${prompt.take(400)}"
+        s"prompt must carry the actual error text, got: ${prompt.take(400)}"
       )
       assert(
         prompt.contains("NodeList(detail=") && prompt.contains(nodeId),
         "prompt must carry result read hint (NodeList detail)"
       )
-      assert(prompt.contains("reactivate"), "prompt must teach reactivate rerun (ruling ③: failed IS reactivatable)")
+      assert(prompt.contains("reactivate"), "prompt must teach reactivate rerun")
       assert(prompt.contains("承接节点"), "prompt must teach rename-new fallback action")
       assert(prompt.contains("abandon=true"), "prompt must teach abandon action")
-      // 断言语义不变 =「failed 通知必须教给分发器一条升级路径」。变的只是**路径名**：
-      // 改前它指向 `Mail(address="Nebula")`（R2 批形态），而 `Mail` 已于 agentflow 批
-      // 2026-10-02 从 `AgentCore.DispatcherFixedTools` 摘除 ⇒ 那条路径**不存在**。
-      // 故本断言钉「改后文本里确实存在的那条路径」（AskUserQuestion 交互 / TaskBoard 留痕），
-      // 并**额外**钉「不得再承诺自动投递」——比原断言更强，不是弱化。
       assert(
         prompt.contains("上报"),
-        s"prompt must teach an escalate action (语义不变), got: ${prompt.take(400)}"
+        s"prompt must teach an escalate action, got: ${prompt.take(400)}"
       )
       assert(
         prompt.contains("`AskUserQuestion`") && prompt.contains("`TaskBoard`"),
-        s"prompt must teach the two REAL escalation paths — AskUserQuestion (blocking ask) and " +
-          s"TaskBoard (durable note); the dispatcher holds no Mail tool (AgentCore.DispatcherFixedTools), " +
-          s"got: ${prompt.take(600)}"
+        s"prompt must teach the two REAL escalation paths, got: ${prompt.take(600)}"
       )
       assert(
         prompt.contains("没有消息工具") && !prompt.contains("自动投递 Nebula"),
-        "prompt must state the true fact (no messaging tool) and must NOT re-promise auto-delivery to Nebula — " +
-          "the root does not receive dispatcher final text automatically since R7-b"
+        "prompt must state no messaging tool and must NOT re-promise auto-delivery to Nebula"
       )
-      assert(prompt.contains("无下游等待者"), "prompt must carry waiter line (E-③: none for out=Nebula leaf)")
+      assert(prompt.contains("无下游等待者"), "prompt must carry waiter line")
       assertEquals(node.notifySentAt.isDefined, true, "notifySentAt marker must be set after failed trigger")
       assert(
         audit.exists((t, id) => t == "dispatch-notify" && id == nodeId),
@@ -1004,35 +992,34 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
       )
       assert(
         deliveries.exists((t, ev) => t.contains("[Node 'fail-nebula' failed]") && ev.contains("failed")),
-        "out=Nebula failed delivery must be unchanged (Nebula + dispatcher double delivery)"
+        "out=Nebula failed delivery must be unchanged"
       )
     end for
   }
 
-  test("⑭ failed (out=None): dispatcher still triggered (no out-wiring dependency); no Nebula delivery for the node") {
+  test("⑭ failed (out=None): root dispatch-notify triggered (no out-wiring dependency); no node-result failed delivery") {
     val ws = tempRoot / "ws-fail-dangling"
     os.makeDir.all(ws)
     val system = ActorSystem(s"ntf-fd-${scala.util.Random.nextInt(100000)}")
-    val llm = FuncLlm(text => if text.contains("任务分发器") then IO.pure("ok") else IO.pure("x"))
+    val llm = FuncLlm(_ => IO.pure("x"))
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       rt <- mountReal("ntf-fd", ws, system, res)
       nebula <- registerNebulaCapture(res, system)
       _ <- seedZombie(rt, "n-fd1", "fail-dangling", "dead task", Nil)
-      _ <- convergeFailedDeadSession(rt, "n-fd1") // #19 后：boot-recovery (c) 类驱动 failed
+      _ <- convergeFailedDeadSession(rt, "n-fd1")
       _ <- waitUntil(20.seconds)(
-        llm.inputs.get.map(_.exists(p => p.contains("[dispatch-notify]") && p.contains("fail-dangling")))
+        nebula.get.map(_.exists((t, _) => t.contains("[dispatch-notify]") && t.contains("fail-dangling")))
       )
+      reg <- res.agentRegistry.get
       nodeId <- idOf(rt, "fail-dangling")
       node <- rt.store.snapshot.map(_.nodes(nodeId))
       deliveries <- nebula.get
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
+      assert(!reg.keys.exists(_.startsWith("dispatcher-")), "zero dispatcher session spawned")
       assertEquals(node.status, NodeLifecycle.Failed, "zombie converged to failed")
-      assertEquals(node.notifySentAt.isDefined, true, "dispatcher notified despite dangling out (no out dependency)")
-      // out=None：无节点结果投递（「[Node '…' failed]」形态 / eventType=failed 均不得
-      // 出现）。分发器最终输出投递的 header 会带任务摘要（含节点名）——那是 dispatcher
-      // 输出通道（eventType=completed），不是节点结果投递，不在此断言范围。
+      assertEquals(node.notifySentAt.isDefined, true, "root notified despite dangling out")
       assert(
         !deliveries.exists((t, ev) => t.contains("[Node 'fail-dangling'") || ev.contains("failed")),
         s"out=None: no node-result delivery for this node, got: $deliveries"
@@ -1040,14 +1027,15 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
     end for
   }
 
-  test("⑮ failed (out=node): downstream stays waiting (D5 zero-settlement) AND dispatcher triggered with waiter list") {
+  test("⑮ failed (out=node): downstream stays waiting (D5 zero-settlement) AND root dispatch-notify triggered with waiter list") {
     val ws = tempRoot / "ws-fail-target"
     os.makeDir.all(ws)
     val system = ActorSystem(s"ntf-ft-${scala.util.Random.nextInt(100000)}")
-    val llm = FuncLlm(text => if text.contains("任务分发器") then IO.pure("ok") else IO.pure("dn-done"))
+    val llm = FuncLlm(_ => IO.pure("dn-done"))
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       rt <- mountReal("ntf-ft", ws, system, res)
+      nebula <- registerNebulaCapture(res, system)
       _ <- seedZombie(rt, "n-ft-up", "fail-up", "dead upstream task", List(OutEdge("n-ft-dn")))
       _ <- rt.store.mutate { s =>
         s.copy(nodes =
@@ -1063,25 +1051,25 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
           ))
         )
       }.void
-      _ <- convergeFailedDeadSession(rt, "n-ft-up") // #19 后：boot-recovery (c) 类驱动 failed
-      // D5 零结算：下游停等不启动；分发器通知照发（settle-then-notify 顺序不变）
+      _ <- convergeFailedDeadSession(rt, "n-ft-up")
       _ <- waitUntil(20.seconds)(
-        llm.inputs.get.map(_.exists(p => p.contains("[dispatch-notify]") && p.contains("fail-up")))
+        nebula.get.map(_.exists((t, _) => t.contains("[dispatch-notify]") && t.contains("fail-up")))
       )
-      _ <- IO.sleep(500.millis) // 给「假如 collect 仍在异步启动下游」留观察窗口
+      _ <- IO.sleep(500.millis)
+      reg <- res.agentRegistry.get
       upId <- idOf(rt, "fail-up")
       up <- rt.store.snapshot.map(_.nodes(upId))
       dn <- idOf(rt, "down-node").flatMap(id => rt.store.snapshot.map(_.nodes(id)))
-      prompt <- llm.inputs.get.map(_.find(p => p.contains("[dispatch-notify]") && p.contains("fail-up")))
+      prompt <- nebula.get.map(_.map(_._1).find(p => p.contains("[dispatch-notify]") && p.contains("fail-up")))
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
+      assert(!reg.keys.exists(_.startsWith("dispatcher-")), "zero dispatcher session spawned")
       assertEquals(up.status, NodeLifecycle.Failed, "upstream failed")
       assertEquals(
         up.notifySentAt.isDefined,
         true,
-        "dispatcher notified for failed upstream (settle-then-notify order)"
+        "root notified for failed upstream (settle-then-notify order)"
       )
-      // D5 翻转（原 collect 断言）：下游停等零结算——不启动、无 result、无占位键
       assertEquals(
         dn.status,
         NodeLifecycle.Wiring,
@@ -1089,7 +1077,6 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
       )
       assertEquals(dn.result, None, "downstream never started (no session run)")
       assertEquals(dn.deliveredTo, Nil, "failed upstream must not write deliveredTo key (wf1cde §3.2 hole source)")
-      // E-③：通知文本附停等等待者清单（此处恰为 down-node）
       assert(
         prompt.exists(p => p.contains("下游等待者") && p.contains("down-node")),
         "failed notify must carry waiter list naming the waiting successor (E-③)"
