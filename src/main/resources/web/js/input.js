@@ -2476,9 +2476,20 @@ export function initInput(view) {
 
   // Slash dropdown input listener + @bot inline chip sync
   input.addEventListener('input', () => { setActiveView(view); updateSlashDropdown(); syncComposerBotChips(input); });
+  if (!input.__composerTextSetBound) {
+    input.__composerTextSetBound = true;
+    input.addEventListener('composer-text-set', () => {
+      syncComposerBotChips(input);
+      if (view?.dom?.slashDropdown) closeSlashDropdown();
+    });
+  }
   if (!input.__botChipsCacheBound) {
     input.__botChipsCacheBound = true;
     window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => { syncComposerBotChips(input); });
+    window.addEventListener(EVENTS.SESSION_CHANGE, () => {
+      syncComposerBotChips(input);
+      if (view?.dom?.slashDropdown) closeSlashDropdown();
+    });
   }
   syncComposerBotChips(input);
 

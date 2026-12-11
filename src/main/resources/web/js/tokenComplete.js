@@ -551,8 +551,12 @@ export function bindTokenComplete(view) {
     // 组字期与 commit 的 input 一律驱动实时预览（键盘面仍由 imeGuard 前置短路）。
     updateTokenDropdown(view);
   });
+  input.addEventListener('composer-text-set', () => { closeTokenDropdown(); });
   input.addEventListener('blur', () => { closeTokenDropdown(); });
 }
+
+// 会话切换强制收起补全浮层并作废在飞的异步拉取，绝不把会话 A 的弹层带到会话 B。
+window.addEventListener('nebflow-session-change', () => { closeTokenDropdown(); });
 
 // 外点关闭：一次模块级 document 委托（与 slash 下拉同法），一个 composer、
 // 一个弹层，不在每次 initInput 累加监听。
