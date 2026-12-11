@@ -4753,20 +4753,23 @@ body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"].exp
   height: auto;
   max-height: 96px;
 }
-body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove {
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove,
+body.mobile-layer .fm-quote-strip .fm-quote-remove {
   --att-remove-size: 22px;
   width: var(--att-remove-size);
   height: var(--att-remove-size);
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
-body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after {
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after,
+body.mobile-layer .fm-quote-strip .fm-quote-remove::after {
   content: '';
   position: absolute;
   inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
   border-radius: 50%;
 }
-body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg {
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg,
+body.mobile-layer .fm-quote-strip .fm-quote-remove svg {
   width: var(--mfs-min);
   height: var(--mfs-min);
 }

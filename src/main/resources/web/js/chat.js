@@ -4534,6 +4534,15 @@ function syncDraftAfterAttachmentRemoval(attachments, att, target) {
     } else if (att && att.id) {
       const byId = v.pendingAttachments.findIndex(a => a && a.id === att.id);
       if (byId >= 0) v.pendingAttachments.splice(byId, 1);
+    } else if (att && att.type === 'ref' && att.refType === 'chat-message') {
+      const mid = att.source && att.source.messageId;
+      const itemIdx = att.content && att.content.itemIndex;
+      const byMsg = mid
+        ? v.pendingAttachments.findIndex(a => a && a.type === 'ref' && a.refType === 'chat-message'
+          && a.source && a.source.messageId === mid
+          && (a.content ? a.content.itemIndex : undefined) === itemIdx)
+        : -1;
+      if (byMsg >= 0) v.pendingAttachments.splice(byMsg, 1);
     }
   }
   const sid = v.sessionId || state.activeSessionId;

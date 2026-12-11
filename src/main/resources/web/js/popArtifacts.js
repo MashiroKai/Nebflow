@@ -674,13 +674,14 @@ const STACK_MAX = { w: 220, h: 320 };
 const EXPAND_MAX = { w: 220, h: 420 };
 
 /** Media previews share the gallery; failure is reported there, never Canvas. */
-export function openMediaLightbox(item, group, index) {
+export function openMediaLightbox(item, group, index, opts = null) {
   if (!item || !['image', 'video', 'audio'].includes(item.kind)) return;
   const items = Array.isArray(group) && group.length ? group : [item];
   const start = Number.isInteger(index) && index >= 0 && index < items.length
     ? index
     : Math.max(0, items.indexOf(item));
-  import('./lightbox.js').then(lb => lb.openImageGallery(items, start)).catch(() => {
+  const lbOpts = opts && typeof opts.onQuote === 'function' ? { onQuote: opts.onQuote } : undefined;
+  import('./lightbox.js').then(lb => lb.openImageGallery(items, start, lbOpts)).catch(() => {
     window.__showToast?.(t('messages.attachPreviewFailed'), 'error');
   });
 }
@@ -703,7 +704,7 @@ function canvasCornerButton(item) {
   btn.innerHTML = FWD_ICON;
   btn.addEventListener('click', e => {
     e.stopPropagation();
-    openMediaItemClick(item);
+    openMediaItemClick(item, undefined, btn.closest('.pop-media-flat, .pop-stack-area') || btn);
   });
   return btn;
 }
@@ -1196,7 +1197,7 @@ function buildMediaFlat(item, opts) {
   box.appendChild(mediaFace(item, 'expanded', (w, h) => fitLayer(box, w, h, STACK_MAX.w, EXPAND_MAX.h)));
   const click = opts && ('onOpen' in opts ? opts.onOpen : ('onClick' in opts ? opts.onClick : undefined));
   if (typeof click === 'function') box.addEventListener('click', () => click(item));
-  else if (click === undefined) box.addEventListener('click', () => openMediaItemClick(item));
+  else if (click === undefined) box.addEventListener('click', () => openMediaItemClick(item, undefined, box));
   let corner = opts && 'corner' in opts ? opts.corner : undefined;
   if (corner === undefined) corner = canvasCornerButton(item);
   if (corner) box.appendChild(corner);

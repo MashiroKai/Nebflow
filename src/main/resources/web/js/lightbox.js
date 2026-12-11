@@ -1922,13 +1922,16 @@ export function initLightbox() {
     // 画廊图组（mobile-image-lightbox 批）：同一消息气泡内的全部 .nf-zoom-img
     // 为一组（微信式多图消息，手机画廊可左右滑）；无气泡宿主（Canvas 文档等）
     // = 单图。group 只被手机腿消费——桌面行为逐字不变。
-    const host = img.closest('.bubble');
+    const host = img.closest('.bubble, .fm-msg-bubble');
     const imgs = host ? Array.from(host.querySelectorAll(/** @type {'img'} */ ('img.nf-zoom-img'))) : [img];
     const gi = Math.max(0, imgs.indexOf(img));
-    const row = img.closest('.row');
-    const quoteImgRow = row
+    const row = /** @type {any} */ (img.closest('.row'));
+    const fmWrap = !row ? /** @type {any} */ (img.closest('[data-message-id]')) : null;
+    const canQuoteRow = !!(row && (row.__nfQuoteDesc || (row.dataset && row.dataset.msgId)));
+    const canQuoteFm = !!(fmWrap && typeof fmWrap.__nfFmQuote === 'function');
+    const quoteImgRow = canQuoteRow
       ? () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row))
-      : null;
+      : (canQuoteFm ? (it) => fmWrap.__nfFmQuote(it) : null);
     const group = imgs.map((im) => {
       const s = im.currentSrc || im.src;
       const p = mediaPathOf(s, (im.dataset && im.dataset.nfMdPath) || '');

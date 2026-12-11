@@ -2303,7 +2303,8 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 .fm-quote-strip:not([hidden]) { display: block; }
 .fm-quote-strip .att-ref { max-width: 100%; }
 /* ❌ 的落位（形态/材质在 input.css 的共享块；此处只定宿主内的排布）。 */
-.fm-quote-remove { align-self: center; margin-left: var(--ds-space-2); }
+.fm-quote-remove { align-self: center; margin-left: var(--ds-space-2); position: relative; z-index: 2; }
+.fm-quote-remove::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
 .fm-quote-remove:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* ── ③ 多选态：勾选面（固定左列）+ 头部计数 + 等分动作条 ──────────────────

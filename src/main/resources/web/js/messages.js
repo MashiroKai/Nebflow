@@ -3917,8 +3917,13 @@ export function previewAttachmentOf(att, card, kind, src) {
       const url = img && img.dataset.nfMediaFailed !== '1' ? (img.currentSrc || img.src || '') : '';
       if (url) {
         const fallBack = () => previewMediaDirectOf(att, kind, src);
+        const rowWrap = card && card.closest ? card.closest('[data-message-id]') : null;
+        const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+          ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+          : null;
+        const quoteOpt = onQuote ? { onQuote } : undefined;
         import('./lightbox.js')
-          .then((lb) => { if (!lb.openImageGallery([{ kind: 'image', name, src: url }], 0)) fallBack(); })
+          .then((lb) => { if (!lb.openImageGallery([{ kind: 'image', name, src: url }], 0, quoteOpt)) fallBack(); })
           .catch(fallBack);
         return false;   // 画廊已开（或异步腿自兜底）：不给 attachPreviewFailed 降级
       }

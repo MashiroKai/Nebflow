@@ -252,7 +252,13 @@ export function createMsgQuoteButton(itemDesc = null) {
       const item = itemDesc(row);
       if (item) startItemQuote(row, item);
     } else if (itemDesc) startItemQuote(row, itemDesc);
-    else startQuote(resolveQuoteDesc(row, d));
+    else {
+      const frontStack = row && Array.from(row.querySelectorAll('.pop-stack-area'))
+        .find((stack) => !stack.popExpanded?.() && typeof stack.popQuoteState === 'function');
+      const frontDesc = frontStack ? frontStack.popQuoteState()?.desc : null;
+      if (frontDesc) startItemQuote(row, frontDesc);
+      else startQuote(resolveQuoteDesc(row, d));
+    }
   });
   return btn;
 }
@@ -271,8 +277,9 @@ export function startItemQuote(rowEl, itemDesc) {
 export function quoteRow(rowEl, itemDesc = null) {
   if (!rowEl) return false;
   if (itemDesc) return startItemQuote(rowEl, itemDesc);
-  const base = /** @type {any} */ (rowEl).__nfQuoteDesc || {};
-  return startQuote(resolveQuoteDesc(rowEl, base));
+  const base = /** @type {any} */ (rowEl).__nfQuoteDesc;
+  if (!base && !(rowEl.dataset && rowEl.dataset.msgId)) return false;
+  return startQuote(resolveQuoteDesc(rowEl, base || {}));
 }
 
 /** 徽章收敛：行内每个直属 footer 徽章补一枚引用按钮（复制钮右侧；徽章级幂等）。

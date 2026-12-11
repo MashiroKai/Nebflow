@@ -224,14 +224,15 @@ export function collectSessionMedia(anchorItem, anchorEl) {
       const src = img.currentSrc || img.src || '';
       const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
       const path = dsPath || (src.startsWith('/') && !src.startsWith('//') && !src.startsWith('/uploads/') && !src.startsWith('/api/') ? src : '');
-      const row = img.closest('.row');
+      const row = /** @type {any} */ (img.closest('.row'));
+      const canQuoteRow = !!(row && (row.__nfQuoteDesc || (row.dataset && row.dataset.msgId)));
       const item = {
         kind: 'image',
         name: img.alt || (path ? path.split('/').pop() : '') || '',
         src,
         path,
         previewSrc: (img.complete && img.naturalWidth > 0 && src) ? src : '',
-        ...(row ? { onQuote: () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row)) } : {}),
+        ...(canQuoteRow ? { onQuote: () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row)) } : {}),
       };
       entries.push({ item, raw: null, el: img });
     }
