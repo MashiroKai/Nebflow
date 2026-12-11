@@ -39,6 +39,50 @@ private[gateway] object MigrationRoutes:
 
   private val logger = NebflowLogger.forName("nebflow.migration.routes")
   private val ReclaimTokenTtlMs = 10L * 60L * 1000L
+  private val DryRunCacheTtlMs = 30L * 1000L
+
+  private final case class DryRunCacheKey(dataRoot: String, allSessions: Boolean, retentionDays: Int)
+  private final case class DryRunCacheEntry(result: Either[String, HostMigrationPack.PackResult], cachedAtMs: Long)
+
+  private val dryRunCache = new ConcurrentHashMap[DryRunCacheKey, DryRunCacheEntry]()
+  private val dryRunInFlight = new ConcurrentHashMap[DryRunCacheKey, AnyRef]()
+
+  private def invalidateDryRunCache(dataRoot: os.Path): Unit =
+    val rootStr = dataRoot.toString
+    dryRunCache.keySet().asScala.foreach { k =>
+      if k.dataRoot == rootStr then dryRunCache.remove(k)
+    }
+
+  private def runDryRunCached(
+    dataRoot: os.Path,
+    allSessions: Boolean,
+    retentionDays: Int
+  ): Either[String, HostMigrationPack.PackResult] =
+    val key = DryRunCacheKey(dataRoot.toString, allSessions, retentionDays)
+    val now = System.currentTimeMillis()
+    Option(dryRunCache.get(key)) match
+      case Some(entry) if now - entry.cachedAtMs <= DryRunCacheTtlMs && entry.result.isRight =>
+        entry.result
+      case _ =>
+        val lock = dryRunInFlight.computeIfAbsent(key, _ => new AnyRef)
+        lock.synchronized {
+          val now2 = System.currentTimeMillis()
+          Option(dryRunCache.get(key)) match
+            case Some(entry) if now2 - entry.cachedAtMs <= DryRunCacheTtlMs && entry.result.isRight =>
+              entry.result
+            case _ =>
+              val res = HostMigrationPack.run(
+                dataRoot,
+                HostMigrationPack.PackOptions(
+                  outputPath = dataRoot / "_dryrun.tar.gz",
+                  dryRun = true,
+                  allSessions = allSessions,
+                  retentionDays = retentionDays
+                )
+              )
+              if res.isRight then dryRunCache.put(key, DryRunCacheEntry(res, System.currentTimeMillis()))
+              res
+        }
 
   private final case class ReclaimConfirmToken(
     targetDeviceId: String,
@@ -134,17 +178,10 @@ private[gateway] object MigrationRoutes:
                 case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "unknown-host"))
 
             val claimable = listClaimableProjects(dataRoot, selfDeviceId)
-            val previewOpt = HostMigrationPack
-              .run(
-                dataRoot,
-                HostMigrationPack.PackOptions(
-                  outputPath = dataRoot / "_dryrun.tar.gz",
-                  dryRun = true,
-                  allSessions = false,
-                  retentionDays = 30
-                )
-              )
-              .toOption
+            val previewRes = runDryRunCached(dataRoot, allSessions = false, retentionDays = 30)
+            val previewOpt = previewRes.toOption
+            val packErrorOpt = previewRes.left.toOption
+            packErrorOpt.foreach(err => MigrationRoutes.logger.warnSync(s"[migration/status] dryRun pack failed: $err"))
 
             val statsJson = previewOpt
               .map(_.manifest.sessionStats)
@@ -174,7 +211,8 @@ private[gateway] object MigrationRoutes:
               "claimableProjectsCount" -> claimable.size.asJson,
               "sessionStats" -> statsJson,
               "categories" -> catsJson,
-              "inventory" -> invJson
+              "inventory" -> invJson,
+              "packError" -> packErrorOpt.asJson
             )
           }.flatMap(Ok(_))
         }
@@ -216,34 +254,37 @@ private[gateway] object MigrationRoutes:
                   else
                     IO.blocking {
                       val dataRoot = dataRootProvider()
-                      val outPathEither: Either[String, os.Path] = requestedOut match
-                        case Some(p) => Right(expandUserPath(p))
-                        case None =>
-                          requestedDir match
-                            case Some(d) =>
-                              scala.util.Try(expandUserPath(d)).toEither.left.map(_.getMessage).flatMap { dirPath =>
-                                if !os.isDir(dirPath) then Left(s"目标路径不是有效目录: $dirPath")
-                                else Right(dirPath / defaultPackFileName())
-                              }
-                            case None => Right(defaultExportPath())
+                      if dryRun then runDryRunCached(dataRoot, allSessions, retentionDays)
+                      else
+                        val outPathEither: Either[String, os.Path] = requestedOut match
+                          case Some(p) => Right(expandUserPath(p))
+                          case None =>
+                            requestedDir match
+                              case Some(d) =>
+                                scala.util.Try(expandUserPath(d)).toEither.left.map(_.getMessage).flatMap { dirPath =>
+                                  if !os.isDir(dirPath) then Left(s"目标路径不是有效目录: $dirPath")
+                                  else Right(dirPath / defaultPackFileName())
+                                }
+                              case None => Right(defaultExportPath())
 
-                      outPathEither.flatMap { outPath =>
-                        val passChars = passphrase.map(_.toCharArray)
-                        val provider = passChars.map(chars => () => Right(chars.clone()))
-                        try
-                          HostMigrationPack.run(
-                            dataRoot,
-                            HostMigrationPack.PackOptions(
-                              outputPath = outPath,
-                              dryRun = dryRun,
-                              allSessions = allSessions,
-                              retentionDays = retentionDays,
-                              passphraseProvider = provider
+                        outPathEither.flatMap { outPath =>
+                          val passChars = passphrase.map(_.toCharArray)
+                          val provider = passChars.map(chars => () => Right(chars.clone()))
+                          try
+                            val res = HostMigrationPack.run(
+                              dataRoot,
+                              HostMigrationPack.PackOptions(
+                                outputPath = outPath,
+                                dryRun = false,
+                                allSessions = allSessions,
+                                retentionDays = retentionDays,
+                                passphraseProvider = provider
+                              )
                             )
-                          )
-                        finally
-                          passChars.foreach(Arrays.fill(_, '\u0000'))
-                      }
+                            if res.isRight then invalidateDryRunCache(dataRoot)
+                            res
+                          finally passChars.foreach(Arrays.fill(_, '\u0000'))
+                        }
                     }.flatMap {
                       case Left(err) =>
                         BadRequest(
@@ -468,6 +509,7 @@ private[gateway] object MigrationRoutes:
                                       case Left(err) =>
                                         Left(("APPLY_FAILED", err, None))
                                       case Right(applyRes) =>
+                                        invalidateDryRunCache(dataRoot)
                                         Right((applyRes, backupDirOpt.orElse(applyRes.backupDir)))
                       }.flatMap {
                         case Left(("LOCAL_DATA_EXISTS", msg, summaryOpt)) =>

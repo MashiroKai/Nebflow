@@ -14,6 +14,8 @@ let migrationExpanded = false;
 
 let migState = {
   loaded: false,
+  loading: false,
+  error: '',
   allSessions: false,
   claimableProjects: [],
   sessionStats: null,
@@ -94,6 +96,13 @@ export function renderMigrationSection() {
 
   const packedBytes = migState.allSessions ? (tierABytes + tierBPotentialBytes) : tierABytes;
   const packedFiles = migState.allSessions ? (defaultPackFiles + tierBPotentialFiles) : defaultPackFiles;
+  const isScanning = !migState.loaded && migState.loading;
+  const rowSummaryText = isScanning
+    ? t('migration.loading')
+    : `${packedFiles} · ${fmtBytes(packedBytes)}`;
+  const statusErrHtml = migState.error
+    ? `<div class="mig-error" id="mig-status-error">${escHtml(migState.error)}</div>`
+    : '';
 
   return `
     <section class="sp-panel-group" data-panel-group="migration">
@@ -102,19 +111,20 @@ export function renderMigrationSection() {
         icon: statusIcon('hard-drive-download', 16),
         title: escHtml(t('migration.panelRowTitle')),
         id: 'migration-disclosure-toggle',
-        value: escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`),
-        valueTitle: escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`),
+        value: escHtml(rowSummaryText),
+        valueTitle: escHtml(rowSummaryText),
         expand: true,
         expanded: migrationExpanded,
         controls: 'migration-disclosure-body',
       })}
       <div class="set-disclosure-body" id="migration-disclosure-body"${migrationExpanded ? '' : ' hidden'}>
         ${bannerHtml}
+        ${statusErrHtml}
         ${setGroup(`
           <div class="mig-bar-wrap" id="mig-retention-bar">
             <div class="mig-bar-head">
               <span>${escHtml(t('migration.retentionTitle'))}</span>
-              <span id="mig-bar-summary" class="set-row-val">${escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`)}</span>
+              <span id="mig-bar-summary" class="set-row-val">${escHtml(rowSummaryText)}</span>
             </div>
             <div class="mig-bar-track" aria-hidden="true">
               ${tierAPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--retained" style="width:${tierAPct}%"></div>` : ''}
@@ -145,18 +155,29 @@ export function renderMigrationSection() {
 }
 
 export async function refreshMigrationStatus(onUpdate) {
+  migState.loading = true;
+  migState.error = '';
+  if (!migState.loaded && typeof onUpdate === 'function') onUpdate();
   try {
     const res = await fetch('/api/migration/status', { headers: authHeaders() });
-    if (!res.ok) return;
+    if (!res.ok) {
+      migState.error = `${t('migration.previewError')} (HTTP ${res.status})`;
+      return;
+    }
     const data = await res.json();
     migState.loaded = true;
+    migState.error = data.packError ? String(data.packError) : '';
     migState.claimableProjects = Array.isArray(data.claimableProjects) ? data.claimableProjects : [];
     migState.claimableProjectsCount = Number.isFinite(Number(data.claimableProjectsCount)) ? Number(data.claimableProjectsCount) : migState.claimableProjects.length;
     migState.sessionStats = data.sessionStats || migState.sessionStats;
     migState.categories = Array.isArray(data.categories) ? data.categories : [];
     migState.inventory = Array.isArray(data.inventory) ? data.inventory : [];
+  } catch (e) {
+    migState.error = String((e && e.message) || e || t('migration.previewError'));
+  } finally {
+    migState.loading = false;
     if (typeof onUpdate === 'function') onUpdate();
-  } catch { /* ignore when offline */ }
+  }
 }
 
 export function bindMigrationEvents(rerender) {
@@ -668,7 +689,7 @@ export async function openPreviewModal() {
         <button type="button" class="ui-close-btn nf-glass" id="mig-preview-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mig-modal-title" id="mig-preview-title">${escHtml(t('migration.previewTitle'))}</span>
       </div>
-      <div id="mig-preview-body" class="mig-hint">…</div>
+      <div id="mig-preview-body" class="mig-hint">${escHtml(t('migration.previewLoading'))}</div>
       <div class="mig-modal-actions">
         <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-preview-ok">${escHtml(t('migration.close'))}</button>
       </div>
@@ -677,6 +698,7 @@ export async function openPreviewModal() {
   ov.querySelector('#mig-preview-close').addEventListener('click', close);
   ov.querySelector('#mig-preview-ok').addEventListener('click', close);
 
+  const previewBody = ov.querySelector('#mig-preview-body');
   try {
     const res = await fetch('/api/migration/pack', {
       method: 'POST',
@@ -684,6 +706,12 @@ export async function openPreviewModal() {
       body: JSON.stringify({ dryRun: true, allSessions: migState.allSessions, retentionDays: 30 }),
     });
     const data = await res.json();
+    if (!res.ok || !data || data.ok === false) {
+      if (previewBody) {
+        setHtmlTree(previewBody, `<div class="mig-error" id="mig-preview-error">${escHtml((data && data.message) || `${t('migration.previewError')} (HTTP ${res.status})`)}</div>`);
+      }
+      return;
+    }
     const cats = Array.isArray(data.categories) ? data.categories : [];
     const inv = Array.isArray(data.inventory) ? data.inventory : [];
     const tierA = inv.filter(e => e.tier === 'A');
@@ -728,7 +756,6 @@ export async function openPreviewModal() {
         </table>
       </div>`;
 
-    const previewBody = ov.querySelector('#mig-preview-body');
     if (previewBody) {
       setHtmlTree(previewBody, `
       <div class="mig-preview-item" style="font-weight:600;margin-bottom:4px">
@@ -745,7 +772,11 @@ export async function openPreviewModal() {
       ${tierA.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierATitle'))} (${tierA.length})</div>${renderTable(tierA)}` : ''}
       ${migState.allSessions && tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(t('migration.previewTierBOn'))}</div>${renderTable(tierB)}` : ''}`);
     }
-  } catch { /* keep fallback */ }
+  } catch (e) {
+    if (previewBody) {
+      setHtmlTree(previewBody, `<div class="mig-error" id="mig-preview-error">${escHtml(String((e && e.message) || e || t('migration.previewError')))}</div>`);
+    }
+  }
 }
 
 async function openReclaimPreviewModal(rerender) {

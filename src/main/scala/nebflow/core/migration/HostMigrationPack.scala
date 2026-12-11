@@ -12,7 +12,8 @@ import nebflow.db.DbHost
 import nebflow.shared.SessionMeta
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.{FileVisitOption, FileVisitResult, Files, SimpleFileVisitor}
 import java.sql.DriverManager
 import java.util.Arrays
 
@@ -402,29 +403,53 @@ object HostMigrationPack:
       case other =>
         walkSize((dataRoot / other).toNIO, _ => false)
 
+  private val FollowLinksOpts: java.util.Set[FileVisitOption] =
+    java.util.EnumSet.of(FileVisitOption.FOLLOW_LINKS)
+
+  private final case class WalkedFile(path: os.Path, sizeBytes: Long, mtimeMs: Long)
+
+  /**
+   * 单遍遍历目录下的常规文件（遵循 Windows junction / symlink），直接从 BasicFileAttributes
+   * 取 size 与 mtime，避免对每个文件重复 stat；遇到损坏符号链接或瞬态不可读文件跳过不崩溃。
+   */
+  private def walkRegularFiles(dir: os.Path): List[WalkedFile] =
+    if !os.isDir(dir) then Nil
+    else
+      val rootNio = dir.toNIO
+      val buf = List.newBuilder[WalkedFile]
+      val visitor = new SimpleFileVisitor[java.nio.file.Path]:
+        override def visitFile(f: java.nio.file.Path, attrs: BasicFileAttributes): FileVisitResult =
+          if attrs.isRegularFile then buf += WalkedFile(os.Path(f), attrs.size(), attrs.lastModifiedTime().toMillis)
+          FileVisitResult.CONTINUE
+        override def visitFileFailed(f: java.nio.file.Path, exc: java.io.IOException): FileVisitResult =
+          FileVisitResult.CONTINUE
+      try Files.walkFileTree(rootNio, FollowLinksOpts, Int.MaxValue, visitor)
+      catch case _: Throwable => ()
+      buf.result().sortBy(_.path.toString)
+
   private def walkSize(dir: java.nio.file.Path, skipDirOrFile: java.nio.file.Path => Boolean): (Int, Long) =
     if !Files.isDirectory(dir) then (0, 0L)
     else
       var count = 0
       var total = 0L
-      val visitor = new java.nio.file.SimpleFileVisitor[java.nio.file.Path]:
+      val visitor = new SimpleFileVisitor[java.nio.file.Path]:
         override def preVisitDirectory(
           d: java.nio.file.Path,
-          attrs: java.nio.file.attribute.BasicFileAttributes
-        ): java.nio.file.FileVisitResult =
-          if d != dir && skipDirOrFile(d) then java.nio.file.FileVisitResult.SKIP_SUBTREE
-          else java.nio.file.FileVisitResult.CONTINUE
+          attrs: BasicFileAttributes
+        ): FileVisitResult =
+          if d != dir && skipDirOrFile(d) then FileVisitResult.SKIP_SUBTREE
+          else FileVisitResult.CONTINUE
         override def visitFile(
           f: java.nio.file.Path,
-          attrs: java.nio.file.attribute.BasicFileAttributes
-        ): java.nio.file.FileVisitResult =
-          if !skipDirOrFile(f) then
+          attrs: BasicFileAttributes
+        ): FileVisitResult =
+          if attrs.isRegularFile && !skipDirOrFile(f) then
             count += 1
             total += attrs.size()
-          java.nio.file.FileVisitResult.CONTINUE
-        override def visitFileFailed(f: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult =
-          java.nio.file.FileVisitResult.CONTINUE
-      try Files.walkFileTree(dir, visitor)
+          FileVisitResult.CONTINUE
+        override def visitFileFailed(f: java.nio.file.Path, exc: java.io.IOException): FileVisitResult =
+          FileVisitResult.CONTINUE
+      try Files.walkFileTree(dir, FollowLinksOpts, Int.MaxValue, visitor)
       catch case _: Throwable => ()
       (count, total)
 
@@ -441,7 +466,8 @@ object HostMigrationPack:
     archivePath: String,
     category: String,
     sourcePath: os.Path,
-    overrideBytes: Option[Array[Byte]] = None
+    overrideBytes: Option[Array[Byte]] = None,
+    sizeBytes: Option[Long] = None
   )
 
   def run(dataRoot: os.Path, opts: PackOptions): Either[String, PackResult] =
@@ -465,7 +491,7 @@ object HostMigrationPack:
 
         staged.foreach { sf =>
           if opts.dryRun then
-            val size = sf.overrideBytes.map(_.length.toLong).getOrElse {
+            val size = sf.overrideBytes.map(_.length.toLong).orElse(sf.sizeBytes).getOrElse {
               try Files.size(sf.sourcePath.toNIO)
               catch case _: Throwable => 0L
             }
@@ -483,9 +509,10 @@ object HostMigrationPack:
         var encryptionMeta: Option[EncryptionMeta] = None
         if opts.dryRun then
           secretStaged.foreach { sf =>
-            val size =
+            val size = sf.sizeBytes.getOrElse {
               try Files.size(sf.sourcePath.toNIO)
               catch case _: Throwable => 0L
+            }
             itemsBuilder += ManifestItem(sf.archivePath, "secrets", size, "")
           }
         else
@@ -610,23 +637,28 @@ object HostMigrationPack:
       os.list(secretsDir).sortBy(_.last).foreach { p =>
         val name = p.last
         if os.isFile(p) && !name.startsWith(".") && !name.endsWith(".tmp") && !name.startsWith("rollback") then
-          out += StagedFile(s"secrets/$name", "secrets", p)
+          val sz =
+            try Some(Files.size(p.toNIO))
+            catch case _: Throwable => None
+          out += StagedFile(s"secrets/$name", "secrets", p, sizeBytes = sz)
       }
       val askUserDir = secretsDir / ".askuser"
       if os.isDir(askUserDir) then
-        os.walk(askUserDir).filter(os.isFile).sortBy(_.toString).foreach { f =>
+        walkRegularFiles(askUserDir).foreach { wf =>
+          val f = wf.path
           if !f.last.endsWith(".tmp") && !f.last.startsWith(".") then
             val rel = f.relativeTo(askUserDir).segments.mkString("/")
-            out += StagedFile(s"secrets/.askuser/$rel", "secrets", f)
+            out += StagedFile(s"secrets/.askuser/$rel", "secrets", f, sizeBytes = Some(wf.sizeBytes))
         }
     addIfFile(dataRoot / "secrets-meta.json", "secrets", "secrets-meta.json", out)
     addIfFile(dataRoot / "secrets-catalog.md", "secrets", "secrets-catalog.md", out)
     val ltSecretsDir = dataRoot / "lt-secrets"
     if os.isDir(ltSecretsDir) then
-      os.walk(ltSecretsDir).filter(os.isFile).sortBy(_.toString).foreach { f =>
+      walkRegularFiles(ltSecretsDir).foreach { wf =>
+        val f = wf.path
         if !f.last.endsWith(".tmp") && !f.last.startsWith(".") then
           val rel = f.relativeTo(ltSecretsDir).segments.mkString("/")
-          out += StagedFile(s"lt-secrets/$rel", "secrets", f)
+          out += StagedFile(s"lt-secrets/$rel", "secrets", f, sizeBytes = Some(wf.sizeBytes))
       }
     out.result()
 
@@ -793,8 +825,35 @@ object HostMigrationPack:
       }
       val meta = sidecarMeta.orElse(indexMap.get(sid))
       val inMainIndex = indexMap.contains(sid)
-      val mtimeMs = paths.map(latestMtime).foldLeft(0L)(math.max)
-      val sizeBytes = paths.map(treeSize).sum
+
+      // Single-pass scan per session entry: compute mtimeMs, sizeBytes, and staged files together
+      var mtimeMs = 0L
+      var sizeBytes = 0L
+      val stagedForSession = List.newBuilder[StagedFile]
+      paths.foreach { p =>
+        val nio = p.toNIO
+        if Files.isDirectory(nio) then
+          val dirMtime =
+            try Files.getLastModifiedTime(nio).toMillis
+            catch case _: Throwable => 0L
+          if dirMtime > mtimeMs then mtimeMs = dirMtime
+          val prefix = s"sessions/${p.last}"
+          walkRegularFiles(p).foreach { wf =>
+            sizeBytes += wf.sizeBytes
+            if wf.mtimeMs > mtimeMs then mtimeMs = wf.mtimeMs
+            val rel = wf.path.relativeTo(p).segments.mkString("/")
+            stagedForSession += StagedFile(s"$prefix/$rel", "sessions", wf.path, sizeBytes = Some(wf.sizeBytes))
+          }
+        else if Files.isRegularFile(nio) then
+          try
+            val attrs = Files.readAttributes(nio, classOf[BasicFileAttributes])
+            val sz = attrs.size()
+            val mt = attrs.lastModifiedTime().toMillis
+            sizeBytes += sz
+            if mt > mtimeMs then mtimeMs = mt
+            stagedForSession += StagedFile(s"sessions/${p.last}", "sessions", p, sizeBytes = Some(sz))
+          catch case _: Throwable => ()
+      }
 
       val decision = SessionRetentionPolicy.classifySessionRetention(
         sessionId = sid,
@@ -816,10 +875,7 @@ object HostMigrationPack:
       if include then
         includedIds += sid
         totalSessionBytes += sizeBytes
-        paths.foreach { p =>
-          if os.isDir(p) then collectTree(p, s"sessions/${p.last}", "sessions", out)
-          else if os.isFile(p) then out += StagedFile(s"sessions/${p.last}", "sessions", p)
-        }
+        out ++= stagedForSession.result()
       else excludedSessionBytes += sizeBytes
     }
 
@@ -839,7 +895,11 @@ object HostMigrationPack:
     archivePath: String,
     out: scala.collection.mutable.Builder[StagedFile, List[StagedFile]]
   ): Unit =
-    if os.isFile(p) then out += StagedFile(archivePath, category, p)
+    if os.isFile(p) then
+      val sz =
+        try Some(Files.size(p.toNIO))
+        catch case _: Throwable => None
+      out += StagedFile(archivePath, category, p, sizeBytes = sz)
 
   private def collectDbDir(
     dataRoot: os.Path,
@@ -852,15 +912,19 @@ object HostMigrationPack:
         val buf = List.newBuilder[StagedFile]
         val eventsDir = dbDir / "events"
         if os.isDir(eventsDir) then
-          os.walk(eventsDir).filter(f => os.isFile(f) && !f.last.contains(".tmp-")).sortBy(_.toString).foreach { f =>
+          walkRegularFiles(eventsDir).filter(wf => !wf.path.last.contains(".tmp-")).foreach { wf =>
+            val f = wf.path
             val rel = f.relativeTo(dbDir).segments.mkString("/")
             val bytes = if dryRun then None else Some(Files.readAllBytes(f.toNIO))
-            buf += StagedFile(s"db/$rel", "db", f, bytes)
+            buf += StagedFile(s"db/$rel", "db", f, bytes, sizeBytes = Some(wf.sizeBytes))
           }
         val counterFile = dbDir / "seq" / "counter.json"
         if os.isFile(counterFile) then
           val bytes = if dryRun then None else Some(Files.readAllBytes(counterFile.toNIO))
-          buf += StagedFile("db/seq/counter.json", "db", counterFile, bytes)
+          val sz =
+            try Some(Files.size(counterFile.toNIO))
+            catch case _: Throwable => None
+          buf += StagedFile("db/seq/counter.json", "db", counterFile, bytes, sizeBytes = sz)
         buf.result()
 
       val staged = DbHost.peek(dataRoot.toNIO) match
@@ -876,7 +940,8 @@ object HostMigrationPack:
     out: scala.collection.mutable.Builder[StagedFile, List[StagedFile]]
   ): Unit =
     if os.isDir(dir) then
-      os.walk(dir).filter(os.isFile).sortBy(_.toString).foreach { f =>
+      walkRegularFiles(dir).foreach { wf =>
+        val f = wf.path
         val name = f.last.toLowerCase
         if name.endsWith(".db-wal") || name.endsWith(".db-shm") || name.endsWith(".db-journal") then
           () // Included transactionally via VACUUM INTO on the main .db file
@@ -884,8 +949,14 @@ object HostMigrationPack:
           val rel = f.relativeTo(dir).segments.mkString("/")
           if name.endsWith(".db") && !dryRun then
             val snapshotBytes = snapshotSqlite(f)
-            out += StagedFile(s"$archivePrefix/$rel", category, f, Some(snapshotBytes))
-          else out += StagedFile(s"$archivePrefix/$rel", category, f)
+            out += StagedFile(
+              s"$archivePrefix/$rel",
+              category,
+              f,
+              Some(snapshotBytes),
+              sizeBytes = Some(snapshotBytes.length.toLong)
+            )
+          else out += StagedFile(s"$archivePrefix/$rel", category, f, sizeBytes = Some(wf.sizeBytes))
       }
 
   private def snapshotSqlite(dbPath: os.Path): Array[Byte] =
@@ -926,24 +997,10 @@ object HostMigrationPack:
     out: scala.collection.mutable.Builder[StagedFile, List[StagedFile]]
   )(pred: os.Path => Boolean): Unit =
     if os.isDir(dir) then
-      os.walk(dir).filter(f => os.isFile(f) && pred(f)).sortBy(_.toString).foreach { f =>
+      walkRegularFiles(dir).filter(wf => pred(wf.path)).foreach { wf =>
+        val f = wf.path
         val rel = f.relativeTo(dir).segments.mkString("/")
-        out += StagedFile(s"$archivePrefix/$rel", category, f)
+        out += StagedFile(s"$archivePrefix/$rel", category, f, sizeBytes = Some(wf.sizeBytes))
       }
-
-  private def treeSize(p: os.Path): Long =
-    if os.isFile(p) then os.size(p)
-    else if os.isDir(p) then os.walk(p).filter(os.isFile).map(os.size).sum
-    else 0L
-
-  private def latestMtime(p: os.Path): Long =
-    try
-      if os.isFile(p) then Files.getLastModifiedTime(p.toNIO).toMillis
-      else if os.isDir(p) then
-        os.walk(p)
-          .map(x => Files.getLastModifiedTime(x.toNIO).toMillis)
-          .foldLeft(Files.getLastModifiedTime(p.toNIO).toMillis)(math.max)
-      else 0L
-    catch case _: Throwable => 0L
 
 end HostMigrationPack

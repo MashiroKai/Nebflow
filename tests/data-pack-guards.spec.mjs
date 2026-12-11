@@ -28,7 +28,32 @@ const STATUS_STUB = {
     { category: 'sessions', fileCount: 42, totalBytes: 1024 * 1024 * 18 },
     { category: 'secrets', fileCount: 3, totalBytes: 4096 },
   ],
-  inventory: [],
+  inventory: [
+    {
+      name: 'sessions',
+      tier: 'A',
+      included: true,
+      storageEngine: 'JSON / JSONL',
+      snapshotMethod: '原子文件拷贝',
+      reasonAndConsequence: '常驻与近 30 天会话必带',
+      fileCount: 42,
+      totalBytes: 1024 * 1024 * 18,
+      rawFileCount: 42,
+      rawTotalBytes: 1024 * 1024 * 18,
+    },
+    {
+      name: 'secrets',
+      tier: 'A',
+      included: true,
+      storageEngine: '凭据文件',
+      snapshotMethod: 'PBKDF2 + AES-256-GCM',
+      reasonAndConsequence: '加密进包',
+      fileCount: 3,
+      totalBytes: 4096,
+      rawFileCount: 3,
+      rawTotalBytes: 4096,
+    },
+  ],
 };
 
 function makeApiStubs({ canExport = true, confirmCalls = [] } = {}) {
@@ -107,10 +132,42 @@ try {
     assert.ok(!migText.includes('主机'), 'no 主机 wording in migration section');
 
     // Expand migration disclosure and scroll into view
+    assert.ok(migText.includes('18.0 MB'), `expected non-0 B summary, got: ${migText}`);
+    assert.ok(!migText.includes('· 0 B'), `must not show 0 B when status loaded, got: ${migText}`);
     await page.locator('#migration-disclosure-toggle').click();
     await migGroup.scrollIntoViewIfNeeded();
     await settle(page, 250);
     await page.screenshot({ path: path.join(SHOT_DIR, '01-settings-lower-position.png') });
+
+    // Click "预览打包清单" -> opens preview modal with real categories & inventory table (non-empty, non-0 B)
+    await page.route('**/api/migration/pack', (route) => {
+      let body = {};
+      try { body = JSON.parse(route.request().postData() || '{}'); } catch {}
+      if (body.dryRun) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            dryRun: true,
+            archiveBytes: 0,
+            categories: STATUS_STUB.categories,
+            inventory: STATUS_STUB.inventory,
+            sessionStats: STATUS_STUB.sessionStats,
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.locator('#btn-migration-preview').click();
+    await settle(page, 300);
+    assert.ok(await page.locator('#migration-preview-overlay').evaluate(el => el.classList.contains('on')), 'preview modal opens');
+    const previewText = await page.locator('#mig-preview-body').innerText();
+    assert.ok(previewText.includes('18.0 MB'), `preview should show 18.0 MB, got: ${previewText}`);
+    assert.ok(previewText.includes('sessions'), `preview should list sessions category, got: ${previewText}`);
+    assert.ok(previewText.includes('secrets'), `preview should list secrets category, got: ${previewText}`);
+    await page.locator('#mig-preview-ok').click();
+    await settle(page, 150);
 
     // Open Export modal and verify unified path picker + sapphire primary button
     await page.locator('#btn-migration-export').click();
@@ -276,7 +333,31 @@ try {
     await s.close();
   }
 
-  console.log('PASS: data-pack-guards (de-host, lower settings pos, unified picker, running-agent guard, backup confirm light/dark)');
+  // 4. Preview error surfacing (never silently render 0 B or empty "…" on backend failure)
+  {
+    const stubs = makeApiStubs({ canExport: true });
+    stubs['/api/migration/pack'] = { status: 400, body: { ok: false, error: 'pack_failed', message: '模拟扫描失败' } };
+    const s = await createSession(browser, {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 1,
+      colorScheme: 'light',
+      locale: 'zh-CN',
+      apiStubs: stubs,
+    });
+    const { page } = s;
+    await s.boot();
+    await page.evaluate(async () => {
+      const m = await import('/js/migrationPanel.js');
+      await m.openPreviewModal();
+    });
+    await settle(page, 250);
+    const errText = await page.locator('#mig-preview-error').innerText();
+    assert.ok(errText.includes('模拟扫描失败'), `preview error must surface backend message, got: ${errText}`);
+    await s.close();
+  }
+
+  console.log('PASS: data-pack-guards (de-host, lower settings pos, unified picker, running-agent guard, backup confirm light/dark, preview non-0B & error)');
 } finally {
   await browser.close();
 }

@@ -310,4 +310,145 @@ class DataPackRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  test(
+    "status, dryRun preview, and export E2E through junction/symlink dataRoot with realistic fixtures and zero secret leakage"
+  ) {
+    withTempDir("dp-junction-e2e-") { tmp =>
+      val realRoot = tmp / "real-data"
+      val outDir = tmp / "exports"
+      val extSkill = tmp / "external-skill"
+      os.makeDir.all(realRoot / "sessions")
+      os.makeDir.all(realRoot / "projects" / "demo" / ".stand" / "docs")
+      os.makeDir.all(realRoot / "plugins" / "sample-plugin")
+      os.makeDir.all(realRoot / "profile-db")
+      os.makeDir.all(realRoot / "skills")
+      os.makeDir.all(realRoot / "secrets")
+      os.makeDir.all(outDir)
+      os.makeDir.all(extSkill)
+
+      val sessionPayload = """{"role":"user","content":"junction-session-msg"}""" + "\n"
+      val projectDocPayload = "# Demo Vault\n[[index]]\n"
+      val pluginPayload = """{"name":"sample-plugin","version":"1.0.0"}"""
+      val profilePayload = "# K1\nTest profile memory\n"
+      val skillPayload = "# Linked Skill\n"
+      val secretPlaintext = "sk-never-leak-plaintext-99887766"
+
+      os.write.over(realRoot / "device.json", """{"deviceId":"dev-junc-1"}""")
+      os.write.over(realRoot / "sessions" / "sess-j1.jsonl", sessionPayload)
+      os.write.over(
+        realRoot / "projects" / "demo" / "project.json",
+        """{"name":"demo","device":"self","workspace":"D:/tmp/demo"}"""
+      )
+      os.write.over(realRoot / "projects" / "demo" / ".stand" / "docs" / "notes.md", projectDocPayload)
+      os.write.over(realRoot / "plugins" / "sample-plugin" / "plugin.json", pluginPayload)
+      os.write.over(realRoot / "profile-db" / "K1.md", profilePayload)
+      os.write.over(realRoot / "secrets" / "api-key", secretPlaintext)
+      os.write.over(extSkill / "SKILL.md", skillPayload)
+
+      // Create a junction (Windows) or symlink (Unix) for both dataRoot and a subdirectory
+      val isWin = System.getProperty("os.name", "").toLowerCase.contains("win")
+      val junctionRoot = tmp / "junction-data"
+      val linkedSkillDir = realRoot / "skills" / "linked-skill"
+      if isWin then
+        os.proc("cmd", "/c", "mklink", "/J", junctionRoot.toString, realRoot.toString).call(check = true)
+        os.proc("cmd", "/c", "mklink", "/J", linkedSkillDir.toString, extSkill.toString).call(check = true)
+      else
+        Files.createSymbolicLink(junctionRoot.toNIO, realRoot.toNIO)
+        Files.createSymbolicLink(linkedSkillDir.toNIO, extSkill.toNIO)
+
+      (for
+        (ctx, _) <- mkCtx(junctionRoot)
+        routes = MigrationRoutes.routes(ctx, () => junctionRoot)
+        // 1. GET /migration/status
+        (stStatus, jStatus) <- getJson(routes, "/migration/status")
+        _ = assertEquals(stStatus, Status.Ok)
+        _ = assertEquals(jStatus.hcursor.get[Option[String]]("packError"), Right(None))
+        statusCats = jStatus.hcursor.downField("categories").as[List[Json]].getOrElse(Nil)
+        _ = assert(statusCats.nonEmpty, s"Expected non-empty categories in /migration/status, got: ${jStatus.noSpaces}")
+        statusTotalBytes = statusCats.flatMap(_.hcursor.get[Long]("totalBytes").toOption).sum
+        _ = assert(statusTotalBytes > 0L, s"Expected totalBytes > 0 in /migration/status, got $statusTotalBytes")
+        _ = assert(
+          !jStatus.noSpaces.contains(secretPlaintext),
+          "Secret plaintext must never appear in /migration/status"
+        )
+
+        // 2. POST /migration/pack (dryRun = true)
+        (stDry, jDry) <- postJson(
+          routes,
+          "/migration/pack",
+          Json.obj("dryRun" -> true.asJson, "allSessions" -> false.asJson, "retentionDays" -> 30.asJson)
+        )
+        _ = assertEquals(stDry, Status.Ok)
+        _ = assertEquals(jDry.hcursor.get[Boolean]("ok"), Right(true))
+        dryCats = jDry.hcursor.downField("categories").as[List[Json]].getOrElse(Nil)
+        dryInv = jDry.hcursor.downField("inventory").as[List[Json]].getOrElse(Nil)
+        _ = assert(dryCats.nonEmpty, "Expected non-empty categories in dryRun preview")
+        _ = assert(dryInv.exists(_.hcursor.get[String]("name").contains("skills")), "Expected skills in inventory")
+        drySkillBytes = dryInv
+          .find(_.hcursor.get[String]("name").contains("skills"))
+          .flatMap(_.hcursor.get[Long]("totalBytes").toOption)
+          .getOrElse(0L)
+        _ = assert(
+          drySkillBytes >= skillPayload.getBytes("UTF-8").length,
+          s"Junctioned skill should be counted, got $drySkillBytes"
+        )
+        _ = assert(!jDry.noSpaces.contains(secretPlaintext), "Secret plaintext must never appear in dryRun preview")
+
+        // 3. POST /migration/pack (dryRun = false) -> unpack & verify bytes + zero secret leakage
+        (stPack, jPack) <- postJson(
+          routes,
+          "/migration/pack",
+          Json.obj(
+            "dryRun" -> false.asJson,
+            "allSessions" -> false.asJson,
+            "passphrase" -> TestPass.asJson,
+            "outputDir" -> outDir.toString.asJson
+          )
+        )
+        _ = assertEquals(stPack, Status.Ok)
+        _ = assertEquals(jPack.hcursor.get[Boolean]("ok"), Right(true))
+        outPath = os.Path(jPack.hcursor.get[String]("outputPath").toOption.get)
+        _ = assert(os.isFile(outPath) && os.size(outPath) > 0L, "Exported tar.gz must exist and be non-empty")
+
+        extractedDir = tmp / "extracted"
+        extractedPaths = nebflow.core.migration.TarGzArchive.extractTo(outPath, extractedDir)
+        _ = assert(extractedPaths.contains("manifest.json"), "Archive must contain manifest.json")
+        _ = assert(extractedPaths.contains("secrets.enc"), "Archive must contain encrypted secrets.enc")
+        _ = assert(
+          extractedPaths.contains("skills/linked-skill/SKILL.md"),
+          "Archive must include junctioned skill file"
+        )
+        _ = assertEquals(os.read(extractedDir / "skills" / "linked-skill" / "SKILL.md"), skillPayload)
+        _ = assertEquals(os.read(extractedDir / "plugins" / "sample-plugin" / "plugin.json"), pluginPayload)
+        _ = assertEquals(os.read(extractedDir / "profile-db" / "K1.md"), profilePayload)
+
+        // Verify manifest item byte sizes match extracted files 100% and zero plaintext secret anywhere in extracted files
+        manifestJson = io.circe.parser.parse(os.read(extractedDir / "manifest.json")).toOption.get
+        manifestItems = manifestJson.hcursor.downField("items").as[List[Json]].getOrElse(Nil)
+        _ = manifestItems.foreach { item =>
+          val ap = item.hcursor.get[String]("archivePath").toOption.get
+          val sz = item.hcursor.get[Long]("sizeBytes").toOption.get
+          val f = extractedDir / os.SubPath(ap)
+          assert(os.isFile(f), s"Extracted archive missing manifest item $ap")
+          assertEquals(os.size(f), sz, s"Byte size mismatch for $ap")
+        }
+        _ = extractedPaths.foreach { rel =>
+          if rel != "secrets.enc" then
+            val f = extractedDir / os.SubPath(rel)
+            if os.isFile(f) then
+              val txt = os.read(f)
+              assert(!txt.contains(secretPlaintext), s"Secret plaintext leaked in archive entry $rel")
+        }
+      yield ()).guarantee(IO.blocking {
+        if isWin then
+          scala.util.Try(os.proc("cmd", "/c", "rmdir", junctionRoot.toString).call(check = false))
+          scala.util.Try(os.proc("cmd", "/c", "rmdir", linkedSkillDir.toString).call(check = false))
+        else
+          scala.util.Try(Files.deleteIfExists(junctionRoot.toNIO))
+          scala.util.Try(Files.deleteIfExists(linkedSkillDir.toNIO))
+        ()
+      })
+    }
+  }
+
 end DataPackRoutesSpec
