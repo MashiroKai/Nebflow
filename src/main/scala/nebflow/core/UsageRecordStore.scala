@@ -93,7 +93,9 @@ case class SessionUsageSummary(
   cacheWriteTokens: Long,
   totalTokens: Long,
   rounds: Int
-)
+):
+  /** Net new tokens excluding cached prefix reads (`max(0, input - cacheRead) + output`). */
+  def netTokens: Long = math.max(0L, inputTokens - cacheReadTokens) + outputTokens
 
 object SessionUsageSummary:
   given Encoder[SessionUsageSummary] = deriveEncoder

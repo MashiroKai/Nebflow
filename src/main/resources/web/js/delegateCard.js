@@ -142,14 +142,25 @@ function normalizeTokenUsage(raw) {
     0,
     Number(raw.totalTokens ?? inputTokens + outputTokens) || 0
   );
+  const hasNetTokens =
+    raw.netTokens !== undefined &&
+    raw.netTokens !== null &&
+    Number.isFinite(Number(raw.netTokens));
+  const netTokens = hasNetTokens
+    ? Math.max(0, Number(raw.netTokens))
+    : totalTokens;
+  const displayTokens = hasNetTokens ? netTokens : totalTokens;
   const rounds = Math.max(0, Number(raw.rounds ?? 0) || 0);
-  if (totalTokens <= 0) return null;
+  if (displayTokens <= 0 && totalTokens <= 0) return null;
   return {
     inputTokens,
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
     totalTokens,
+    netTokens,
+    displayTokens,
+    hasNetTokens,
     rounds,
   };
 }
@@ -341,6 +352,36 @@ function syncElapsedTimer() {
   }
 }
 
+/** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number }>} */
+const prevMetaState = new WeakMap();
+
+function renderFlipText(targetEl, nextText, prevText, dir) {
+  targetEl.textContent = '';
+  const shouldFlip = Boolean(prevText && prevText !== nextText);
+  if (!shouldFlip) {
+    targetEl.textContent = nextText;
+    return;
+  }
+  const offset = nextText.length - prevText.length;
+  for (let i = 0; i < nextText.length; i++) {
+    const ch = nextText[i];
+    if (ch === ' ') {
+      targetEl.appendChild(document.createTextNode(' '));
+      continue;
+    }
+    const span = document.createElement('span');
+    span.className = 'nf-dc-flip-char';
+    span.textContent = ch;
+    const prevIdx = i - offset;
+    const prevCh = prevIdx >= 0 && prevIdx < prevText.length ? prevText[prevIdx] : '';
+    if (prevCh !== ch && /[0-9.]/.test(ch)) {
+      span.dataset.prev = prevCh || ' ';
+      span.classList.add(dir === 'down' ? 'is-flipping-down' : 'is-flipping-up');
+    }
+    targetEl.appendChild(span);
+  }
+}
+
 function renderMetaRow(el, st) {
   const modelName = formatModelName(st.model);
   const diff = normalizeDiffStats(st.diffStats);
@@ -349,6 +390,16 @@ function renderMetaRow(el, st) {
   const existing = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-meta'));
   if (!modelName && !diff && !usage) {
     if (existing) existing.remove();
+    prevMetaState.delete(el);
+    return;
+  }
+
+  const addText = diff && diff.additions > 0 ? `+${diff.additions}` : '';
+  const delText = diff && diff.deletions > 0 ? `-${diff.deletions}` : '';
+  const tokText = usage ? `${formatCompactTokens(usage.displayTokens)} tok` : '';
+  const sig = `${modelName}|${addText}|${delText}|${tokText}|${diff ? diff.files : 0}`;
+  const prev = prevMetaState.get(el);
+  if (prev && prev.sig === sig && existing) {
     return;
   }
 
@@ -379,16 +430,18 @@ function renderMetaRow(el, st) {
       const filesPart = diff.files > 0 ? `变更 ${diff.files} 个文件 · ` : '';
       diffEl.title = `${filesPart}+${diff.additions} / -${diff.deletions}`;
 
-      if (diff.additions > 0) {
+      if (addText) {
         const addEl = document.createElement('span');
         addEl.className = 'nf-dc-diff-add';
-        addEl.textContent = `+${diff.additions}`;
+        const dir = prev && diff.additions < prev.addNum ? 'down' : 'up';
+        renderFlipText(addEl, addText, prev ? prev.addText : '', dir);
         diffEl.appendChild(addEl);
       }
-      if (diff.deletions > 0) {
+      if (delText) {
         const delEl = document.createElement('span');
         delEl.className = 'nf-dc-diff-del';
-        delEl.textContent = `-${diff.deletions}`;
+        const dir = prev && diff.deletions < prev.delNum ? 'down' : 'up';
+        renderFlipText(delEl, delText, prev ? prev.delText : '', dir);
         diffEl.appendChild(delEl);
       }
       rightEl.appendChild(diffEl);
@@ -397,13 +450,21 @@ function renderMetaRow(el, st) {
     if (usage) {
       const tokEl = document.createElement('span');
       tokEl.className = 'nf-dc-tokens';
-      const compactTotal = formatCompactTokens(usage.totalTokens);
-      tokEl.textContent = `${compactTotal} tok`;
-      const parts = [
-        `输入 ${usage.inputTokens.toLocaleString('en-US')}`,
-        `输出 ${usage.outputTokens.toLocaleString('en-US')}`,
-        `合计 ${usage.totalTokens.toLocaleString('en-US')} tokens`,
-      ];
+      const dir = prev && usage.displayTokens < prev.tokNum ? 'down' : 'up';
+      renderFlipText(tokEl, tokText, prev ? prev.tokText : '', dir);
+      const parts =
+        usage.hasNetTokens && usage.netTokens !== usage.totalTokens
+          ? [
+              `净消耗 ${usage.displayTokens.toLocaleString('en-US')}`,
+              `输入 ${usage.inputTokens.toLocaleString('en-US')}`,
+              `输出 ${usage.outputTokens.toLocaleString('en-US')}`,
+              `累计请求 ${usage.totalTokens.toLocaleString('en-US')}`,
+            ]
+          : [
+              `输入 ${usage.inputTokens.toLocaleString('en-US')}`,
+              `输出 ${usage.outputTokens.toLocaleString('en-US')}`,
+              `合计 ${usage.totalTokens.toLocaleString('en-US')} tokens`,
+            ];
       if (usage.cacheReadTokens > 0) {
         parts.push(`缓存命中 ${usage.cacheReadTokens.toLocaleString('en-US')}`);
       }
@@ -413,6 +474,16 @@ function renderMetaRow(el, st) {
 
     metaEl.appendChild(rightEl);
   }
+
+  prevMetaState.set(el, {
+    sig,
+    addText,
+    addNum: diff ? diff.additions : 0,
+    delText,
+    delNum: diff ? diff.deletions : 0,
+    tokText,
+    tokNum: usage ? usage.displayTokens : 0,
+  });
 }
 
 function renderCardElement(el, st) {
@@ -766,6 +837,32 @@ function ensureWsSubscribed() {
           st.model = nextModel;
           changed = true;
         }
+      }
+      if (msg.tokenUsage !== undefined) {
+        st.tokenUsage = normalizeTokenUsage(msg.tokenUsage);
+        changed = true;
+      }
+      if (changed) scheduleThrottledRefresh(id);
+    }
+  });
+
+  onMessage('delegateStatsUpdate', (msg) => {
+    for (const id of matchMsgDelegateIds(msg)) {
+      const st = ensureState(id);
+      let changed = false;
+      if (msg.diffStats !== undefined) {
+        st.diffStats = normalizeDiffStats(msg.diffStats);
+        changed = true;
+      }
+      if (msg.tokenUsage !== undefined) {
+        st.tokenUsage = normalizeTokenUsage(msg.tokenUsage);
+        if (msg.tokenUsage?.model) {
+          const nextModel = formatModelName(msg.tokenUsage.model);
+          if (nextModel && nextModel !== st.model) {
+            st.model = nextModel;
+          }
+        }
+        changed = true;
       }
       if (changed) scheduleThrottledRefresh(id);
     }

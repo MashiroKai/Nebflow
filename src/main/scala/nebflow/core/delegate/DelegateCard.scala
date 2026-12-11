@@ -179,24 +179,8 @@ object DelegateCard:
     )
     val completedAt = task.flatMap(_.completedAt)
     val resolvedModel = model.map(_.trim).filter(_.nonEmpty).orElse(rec.externalModel.map(_.trim).filter(_.nonEmpty))
-    val diffJson = diffStats.map { d =>
-      Json.obj(
-        "additions" -> d.additions.asJson,
-        "deletions" -> d.deletions.asJson,
-        "files" -> d.files.asJson,
-        "source" -> d.source.asJson
-      )
-    }
-    val usageJson = tokenUsage.map { u =>
-      Json.obj(
-        "inputTokens" -> u.inputTokens.asJson,
-        "outputTokens" -> u.outputTokens.asJson,
-        "cacheReadTokens" -> u.cacheReadTokens.asJson,
-        "cacheWriteTokens" -> u.cacheWriteTokens.asJson,
-        "totalTokens" -> u.totalTokens.asJson,
-        "rounds" -> u.rounds.asJson
-      )
-    }
+    val diffJson = diffStats.map(DelegateCard.diffStatsJson)
+    val usageJson = tokenUsage.map(DelegateCard.tokenUsageJson)
     Json.obj(
       "found" -> true.asJson,
       "id" -> rec.id.asJson,
@@ -288,5 +272,42 @@ object DelegateCard:
         // 🔴 读盘异常**不**折成 None（None 的 HTTP 语义是 404 = 记录已清理，卡片会落
         // 「引用未能解析」——那是**撒谎**）。异常照旧冒泡 ⇒ 500 ⇒ 前端「暂时读不到」。
       }
+
+  private[nebflow] def diffStatsJson(d: DelegateWorkReport.DiffSummary): Json =
+    Json.obj(
+      "additions" -> d.additions.asJson,
+      "deletions" -> d.deletions.asJson,
+      "files" -> d.files.asJson,
+      "source" -> d.source.asJson
+    )
+
+  private[nebflow] def zeroDiffStatsJson: Json =
+    Json.obj(
+      "additions" -> 0L.asJson,
+      "deletions" -> 0L.asJson,
+      "files" -> 0.asJson,
+      "source" -> "worktree".asJson
+    )
+
+  private[nebflow] def tokenUsageJson(u: nebflow.core.SessionUsageSummary): Json =
+    Json.obj(
+      "inputTokens" -> u.inputTokens.asJson,
+      "outputTokens" -> u.outputTokens.asJson,
+      "cacheReadTokens" -> u.cacheReadTokens.asJson,
+      "cacheWriteTokens" -> u.cacheWriteTokens.asJson,
+      "totalTokens" -> u.totalTokens.asJson,
+      "netTokens" -> u.netTokens.asJson,
+      "rounds" -> u.rounds.asJson
+    )
+
+  private[nebflow] def statsUpdateFrame(
+    diffStats: Option[Json] = None,
+    tokenUsage: Option[Json] = None
+  ): Json =
+    val fields = List.newBuilder[(String, Json)]
+    fields += ("type" -> "delegateStatsUpdate".asJson)
+    diffStats.foreach(d => fields += ("diffStats" -> d))
+    tokenUsage.foreach(t => fields += ("tokenUsage" -> t))
+    Json.obj(fields.result()*)
 
 end DelegateCard

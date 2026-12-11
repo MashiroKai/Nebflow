@@ -25,6 +25,43 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   protected val MaxDepth = 5
 
+  private val LiveDiffThrottleMs = 1500L
+  private val lastLiveDiffPushAt = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()
+
+  private val ReadOnlyDiffSkipTools =
+    Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "AskHost", "AskUserQuestion", "Mail")
+
+  private def maybeEmitLiveDiffStats(
+    sid: String,
+    wsSend: Json => IO[Unit],
+    calls: List[(ToolCall, ToolExecResult)]
+  ): IO[Unit] =
+    val hasMutating = calls.exists { case (c, r) => !r.isError && !ReadOnlyDiffSkipTools.contains(c.name) }
+    if !hasMutating then IO.unit
+    else
+      IO.defer {
+        val now = System.currentTimeMillis()
+        val prev = Option(lastLiveDiffPushAt.get(sid)).map(_.longValue()).getOrElse(0L)
+        if now - prev < LiveDiffThrottleMs then IO.unit
+        else
+          lastLiveDiffPushAt.put(sid, java.lang.Long.valueOf(now))
+          IO.blocking(nebflow.core.delegate.DelegateRegistry.find(sid))
+            .flatMap {
+              case None => IO.unit
+              case Some(rec) =>
+                IO.blocking(nebflow.core.delegate.DelegateWorkReport.worktreeDiffStat(rec)).flatMap { diffOpt =>
+                  val diffJson = diffOpt
+                    .map(nebflow.core.delegate.DelegateCard.diffStatsJson)
+                    .getOrElse(nebflow.core.delegate.DelegateCard.zeroDiffStatsJson)
+                  val frame = nebflow.core.delegate.DelegateCard.statsUpdateFrame(diffStats = Some(diffJson))
+                  wsSend(frame).handleErrorWith(_ => IO.unit)
+                }
+            }
+            .handleErrorWith(_ => IO.unit)
+            .start
+            .void
+      }
+
   // R1（wait-timeout-fix，2026-09-03）→ permission-landing 批 P1（2026-11-18 重派
   // 裁定「超时必到」）：R1 移除的是「用户**能答**时 5min 定时器抢先自动拒绝」；
   // 但「用户**答不了**」（目标会话不可达 / 卡从未渲染到任何窗口）时无界等待成了
@@ -2138,6 +2175,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       freshResults <-
         if sessionIdOpt.exists(resources.protectedExecutions.contains) then filteredCalls.traverse(runTool)
         else filteredCalls.parTraverse(runTool)
+      _ <-
+        if isSubagent then sessionIdOpt.fold(IO.unit)(sid => maybeEmitLiveDiffStats(sid, state.wsSend, freshResults))
+        else IO.unit
       guardedBatch <-
         if sessionIdOpt.exists(resources.protectedExecutions.contains) then IO.pure(freshResults)
         else ToolResultGuard.guardBatch(freshResults, state.sessionId.getOrElse("default"))

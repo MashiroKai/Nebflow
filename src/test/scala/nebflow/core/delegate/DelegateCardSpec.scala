@@ -222,8 +222,17 @@ class DelegateCardSpec extends FunSuite:
     assertEquals(c.downField("diffStats").get[Long]("deletions").toOption, Some(9L))
     assertEquals(c.downField("diffStats").get[Int]("files").toOption, Some(3))
     assertEquals(c.downField("tokenUsage").get[Long]("totalTokens").toOption, Some(18400L))
+    assertEquals(c.downField("tokenUsage").get[Long]("netTokens").toOption, Some(14400L))
     assertEquals(c.downField("tokenUsage").get[Long]("inputTokens").toOption, Some(12100L))
     assertEquals(c.downField("tokenUsage").get[Long]("outputTokens").toOption, Some(6300L))
+
+    val wsFrame = DelegateCard.statsUpdateFrame(
+      diffStats = Some(DelegateCard.diffStatsJson(diff)),
+      tokenUsage = Some(DelegateCard.tokenUsageJson(usage))
+    )
+    assertEquals(wsFrame.hcursor.get[String]("type").toOption, Some("delegateStatsUpdate"))
+    assertEquals(wsFrame.hcursor.downField("diffStats").get[Long]("additions").toOption, Some(42L))
+    assertEquals(wsFrame.hcursor.downField("tokenUsage").get[Long]("netTokens").toOption, Some(14400L))
 
     // Legacy / absent metadata: externalModel fallback works and null fields don't error
     val legacyJson = DelegateCard.cardJson(rec, None, liveRunning = false, None, archived = false)
@@ -231,6 +240,63 @@ class DelegateCardSpec extends FunSuite:
     assertEquals(lc.get[String]("model").toOption, Some("external-fallback-model"))
     assert(lc.downField("diffStats").focus.exists(_.isNull))
     assert(lc.downField("tokenUsage").focus.exists(_.isNull))
+  }
+
+  test("worktreeDiffStat uses closest integration merge-base and filters lockfiles") {
+    val root = os.temp.dir()
+    def git(args: String*): String =
+      val res = os.proc("git", "-C", root.toString, args).call(check = true, mergeErrIntoOut = true)
+      res.out.trim()
+
+    git("init", "-b", "main")
+    git("config", "user.email", "test@stand.local")
+    git("config", "user.name", "Stand Test")
+    os.write(root / "base.txt", "line1\n")
+    git("add", "base.txt")
+    git("commit", "-m", "init main")
+    val mainSha = git("rev-parse", "HEAD")
+
+    // Advance feat/base far ahead of main
+    git("checkout", "-b", "feat/base")
+    os.write(root / "history.txt", (1 to 50).map(i => s"hist-$i").mkString("\n") + "\n")
+    git("add", "history.txt")
+    git("commit", "-m", "feat/base advance")
+    val featBaseSha = git("rev-parse", "HEAD")
+
+    // Delegate worktree branches off feat/base even though rec.baseSha recorded mainSha
+    val wtDir = os.temp.dir()
+    os.remove.all(wtDir)
+    git("worktree", "add", "-b", "delegate/task-1", wtDir.toString, featBaseSha)
+    os.write(wtDir / "app.scala", "val a = 1\nval b = 2\nval c = 3\n")
+    os.write(wtDir / "package-lock.json", (1 to 40).map(i => s""""k$i": $i""").mkString("\n") + "\n")
+    os.proc("git", "-C", wtDir.toString, "add", "app.scala", "package-lock.json").call(check = true)
+    os.proc("git", "-C", wtDir.toString, "commit", "-m", "delegate edit").call(check = true)
+
+    val rec = DelegateRegistry.Record(
+      id = "delegate-wt-diff",
+      executor = "nebflow",
+      cwd = root.toString,
+      worktree = Some(wtDir.toString),
+      baseBranch = Some("main"),
+      baseSha = Some(mainSha),
+      project = Some("stand"),
+      projectBinding = None,
+      taskId = None,
+      parentSessionId = "sess-root",
+      title = "wt-diff",
+      createdAt = 1000L
+    )
+
+    val summary = DelegateWorkReport.worktreeDiffStat(rec)
+    assertEquals(
+      summary,
+      Some(DelegateWorkReport.DiffSummary(additions = 3L, deletions = 0L, files = 1, source = "worktree"))
+    )
+
+    scala.util.Try(
+      os.proc("git", "-C", root.toString, "worktree", "remove", "--force", wtDir.toString).call(check = false)
+    )
+    scala.util.Try(os.remove.all(root))
   }
 
 end DelegateCardSpec
