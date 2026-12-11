@@ -463,6 +463,31 @@ export function insertIntoComposer(input, text, range) {
 }
 
 /**
+ * 拾取后把**焦点与光标**钉回 composer（作者报障批 2026-12-11「用完 @ / # 之后
+ * 打不了字」的收口判据）。
+ *
+ * 拾取的三条腿（鼠标 mousedown 腿、键盘 Enter/Tab 腿、组字期 blur→focus 腿）都以
+ * 「输入框保持聚焦、光标落在插入内容末尾」为验收。`insertIntoComposer` 已写好值并
+ * setSelectionRange，但**焦点归属**不在它手上：mousedown 的 preventDefault 只挡住
+ * 默认焦点搬运，手机上点按/外点、或用另一个面抢焦之后，activeElement 可能不在
+ * 输入框上 —— 此时 `bindComposerKeys` 的 keydown 缺口完全收不到键，用户看到的就是
+ * 「打不了字」。所以每次拾取后同步一次焦点与光标（幂等：已经聚焦时只是重钉光标）。
+ *
+ * @param {HTMLTextAreaElement} input
+ * @returns {void}
+ */
+function settleComposerFocus(input) {
+  if (!input) return;
+  const pos = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+  try {
+    if (document.activeElement !== input) {
+      input.focus({ preventScroll: true });
+    }
+    input.setSelectionRange(pos, pos);
+  } catch { /* 非文本控件：值已落，焦点语义交给宿主 */ }
+}
+
+/**
  * 把第 index 个候选插入 token 区间，光标落在尾随空格之后。
  * @param {number} index
  * @returns {void}
@@ -475,12 +500,13 @@ function pickToken(index) {
   const token = parseToken(input, spec, composing);
   closeTokenDropdown();
   if (!token) {
-    input.focus();
+    settleComposerFocus(input);
     return;
   }
   if (composing) {
     // 组字期鼠标拾取：先杀 IME 会话（blur→focus，此时 blur 监听的 closeTokenDropdown
-    // 为幂等 no-op），再在微任务后按预览区间置换（无论 blur 回退还是提交都整体替换）。
+    // 为幂等 no-op；imeGuard 的 blur 腿同时清掉组字标志，见该文件 stuck-flag 注），
+    // 再在微任务后按预览区间置换（无论 blur 回退还是提交都整体替换）。
     input.blur();
     input.focus();
     queueMicrotask(() => {
@@ -492,6 +518,7 @@ function pickToken(index) {
       if (typeof spec.onPick === 'function') {
         try { spec.onPick(item); } catch (_) { /* provider 附加动作失败不影响插入 */ }
       }
+      settleComposerFocus(input);
     });
     return;
   }
@@ -501,6 +528,7 @@ function pickToken(index) {
   if (typeof spec.onPick === 'function') {
     try { spec.onPick(item); } catch (_) { /* provider 附加动作失败不影响插入 */ }
   }
+  settleComposerFocus(input);
 }
 
 /**

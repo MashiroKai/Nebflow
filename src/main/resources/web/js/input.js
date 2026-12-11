@@ -243,6 +243,39 @@ export function dispatchUserMessageFrames({ sessionId, content, clientMessageId,
 }
 
 
+/**
+ * 输入框清空**唯一入口**（2026-12-11 作者报障批「@ 发送完了但是输入框还残留」）。
+ *
+ * Why this exists: 发送族有十四条腿会清空输入框（普通发送 / 排队 / 忙时直投 /
+ * 离线入队 / skill / ask / compact / 斜杠 / 语音），此前每条腿各自手写
+ * 「`input.value=''` + `style.height='auto'` + `saveInputDraft()`」三连。文本是清
+ * 掉了，但**同一份状态的另外三个面没人管**：
+ *   ① `#composer-bot-chips` 的 `@` 胶囊（= 输入文本的派生视图，只有 input/composer-
+ *      text-set 事件会重同步 —— 程序化写值一条都不发 input 事件）；
+ *   ② `#mention-dropdown` 补全浮层（token 已经不存在，弹层却留在 on 态）；
+ *   ③ `/` 斜杠浮层（同②）。
+ * 于是「@Mashiro」发出去、文字区清空、胶囊与弹层却留在原处（作者 2026-12-11 21:52
+ * 手机截图实证：绿色气泡已发出、输入栏顶部仍挂 `@Mashiro ×`）。修法不是给十四条腿
+ * 各补一句，而是让清空**只有这一个入口**：文本/行高/光标走 `setComposerText` 单点
+ * 程序化写值，胶囊与两个浮层随**同一个事件**复位，草稿在同一处落盘。
+ *
+ * @param {any} view 目标视图（`view.dom.input` 缺席时静默 no-op）
+ * @returns {void}
+ */
+function clearComposer(view) {
+  const input = view?.dom?.input;
+  if (!input) return;
+  // 程序化写值单点（input/autosize.js）：值、塌陷量高、光标、以及触发
+  // `composer-text-set` —— 胶囊与补全浮层的既有监听都挂在这个事件上。
+  setComposerText(input, '');
+  // 显式再收一遍（幂等）：事件监听的装配时机早于任何发送腿成立，但清空语义
+  // 不依赖装配顺序 —— 这四条就是「清空输入框」的全部所指。
+  syncComposerBotChips(input);
+  closeTokenDropdown();
+  closeSlashDropdown();
+  saveInputDraft(view.sessionId, view);
+}
+
 // resend-dedup 批（修复批 #569）：`resendId` = **同一条逻辑消息**重发时携带的
 // 原 clientMessageId（重试/重发腿从 state.lastUserSendId[sid] 取）。语义分叉：
 //   · 全新发送（resendId 缺省）⇒ 新 id + 乐观气泡 + 落盘 + 入历史（原状）；
@@ -324,15 +357,11 @@ export function send(resendId, targetView) {
         };
         if (v.sessionId) state.lastUserSendId[v.sessionId] = item.clientMessageId;
         dispatchQueuedItemNow(v.sessionId, item, { quiesce: false, newTurn: false });
-        input.value = '';
-        input.style.height = 'auto';
-        saveInputDraft(v.sessionId);
+        clearComposer(v);
         return;
       }
       queueMessage(v, text, [], skillName);
-      input.value = '';
-      input.style.height = 'auto';
-      saveInputDraft(v.sessionId);
+      clearComposer(v);
       setTimeout(() => { v.isSending = false; }, 300);
       return;
     }
@@ -345,10 +374,7 @@ export function send(resendId, targetView) {
     sendWs({ type: 'skill', skillName, input: text, clientMessageId: skillId, sessionId: v.sessionId });
     renderSkillBubble(skillName, text);
     saveMsg({type:'user', text, attachments: (v.pendingAttachments||[]).map(a=>({type:a.type,name:a.name,preview:a.preview}))});
-    input.value = '';
-    input.style.height = 'auto';
-    saveInputDraft(v.sessionId);
-    setTimeout(() => { v.isSending = false; }, 300);
+    clearComposer(v);
     return;
   }
   // If in ask mode, send as ask question
@@ -363,10 +389,7 @@ export function send(resendId, targetView) {
     sendWs({ type: 'ask', question: text, sessionId: v.sessionId });
     state.sessionAskBuffers[v.sessionId] = { question: text, answer: '' };
     renderAskBubble(text);
-    input.value = '';
-    input.style.height = 'auto';
-    saveInputDraft(v.sessionId);
-    setTimeout(() => { v.isSending = false; }, 300);
+    clearComposer(v);
     return;
   }
   // If in compact mode, send as compact command (empty input is OK — triggers default compact)
@@ -382,9 +405,7 @@ export function send(resendId, targetView) {
       // 命令面退役成为网关静默 no-op，direct 直投 = 静默丢失；入队保持现状端到
       // 端行为逐字节不变（作者令的直通面对象是普通输入文本，不含此遗留腿）。
       queueMessage(v, text, [], null, 'compact');
-      input.value = '';
-      input.style.height = 'auto';
-      saveInputDraft(v.sessionId);
+      clearComposer(v);
       setTimeout(() => { v.isSending = false; }, 300);
       return;
     }
@@ -393,19 +414,14 @@ export function send(resendId, targetView) {
     renderSystemBubble(text
       ? t('slash.compactDone') + ' — ' + text
       : t('slash.compactDone'));
-    input.value = '';
-    input.style.height = 'auto';
-    saveInputDraft(v.sessionId);
-    setTimeout(() => { v.isSending = false; }, 300);
+    clearComposer(v);
     return;
   }
   // Allow slash commands (except /ask <question> which sends to the agent)
   // even when the session is busy — they are UI/meta operations.
   if (text.startsWith('/') && !text.startsWith('/ask ')) {
     if (handleSlash(text)) {
-      input.value = '';
-      input.style.height = 'auto';
-      saveInputDraft(v.sessionId);
+      clearComposer(v);
       setTimeout(() => { v.isSending = false; }, 300);
       return;
     }
@@ -507,15 +523,13 @@ export function send(resendId, targetView) {
       // 上屏气泡」随本批退役；当前回复完成后 drain 腿逐条补渲气泡）。离线腿
       // （WS 未开）的「待送达」乐观气泡不受本批影响，照旧。
       queueMessage(v, text, v.pendingAttachments);
-      input.value = '';
-      input.style.height = 'auto';
+      clearComposer(v);
       v.pendingAttachments = [];
       // uifix 批 2026-10-22：发送族清空 = 渐隐退场动画（chat.js 清空动画单点；
       // 旧 innerHTML='' 瞬时蒸发退役）。随后的 renderQuoteStrip（同空数组）在
       // renderAttachmentPreview 内命中「清空动画在播 + 空数据」闸，不打断动画。
       clearAttachmentStripAnimated({ attPreviewEl: v.dom.attPreview });
       renderQuoteStrip({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments }); // quote-message 一期：排队后引用 chip 随 pending 清空
-      saveInputDraft(v.sessionId);
       setTimeout(() => { v.isSending = false; }, 300);
       return;
     }
@@ -551,13 +565,11 @@ export function send(resendId, targetView) {
     // 看门/计时照旧）。
     // wire:'immediate' —— 纯文本走 immediateInput 帧（引擎最近边界注入的承载帧）。
     dispatchQueuedItemNow(v.sessionId, directItem, { quiesce: false, newTurn: false, wire: 'immediate' });
-    input.value = '';
-    input.style.height = 'auto';
+    clearComposer(v);
     v.pendingAttachments = [];
     // uifix 批 2026-10-22：清空动画（同排队腿）。
     clearAttachmentStripAnimated({ attPreviewEl: v.dom.attPreview });
     renderQuoteStrip({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments });
-    saveInputDraft(v.sessionId);
     // isSending 防双击debounce 由 dispatchQueuedItemNow 的 view 腿统一收口，此处不再重复。
     return;
   }
@@ -590,15 +602,12 @@ export function send(resendId, targetView) {
       state.sessionAskBuffers[v.sessionId] = { question, answer: '' };
       renderAskBubble(question);
     }
-    input.value = '';
-    saveInputDraft(v.sessionId);
+    clearComposer(v);
     setTimeout(() => { v.isSending = false; }, 300);
     return;
   }
   if (handleSlash(text)) {
-    input.value = '';
-    input.style.height = 'auto';
-    saveInputDraft(v.sessionId);
+    clearComposer(v);
     // Debounce: keep lock briefly to prevent accidental double-trigger of slash commands
     setTimeout(() => { v.isSending = false; }, 300);
     return;
@@ -660,16 +669,14 @@ export function send(resendId, targetView) {
   } catch (e) {
     console.error('WebSocket send failed:', e);
   }
-  input.value = '';
-  input.style.height = 'auto';
-  syncComposerBotChips(input);
+  // 清空输入框（文本 + 行高 + @ 胶囊 + @/# 补全浮层 + 斜杠浮层 + 草稿落盘）：
+  // 唯一入口见 clearComposer —— 发送族每一步都走它，不允许再手写三连。
+  clearComposer(v);
   v.pendingAttachments = [];
   // uifix 批 2026-10-22：发送消费 = 渐隐退场动画（同排队腿；renderQuoteStrip 的
   // 空数据重渲染在 renderAttachmentPreview 内命中「动画在播」闸不打断）。
   clearAttachmentStripAnimated({ attPreviewEl: v.dom.attPreview });
   renderQuoteStrip({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments }); // quote-message 一期：发送完成 = 引用态消费（清空时机之一，spec §2.2）
-  // Immediately clear the draft for this session so it is not restored after refresh
-  saveInputDraft(v.sessionId);
   // ①-2 (2026-09-11) 乐观置位时序校验 —— 本地派发 = 新 turn 的起点，因此它「在
   // 已有终止帧时间戳之后」：允许置位并取代该时间戳（main.js 的 re-arm 闸靠它复位；
   // 否则上一 turn 的终止戳会把本次新 turn 的每一帧都挡在闸外）。
@@ -1040,15 +1047,11 @@ function enqueueOfflineMessage(v, text) {
   renderUserBubble(text, v.pendingAttachments, undefined, { msgId: item.clientMessageId, pending: true });
   // conn-liveness（对话层活性批 2026-10-22）：滞留计数变化 ⇒ 顶栏横幅立即重读。
   state.updateConnBanner?.();
-  const input = v.dom.input;
-  input.value = '';
-  input.style.height = 'auto';
-  syncComposerBotChips(input);
+  clearComposer(v);
   v.pendingAttachments = [];
   // uifix 批 2026-10-22：离线入队消费 = 渐隐退场动画（同发送腿）。
   clearAttachmentStripAnimated({ attPreviewEl: v.dom.attPreview });
   renderQuoteStrip({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments }); // 引用 chip 随 pending 清空（同发送/排队腿）
-  saveInputDraft(v.sessionId);
   setTimeout(() => { v.isSending = false; }, 300);
 }
 
@@ -2379,8 +2382,9 @@ export function initInput(view) {
           input.value = text;
           send();
           const ok = input.value !== text;
-          input.value = '';
-          input.style.height = 'auto';
+          // 语音腿也走清空唯一入口（胶囊/浮层与文本同一处复位）；send() 已清过时
+          // 这是一次幂等 no-op。
+          clearComposer(view);
           return ok;
         },
         // Push-to-talk and voice mode share one mic session.
