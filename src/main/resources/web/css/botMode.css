@@ -1122,9 +1122,29 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 .bot-profile-name-input {
+  width: 180px;
+  max-width: 100%;
+  box-sizing: border-box;
   font-weight: 500;
   font-size: var(--ds-fs-body);
-  padding: 6px 10px;
+  padding: 5px 10px;
+  text-align: right;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-chip);
+  color: var(--ds-text);
+  transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
+}
+
+.bot-profile-name-input:hover {
+  background: var(--ds-control-bg);
+  border-color: var(--ds-border-hairline);
+}
+
+.bot-profile-name-input:focus {
+  outline: none;
+  background: var(--ds-control-bg);
+  border-color: rgb(var(--sapphire) / 0.55);
 }
 
 .bot-profile-pixel-panel {
@@ -1159,13 +1179,89 @@ body.mobile-layer .bot-subpage-scroll {
 .bot-profile-config-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--set-group-gap, 14px);
   min-width: 0;
 }
 
-.bot-profile-config-section .bot-field {
-  margin-bottom: 0;
+.bot-profile-ap-shell .profile-set-card {
+  padding: var(--set-card-pad-y, 6px) 0;
+}
+
+.bot-profile-ap-shell .bot-profile-soul-card {
+  padding: var(--ds-space-3) var(--set-row-pad-x);
+}
+
+.bot-profile-ap-shell .bot-profile-danger-card {
+  padding: 0;
+}
+
+.bot-profile-ap-shell .set-row-hint {
+  padding: 0 var(--set-row-pad-x) var(--ds-space-2);
+}
+
+.bot-profile-ap-shell .set-row-hint + .set-row,
+.bot-profile-ap-shell .set-row-hint + .set-nav {
+  position: relative;
+}
+
+.bot-profile-ap-shell .set-row-hint + .set-row::before,
+.bot-profile-ap-shell .set-row-hint + .set-nav::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
+  right: var(--set-row-pad-x);
+  height: 1px;
+  background: var(--ds-border-hairline);
+}
+
+.bot-profile-ap-shell .set-row .set-row-ctrl {
+  max-width: 44%;
+  justify-content: flex-end;
+}
+
+.bot-profile-ap-shell .set-row .set-row-ctrl .stand-select {
+  width: auto;
   min-width: 0;
+  max-width: 100%;
+}
+
+.bot-profile-subpage-field {
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
+}
+
+.bot-subpage-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--set-group-gap, 14px);
+}
+
+.bot-subpage-back-btn {
+  flex-shrink: 0;
+}
+
+.bot-profile-delete-btn {
+  width: 100%;
+  min-height: var(--set-row-h, 44px);
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
+  border: none;
+  background: transparent;
+  color: var(--color-danger, #ef4444);
+  font-family: inherit;
+  font-size: var(--ds-fs-body);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--dur-2) ease;
+}
+
+.bot-profile-delete-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 8%, transparent);
+}
+
+.bot-profile-delete-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .bot-profile-intro-input {
@@ -2747,22 +2843,12 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   }
 }
 
-/* ── Per-Bot Feishu Binding (Desktop-only, QR-driven minimal design) ─────── */
-body.mobile-layer .bot-feishu-section {
-  display: none !important;
-}
-
-.bot-feishu-card {
-  background: var(--ds-control-bg);
-  border-color: var(--ds-border);
-  border-radius: var(--ds-radius-card-md);
-}
-
+/* ── Per-Bot Feishu Binding (Subpage, QR-driven minimal design) ─────── */
 .bot-feishu-unbound-face,
 .bot-feishu-bound-face {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-3);
+  gap: var(--ds-space-2);
 }
 
 .bot-feishu-unbound-face[hidden],
@@ -2772,39 +2858,12 @@ body.mobile-layer .bot-feishu-section {
   display: none;
 }
 
-.bot-feishu-bound-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-1h);
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--ds-radius-input);
-  background: var(--glass-etched-bg);
-}
-
-.bot-feishu-bound-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  font-size: var(--ds-fs-meta);
-  line-height: 1.45;
-}
-
-.bot-feishu-bound-label {
-  color: var(--color-frame-text-muted);
-  flex-shrink: 0;
-}
-
-.bot-feishu-bound-value {
-  color: var(--color-frame-text-bright, var(--color-text));
-  font-weight: 500;
-  overflow-wrap: anywhere;
-  text-align: right;
+.bot-feishu-scan-inline {
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
 }
 
 .bot-feishu-actions {
-  margin-top: var(--ds-space-1);
+  padding: var(--ds-space-1) var(--set-row-pad-x) var(--ds-space-2);
   justify-content: flex-end;
 }
 

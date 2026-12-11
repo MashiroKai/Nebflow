@@ -17,7 +17,7 @@ import { botEnabled } from './featureFlags.js';
 import { createPlusIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
-import { createIconsIn } from './utils.js';
+import { createIconsIn, statusIcon } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect, placeStandPopover } from './components/standSelect.js';
 import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegmentedBar, setUiSegmentedValue } from './uiKit.js';
@@ -327,7 +327,7 @@ export async function createBot({ name, avatar, avatarDataUrl = undefined, intro
 }
 
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
@@ -338,6 +338,7 @@ export async function updateBot(id, opts = {}) {
   if (plugins !== undefined) payload.plugins = plugins;
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (modelRef !== undefined) payload.modelRef = modelRef || null;
+  if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -1389,117 +1390,77 @@ export function openBotProfileModal(bot) {
     modal.appendChild(profileHeader);
   }
 
-  let activeBotInfoPopover = null;
-  const closeBotInfoPopover = () => {
-    if (!activeBotInfoPopover) return;
-    activeBotInfoPopover.cleanup();
-    activeBotInfoPopover.btn.setAttribute('aria-expanded', 'false');
-    activeBotInfoPopover.el.remove();
-    activeBotInfoPopover = null;
-  };
-  const toggleBotInfoPopover = (btn, title, bodyText) => {
-    if (activeBotInfoPopover && activeBotInfoPopover.btn === btn) {
-      closeBotInfoPopover();
-      return;
-    }
-    closeBotInfoPopover();
-    const pop = document.createElement('div');
-    pop.className = 'mp-info-popover';
-    pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', title);
-    const head = document.createElement('div');
-    head.className = 'mp-info-popover-title';
-    head.textContent = title;
-    const body = document.createElement('div');
-    body.className = 'mp-info-popover-body';
-    body.textContent = bodyText;
-    pop.append(head, body);
-    document.body.appendChild(pop);
-    placeStandPopover(pop, btn, { gap: 6 });
-    btn.setAttribute('aria-expanded', 'true');
-    const onPointerDown = (ev) => {
-      const target = ev.target instanceof Node ? ev.target : null;
-      if (!target || (!pop.contains(target) && !btn.contains(target))) closeBotInfoPopover();
-    };
-    const onKeyDown = (ev) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        closeBotInfoPopover();
-      }
-    };
-    const onResize = () => closeBotInfoPopover();
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', onResize);
-    activeBotInfoPopover = {
-      el: pop,
-      btn,
-      cleanup: () => {
-        document.removeEventListener('pointerdown', onPointerDown);
-        document.removeEventListener('keydown', onKeyDown, true);
-        window.removeEventListener('resize', onResize);
-      },
-    };
-  };
-  const createBotInfoBtn = (title, bodyText) => {
-    const infoBtn = document.createElement('button');
-    infoBtn.type = 'button';
-    infoBtn.className = 'mp-info-btn';
-    infoBtn.textContent = 'i';
-    infoBtn.setAttribute('aria-label', `${title} 说明`);
-    infoBtn.setAttribute('aria-expanded', 'false');
-    infoBtn.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      toggleBotInfoPopover(infoBtn, title, bodyText);
-    });
-    return infoBtn;
-  };
-  const createBotSectionCard = (labelText) => {
+  const createBotSectionCard = (extraClass = '') => {
     const sec = document.createElement('div');
     sec.className = 'profile-sec';
-    if (labelText) {
-      const lbl = document.createElement('div');
-      lbl.className = 'profile-sec-label';
-      lbl.textContent = labelText;
-      sec.appendChild(lbl);
-    }
     const card = document.createElement('div');
-    card.className = 'set-card profile-set-card';
+    card.className = `set-card profile-set-card${extraClass ? ` ${extraClass}` : ''}`;
+    const group = document.createElement('div');
+    group.className = 'set-group';
+    group.setAttribute('role', 'group');
+    card.appendChild(group);
     sec.appendChild(card);
-    return { sec, card };
+    return { sec, card, group };
   };
-  const createBotSettingRow = ({ title, desc, infoText, ctrlEl, stacked = false, inlineKeep = false, extraClass = '' }) => {
+  const createBotSettingRow = ({ icon = '', title, ctrlEl, hint = '', extraClass = '' }) => {
+    const frag = document.createDocumentFragment();
     const row = document.createElement('div');
-    row.className = `profile-row${stacked ? ' profile-row--stack' : ' profile-row--stack-mobile'}${inlineKeep ? ' profile-row--inline-keep' : ''}${extraClass ? ` ${extraClass}` : ''}`;
-    const left = document.createElement('div');
-    left.className = 'profile-row-left';
-    const titleEl = document.createElement('div');
-    titleEl.className = 'profile-row-title';
-    const titleSpan = document.createElement('span');
-    titleSpan.textContent = title;
-    titleEl.appendChild(titleSpan);
-    if (infoText) titleEl.appendChild(createBotInfoBtn(title, infoText));
-    left.appendChild(titleEl);
-    if (desc) {
-      const descEl = document.createElement('div');
-      descEl.className = 'profile-row-desc';
-      descEl.textContent = desc;
-      left.appendChild(descEl);
+    row.className = `set-row sp-panel-row bot-profile-row${extraClass ? ` ${extraClass}` : ''}`;
+    if (icon) {
+      const ic = document.createElement('span');
+      ic.className = 'set-nav-ic';
+      ic.setAttribute('aria-hidden', 'true');
+      setHtmlTree(ic, statusIcon(icon, 16));
+      row.appendChild(ic);
     }
-    row.appendChild(left);
+    const labelEl = document.createElement('span');
+    labelEl.className = 'set-row-label';
+    labelEl.title = title;
+    labelEl.textContent = title;
+    row.appendChild(labelEl);
     if (ctrlEl) {
-      if (stacked) {
-        row.appendChild(ctrlEl);
-      } else {
-        const ctrl = document.createElement('div');
-        ctrl.className = 'profile-row-ctrl';
-        ctrl.appendChild(ctrlEl);
-        row.appendChild(ctrl);
-      }
+      const ctrl = document.createElement('span');
+      ctrl.className = 'set-row-ctrl';
+      ctrl.appendChild(ctrlEl);
+      row.appendChild(ctrl);
     }
-    return row;
+    frag.appendChild(row);
+    if (hint) {
+      const hintEl = document.createElement('div');
+      hintEl.className = 'set-row-hint';
+      hintEl.textContent = hint;
+      frag.appendChild(hintEl);
+    }
+    return { frag, row, labelEl };
+  };
+  const createBotNavRow = ({ icon = '', title, value = '', onClick, extraClass = '' }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `set-nav bot-profile-nav${extraClass ? ` ${extraClass}` : ''}`;
+    if (icon) {
+      const ic = document.createElement('span');
+      ic.className = 'set-nav-ic';
+      ic.setAttribute('aria-hidden', 'true');
+      setHtmlTree(ic, statusIcon(icon, 16));
+      btn.appendChild(ic);
+    }
+    const labelEl = document.createElement('span');
+    labelEl.className = 'set-nav-label';
+    labelEl.title = title;
+    labelEl.textContent = title;
+    const valEl = document.createElement('span');
+    valEl.className = 'set-nav-val';
+    if (value) {
+      valEl.textContent = value;
+      valEl.title = value;
+    }
+    const chev = document.createElement('span');
+    chev.className = 'set-nav-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    setHtmlTree(chev, statusIcon('chevron-right', 16));
+    btn.append(labelEl, valEl, chev);
+    if (typeof onClick === 'function') btn.addEventListener('click', onClick);
+    return { btn, valEl };
   };
 
   const pane = document.createElement('section');
@@ -1634,29 +1595,6 @@ export function openBotProfileModal(bot) {
   introInput.setAttribute('aria-label', '人设 / 介绍');
   if (currentBot.intro) introInput.value = currentBot.intro;
 
-  let selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
-  const modelPicker = createStandSelect({
-    multiple: false,
-    searchable: true,
-    clearable: false,
-    fullWidth: false,
-    cascaded: true,
-    prefix: '模型',
-    className: 'bot-profile-model-picker',
-    placeholder: '跟随全局默认',
-    emptyText: '加载模型列表中…',
-    searchPlaceholder: '搜索模型…',
-    ariaLabel: '模型（可选）',
-    options: [
-      { value: '', label: '跟随全局默认' },
-      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef, group: selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '' }] : []),
-    ],
-    value: selectedModelRef,
-    onChange: (val) => {
-      selectedModelRef = typeof val === 'string' ? val.trim() : '';
-    },
-  });
-
   let selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
   const subagentModelPicker = createStandSelect({
     multiple: false,
@@ -1664,7 +1602,7 @@ export function openBotProfileModal(bot) {
     clearable: false,
     fullWidth: false,
     cascaded: true,
-    prefix: '子智能体',
+    prefix: '',
     className: 'bot-profile-subagent-model-picker',
     placeholder: t('bot.subagentModelFollow'),
     emptyText: '加载模型列表中…',
@@ -1680,46 +1618,15 @@ export function openBotProfileModal(bot) {
     },
   });
 
-  let selectedSafetyMode = currentBot.safetyMode ? String(currentBot.safetyMode).trim() : '';
-  const safetyModeField = document.createElement('div');
-  safetyModeField.className = 'bot-field';
-  const safetyModeLabel = document.createElement('span');
-  safetyModeLabel.className = 'bot-field-label';
-  safetyModeLabel.textContent = t('bot.safetyModeLabel');
-  const safetyModePicker = createStandSelect({
-    multiple: false,
-    searchable: false,
-    clearable: false,
-    fullWidth: false,
-    prefix: '权限',
-    className: 'bot-profile-safety-picker',
-    placeholder: t('bot.safetyModeFollow'),
-    ariaLabel: t('bot.safetyModeLabel'),
-    options: [
-      { value: '', label: t('bot.safetyModeFollow') },
-      { value: 'confirm-edits', label: t('composer.safety.confirmEdits') },
-      { value: 'auto-edits', label: t('composer.safety.autoEdits') },
-      { value: 'auto-all', label: t('composer.safety.autoAll') },
-    ],
-    value: selectedSafetyMode,
-    onChange: (val) => {
-      selectedSafetyMode = typeof val === 'string' ? val.trim() : '';
-    },
-  });
-  const safetyModeHint = document.createElement('div');
-  safetyModeHint.className = 'bot-field-hint';
-  safetyModeHint.textContent = t('bot.safetyModeHint');
-  safetyModeField.append(safetyModeLabel, safetyModePicker.el, safetyModeHint);
-
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsPicker = createStandSelect({
     multiple: true,
     searchable: true,
     clearable: true,
     fullWidth: false,
-    prefix: '项目',
+    prefix: '',
     className: 'bot-profile-project-picker',
-    placeholder: '选择归属项目…',
+    placeholder: '未绑定',
     emptyText: '加载项目列表中…',
     searchPlaceholder: '搜索项目…',
     clearLabel: '清空',
@@ -1737,9 +1644,9 @@ export function openBotProfileModal(bot) {
     searchable: true,
     clearable: true,
     fullWidth: false,
-    prefix: '插件',
+    prefix: '',
     className: 'bot-profile-plugin-picker',
-    placeholder: '选择 Bot 型插件…',
+    placeholder: '未启用',
     emptyText: '加载 Bot 型插件列表中…',
     searchPlaceholder: '搜索 Bot 型插件…',
     clearLabel: '清空',
@@ -1794,110 +1701,125 @@ export function openBotProfileModal(bot) {
   window.addEventListener('fm-conv-pinned-changed', onBotPinSync);
   pinHolder.appendChild(pinBtn);
 
-  const modelGroup = createBotSectionCard('模型配置');
-  modelGroup.card.append(
-    createBotSettingRow({
-      title: 'Bot 默认模型',
-      desc: '当前 Bot 对话与工具调用使用的模型',
-      infoText: '当前 Bot 对话与工具调用使用的模型；未设置时跟随全局默认模型。',
-      ctrlEl: modelPicker.el,
-    }),
-    createBotSettingRow({
-      title: t('bot.subagentModel'),
-      desc: '此 Bot 派发后台任务时使用的模型',
-      infoText: t('bot.subagentModelHint'),
-      ctrlEl: subagentModelPicker.el,
-    }),
-    createBotSettingRow({
-      title: t('bot.safetyModeLabel'),
-      desc: t('bot.safetyModeHint'),
-      infoText: t('bot.safetyModeHint'),
-      ctrlEl: safetyModePicker.el,
-    })
+  const summarizeIntro = (val) => {
+    const clean = String(val || '').trim().replace(/\s+/g, ' ');
+    return clean || '未填写';
+  };
+  const summarizeSoul = (val) => (String(val || '').trim() ? '已配置' : '未配置');
+
+  let openIntroSubPage = () => {};
+  let openSoulSubPage = () => {};
+  let openFeishuSubPage = () => {};
+
+  const introNavRow = createBotNavRow({
+    icon: 'file-text',
+    title: '人设 / 介绍',
+    value: summarizeIntro(introInput.value),
+    onClick: () => openIntroSubPage(),
+    extraClass: 'bot-profile-intro-nav',
+  });
+  const soulNavRow = createBotNavRow({
+    icon: 'book-open',
+    title: 'Soul.md',
+    value: '加载中…',
+    onClick: () => openSoulSubPage(),
+    extraClass: 'bot-profile-soul-nav',
+  });
+
+  const primaryGroup = createBotSectionCard();
+  const nameRow = createBotSettingRow({
+    icon: 'type',
+    title: '显示名称',
+    ctrlEl: nameInput,
+  });
+  const subagentRow = createBotSettingRow({
+    icon: 'cpu',
+    title: t('bot.subagentModel'),
+    hint: '此 Bot 派发后台任务时使用的模型',
+    ctrlEl: subagentModelPicker.el,
+  });
+  const projectsRow = createBotSettingRow({
+    icon: 'folder',
+    title: '归属项目',
+    ctrlEl: projectsPicker.el,
+  });
+  const pluginsRow = createBotSettingRow({
+    icon: 'puzzle',
+    title: 'Bot 型插件',
+    ctrlEl: pluginsPicker.el,
+  });
+  primaryGroup.group.append(
+    nameRow.frag,
+    introNavRow.btn,
+    soulNavRow.btn,
+    subagentRow.frag,
+    projectsRow.frag,
+    pluginsRow.frag
   );
 
-  const contextGroup = createBotSectionCard('上下文与扩展');
-  contextGroup.card.append(
-    createBotSettingRow({
-      title: '归属项目',
-      desc: '仅勾选项目会注入该 Bot 上下文',
-      ctrlEl: projectsPicker.el,
-    }),
-    createBotSettingRow({
-      title: 'Bot 型插件',
-      desc: '仅展示可用于 Bot 的专有插件',
-      ctrlEl: pluginsPicker.el,
-    })
-  );
-
-  const identityGroup = createBotSectionCard('身份与会话');
-  const pinRow = createBotSettingRow({
+  const sessionGroup = createBotSectionCard();
+  const pinRowObj = createBotSettingRow({
+    icon: 'pin',
     title: pinLabel.textContent,
-    desc: '固定在左侧消息列表顶部',
     ctrlEl: pinHolder,
-    inlineKeep: true,
     extraClass: 'pf-switch bot-profile-pin-row',
   });
-  pinRow.dataset.pfSwitch = 'pinned';
-  const pinTitleSpan = pinRow.querySelector('.profile-row-title > span');
-  if (pinTitleSpan) pinTitleSpan.id = pinLabel.id;
-  identityGroup.card.append(
-    createBotSettingRow({
-      title: '显示名称',
-      desc: '在消息列表与卡片抬头展示',
-      ctrlEl: nameInput,
-    }),
-    createBotSettingRow({
-      title: '人设 / 介绍',
-      desc: '描述该 Bot 的角色定位与回复风格',
-      ctrlEl: introInput,
-      stacked: true,
-    }),
-    pinRow
-  );
+  pinRowObj.row.dataset.pfSwitch = 'pinned';
+  pinRowObj.labelEl.id = pinLabel.id;
+  sessionGroup.group.append(pinRowObj.frag);
 
-  configSec.append(modelGroup.sec, contextGroup.sec, identityGroup.sec);
+  /** @type {{ btn: HTMLButtonElement, valEl: HTMLSpanElement } | null} */
+  let feishuNavRow = null;
+  if (currentBot.id) {
+    feishuNavRow = createBotNavRow({
+      icon: 'send',
+      title: '飞书绑定',
+      value: '加载中…',
+      onClick: () => openFeishuSubPage(),
+      extraClass: 'bot-profile-feishu-nav',
+    });
+    sessionGroup.group.appendChild(feishuNavRow.btn);
+  }
+
+  configSec.append(primaryGroup.sec, sessionGroup.sec);
   modal.appendChild(configSec);
 
   /** @type {(() => void) | null} */
   let cleanupFeishuScan = null;
+  /** @type {HTMLElement | null} */
+  let feishuSec = null;
 
-  if (!isMobile && currentBot.id) {
-    const feishuSec = document.createElement('div');
+  if (currentBot.id) {
+    feishuSec = document.createElement('div');
     feishuSec.className = 'bot-profile-section bot-feishu-section';
 
     const feishuCard = document.createElement('div');
-    feishuCard.className = 'social-card social-card-scanbind bot-feishu-card';
+    feishuCard.className = 'set-card profile-set-card social-card-scanbind bot-feishu-card';
 
-    const feishuHead = document.createElement('div');
-    feishuHead.className = 'social-card-head';
-    const feishuIcon = document.createElement('i');
-    feishuIcon.setAttribute('data-lucide', 'send');
-    feishuIcon.className = 'social-card-icon';
-    feishuIcon.setAttribute('aria-hidden', 'true');
-    const feishuTitle = document.createElement('span');
-    feishuTitle.className = 'social-card-name';
-    feishuTitle.textContent = '飞书绑定';
     const feishuPill = document.createElement('span');
     feishuPill.className = 'social-status-pill plugins-state-pill';
     feishuPill.dataset.status = 'notConfigured';
     feishuPill.textContent = '加载中…';
-    feishuHead.append(feishuIcon, feishuTitle, feishuPill);
-    if (typeof lucide !== 'undefined') createIconsIn(feishuHead);
+
+    const feishuStatusRow = createBotSettingRow({
+      icon: 'send',
+      title: '飞书绑定状态',
+      ctrlEl: feishuPill,
+    });
 
     // 1. Unbound minimal state
     const unboundFace = document.createElement('div');
     unboundFace.className = 'bot-feishu-unbound-face';
     const feishuGuide = document.createElement('div');
-    feishuGuide.className = 'social-card-desc bot-feishu-guide';
+    feishuGuide.className = 'set-row-hint bot-feishu-guide';
     feishuGuide.textContent = '使用飞书扫码即可自动创建并绑定独立机器人，消息直达当前 Bot 会话。';
     const unboundActions = document.createElement('div');
-    unboundActions.className = 'social-card-actions bot-feishu-actions';
+    unboundActions.className = 'set-actions bot-feishu-actions';
     const feishuScanBtn = createUiButton({
       variant: 'primary',
       label: '扫码绑定飞书',
       icon: 'qr-code',
-      className: 'bot-feishu-scan-btn',
+      className: 'set-btn bot-feishu-scan-btn',
     });
     unboundActions.append(feishuScanBtn);
     unboundFace.append(feishuGuide, unboundActions);
@@ -1919,18 +1841,18 @@ export function openBotProfileModal(bot) {
     scanStatusEl.setAttribute('role', 'status');
     scanStatusEl.setAttribute('aria-live', 'polite');
     const scanActions = document.createElement('div');
-    scanActions.className = 'social-card-actions bot-feishu-scan-actions';
+    scanActions.className = 'set-actions bot-feishu-scan-actions';
     const scanRetryBtn = createUiButton({
       variant: 'primary',
       label: '重新扫码',
       icon: 'refresh-cw',
-      className: 'bot-feishu-retry-btn',
+      className: 'set-btn bot-feishu-retry-btn',
     });
     scanRetryBtn.hidden = true;
     const scanCancelBtn = createUiButton({
       variant: 'secondary',
       label: '取消',
-      className: 'bot-feishu-cancel-scan-btn',
+      className: 'set-btn bot-feishu-cancel-scan-btn',
     });
     scanActions.append(scanRetryBtn, scanCancelBtn);
     scanFace.append(scanQrBox, scanCodeEl, scanStatusEl, scanActions);
@@ -1940,51 +1862,41 @@ export function openBotProfileModal(bot) {
     boundFace.className = 'bot-feishu-bound-face';
     boundFace.hidden = true;
     const boundInfo = document.createElement('div');
-    boundInfo.className = 'bot-feishu-bound-info';
-    const boundAppRow = document.createElement('div');
-    boundAppRow.className = 'bot-feishu-bound-row';
-    const boundAppLabel = document.createElement('span');
-    boundAppLabel.className = 'bot-feishu-bound-label';
-    boundAppLabel.textContent = '应用标识';
+    boundInfo.className = 'set-group bot-feishu-bound-info';
     const boundAppVal = document.createElement('span');
-    boundAppVal.className = 'bot-feishu-bound-value';
-    boundAppRow.append(boundAppLabel, boundAppVal);
-    const boundConnRow = document.createElement('div');
-    boundConnRow.className = 'bot-feishu-bound-row';
-    const boundConnLabel = document.createElement('span');
-    boundConnLabel.className = 'bot-feishu-bound-label';
-    boundConnLabel.textContent = '连接状态';
+    boundAppVal.className = 'set-row-val bot-feishu-bound-value';
     const boundConnVal = document.createElement('span');
-    boundConnVal.className = 'bot-feishu-bound-value';
-    boundConnRow.append(boundConnLabel, boundConnVal);
-    boundInfo.append(boundAppRow, boundConnRow);
+    boundConnVal.className = 'set-row-val bot-feishu-bound-value';
+    boundInfo.append(
+      createBotSettingRow({ title: '应用标识', ctrlEl: boundAppVal }).frag,
+      createBotSettingRow({ title: '连接状态', ctrlEl: boundConnVal }).frag
+    );
 
     const feishuHint = document.createElement('div');
-    feishuHint.className = 'social-card-hint bot-feishu-hint';
+    feishuHint.className = 'set-row-hint bot-feishu-hint';
     feishuHint.hidden = true;
 
     const boundActions = document.createElement('div');
-    boundActions.className = 'social-card-actions bot-feishu-actions';
+    boundActions.className = 'set-actions bot-feishu-actions';
     const feishuRescanBtn = createUiButton({
       variant: 'secondary',
       label: '重新扫码',
       icon: 'qr-code',
-      className: 'bot-feishu-rescan-btn',
+      className: 'set-btn bot-feishu-rescan-btn',
     });
     const feishuUnbindBtn = createUiButton({
       variant: 'secondary',
       label: '解绑',
       icon: 'unplug',
-      className: 'social-btn-danger bot-feishu-unbind-btn',
+      className: 'set-btn social-btn-danger bot-feishu-unbind-btn',
     });
     const feishuSaveState = document.createElement('span');
     feishuSaveState.className = 'social-save-state bot-feishu-save-state';
     boundActions.append(feishuRescanBtn, feishuUnbindBtn, feishuSaveState);
     boundFace.append(boundInfo, feishuHint, boundActions);
 
-    feishuCard.append(feishuHead, unboundFace, scanFace, boundFace);
+    feishuCard.append(feishuStatusRow.frag, unboundFace, scanFace, boundFace);
     feishuSec.appendChild(feishuCard);
-    modal.appendChild(feishuSec);
 
     let lastIsBound = false;
     let scanPollTimer = /** @type {number|null} */ (null);
@@ -2043,6 +1955,10 @@ export function openBotProfileModal(bot) {
       }
       feishuPill.dataset.status = status;
       feishuPill.textContent = label;
+      if (feishuNavRow) {
+        feishuNavRow.valEl.textContent = label;
+        feishuNavRow.valEl.title = label;
+      }
 
       boundAppVal.textContent = storedAppId || '飞书机器人';
       boundConnVal.textContent = connText;
@@ -2226,31 +2142,20 @@ export function openBotProfileModal(bot) {
   let loadedPlugins = [];
 
   const syncModelOptions = (models) => {
-    const opts = [{ value: '', label: '跟随全局默认' }];
+    const subOpts = [{ value: '', label: t('bot.subagentModelFollow') }];
     const seen = new Set(['']);
     for (const m of models) {
       if (!m || !m.ref || seen.has(m.ref)) continue;
       seen.add(m.ref);
       const group = m.provider || (m.ref.includes('/') ? m.ref.split('/')[0] : '');
       const shortName = m.ref.includes('/') ? m.ref.split('/').slice(1).join('/') : m.ref;
-      opts.push({
+      subOpts.push({
         value: m.ref,
         label: m.label || shortName,
         desc: m.description || (m.label ? shortName : ''),
         group,
       });
     }
-    if (selectedModelRef && !seen.has(selectedModelRef)) {
-      seen.add(selectedModelRef);
-      const group = selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '';
-      opts.push({ value: selectedModelRef, label: selectedModelRef, group });
-    }
-    modelPicker.setOptions(opts);
-    modelPicker.setValue(selectedModelRef);
-    const subOpts = [
-      { value: '', label: t('bot.subagentModelFollow') },
-      ...opts.slice(1),
-    ];
     if (selectedSubagentModelRef && !seen.has(selectedSubagentModelRef)) {
       const group = selectedSubagentModelRef.includes('/') ? selectedSubagentModelRef.split('/')[0] : '';
       subOpts.push({ value: selectedSubagentModelRef, label: selectedSubagentModelRef, group });
@@ -2344,8 +2249,7 @@ export function openBotProfileModal(bot) {
     sourceFabBtn.replaceChildren(ic);
     if (typeof lucide !== 'undefined') createIconsIn(sourceFabBtn);
   };
-  const soulGroup = createBotSectionCard('Soul.md（该 Bot 独立人格设定）');
-  soulGroup.card.classList.add('bot-profile-soul-card');
+  const soulGroup = createBotSectionCard('bot-profile-soul-card');
   const soulDoc = createMdDocToggle({
     value: '',
     placeholder: '加载中…',
@@ -2358,8 +2262,7 @@ export function openBotProfileModal(bot) {
     ariaLabel: 'Soul.md（该 Bot 独立人格设定）',
     onModeChange: syncSourceFab,
   });
-  soulGroup.card.appendChild(soulDoc.root);
-  modal.appendChild(soulGroup.sec);
+  soulGroup.group.appendChild(soulDoc.root);
 
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
@@ -2398,10 +2301,9 @@ export function openBotProfileModal(bot) {
         modalTitle.textContent = currentBot.name || 'Bot';
         if (capsuleEl) capsuleEl.textContent = currentBot.name || 'Bot';
         introInput.value = currentBot.intro || '';
-        selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
+        introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
+        introNavRow.valEl.title = introNavRow.valEl.textContent;
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
-        selectedSafetyMode = currentBot.safetyMode ? String(currentBot.safetyMode).trim() : '';
-        safetyModePicker.setValue(selectedSafetyMode, { silent: true });
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2419,31 +2321,39 @@ export function openBotProfileModal(bot) {
         usePixelBtn.hidden = !(typeof currentBot.avatarUrl === 'string' && currentBot.avatarUrl.trim()) || clearUploadedAvatar;
         renderAvatar();
       }
-      soulDoc.setValue(typeof data?.soul === 'string' ? data.soul : '', {
+      const nextSoul = typeof data?.soul === 'string' ? data.soul : '';
+      soulDoc.setValue(nextSoul, {
         placeholder: '描述该 Bot 的身份、语气与行为边界（仅属于该 Bot）',
         disabled: false,
       });
+      soulNavRow.valEl.textContent = summarizeSoul(nextSoul);
+      soulNavRow.valEl.title = soulNavRow.valEl.textContent;
     })
     .catch((e) => {
       soulDoc.setValue('', {
         placeholder: '加载 Soul 失败',
         disabled: false,
       });
+      soulNavRow.valEl.textContent = '未配置';
       errEl.textContent = e?.message || '加载资料失败';
     });
 
   let hostEl = backdrop;
+  /** @type {HTMLDivElement | null} */
+  let modalFrameEl = null;
   let mobileSaveBtn = null;
   let backHandle = null;
   /** @type {{ destroy: () => void } | null} */
   let cornerFabs = null;
+  /** @type {{ close: () => void } | null} */
+  let activeSubPage = null;
   const close = () => {
-    closeBotInfoPopover();
+    activeSubPage?.close();
+    activeSubPage = null;
     cleanupFeishuScan?.();
     backHandle?.release?.();
     cornerFabs?.destroy();
     cornerFabs = null;
-    modelPicker.destroy();
     subagentModelPicker.destroy();
     projectsPicker.destroy();
     pluginsPicker.destroy();
@@ -2471,8 +2381,8 @@ export function openBotProfileModal(bot) {
 
   const onKey = (e) => {
     if (e.key === 'Escape') {
-      if (activeBotInfoPopover) {
-        closeBotInfoPopover();
+      if (activeSubPage) {
+        activeSubPage.close();
         return;
       }
       close();
@@ -2494,9 +2404,7 @@ export function openBotProfileModal(bot) {
       const nextIntro = introInput.value.trim();
       const nextProjects = Array.from(selectedProjects);
       const nextPlugins = Array.from(selectedPlugins);
-      const nextModelRef = selectedModelRef || null;
       const nextSubagentModelRef = selectedSubagentModelRef || null;
-      const nextSafetyMode = selectedSafetyMode || null;
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2506,9 +2414,7 @@ export function openBotProfileModal(bot) {
         intro: nextIntro,
         projectIds: nextProjects,
         plugins: nextPlugins,
-        modelRef: nextModelRef,
         subagentModelRef: nextSubagentModelRef,
-        safetyMode: nextSafetyMode,
       });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
@@ -2516,16 +2422,11 @@ export function openBotProfileModal(bot) {
         intro: nextIntro,
         projectIds: nextProjects,
         plugins: nextPlugins,
-        modelRef: nextModelRef,
         subagentModelRef: nextSubagentModelRef,
-        safetyMode: nextSafetyMode,
       });
       const finalBot = (res && res.bot) || updatedBot;
       if (finalBot) {
         currentBot = finalBot;
-        const sid = currentBot.sessionId || `bot-sess-${currentBot.id}`;
-        state.botSafetyDefaults ||= {};
-        state.botSafetyDefaults[sid] = currentBot.safetyMode || '';
         syncUpdatedBotCache(currentBot);
         window.__composerCapsules?.refresh?.();
       }
@@ -2549,12 +2450,150 @@ export function openBotProfileModal(bot) {
     },
   };
 
+  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => {
+    activeSubPage?.close();
+    if (isMobile) {
+      const subEl = document.createElement('section');
+      subEl.className = 'mobile-subpage bot-mobile-subpage';
+      subEl.dataset.subpage = `bot-profile-${id}`;
+      subEl.setAttribute('role', 'dialog');
+      subEl.setAttribute('aria-modal', 'true');
+      subEl.setAttribute('aria-label', title);
+
+      const scrollEl = document.createElement('div');
+      scrollEl.className = 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell';
+      mountBody(scrollEl);
+
+      /** @type {{ destroy: () => void } | null} */
+      let subFabs = null;
+      /** @type {{ release?: () => void } | null} */
+      let subBack = null;
+      const closeSub = () => {
+        if (!activeSubPage || activeSubPage.id !== id) return;
+        activeSubPage = null;
+        subBack?.release?.();
+        subFabs?.destroy();
+        subFabs = null;
+        onLeave?.();
+        subEl.remove();
+      };
+
+      const subHeader = buildPanelPageHeader({ label: title, onBack: closeSub });
+      subEl.append(subHeader, scrollEl);
+      subFabs = onEnter?.(subEl) || null;
+      document.body.appendChild(subEl);
+      subBack = registerOverlayBack(`bot-profile-${id}`, closeSub, subEl);
+      activeSubPage = { id, close: closeSub };
+      return;
+    }
+
+    if (!modalFrameEl) return;
+    const subPanel = document.createElement('div');
+    subPanel.className = 'bot-modal bot-profile-modal bot-profile-ap-shell bot-profile-subpage-panel';
+    subPanel.dataset.botSubpage = id;
+
+    /** @type {{ destroy: () => void } | null} */
+    let subFabs = null;
+    const closeSub = () => {
+      if (!activeSubPage || activeSubPage.id !== id) return;
+      activeSubPage = null;
+      subFabs?.destroy();
+      subFabs = null;
+      onLeave?.();
+      subPanel.remove();
+      modal.hidden = false;
+    };
+
+    const subHeader = document.createElement('div');
+    subHeader.className = 'bot-profile-modal-header bot-subpage-header';
+    const backBtn = createUiButton({
+      icon: 'chevron-left',
+      label: t('nav.back') || '返回',
+      title: t('nav.back') || '返回',
+      variant: 'glass',
+      iconOnly: true,
+      className: 'ui-close-btn bot-subpage-back-btn',
+      onClick: closeSub,
+    });
+    const subTitleEl = document.createElement('h3');
+    subTitleEl.className = 'bot-profile-modal-title';
+    subTitleEl.textContent = title;
+    subHeader.append(backBtn, subTitleEl);
+
+    const subBody = document.createElement('div');
+    subBody.className = 'bot-subpage-body';
+    mountBody(subBody);
+    subPanel.append(subHeader, subBody);
+
+    modal.hidden = true;
+    const actionsBarEl = modalFrameEl.querySelector('.bot-profile-fab-bar');
+    modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
+    subFabs = onEnter?.(modalFrameEl) || null;
+    activeSubPage = { id, close: closeSub };
+  };
+
+  openIntroSubPage = () => {
+    const introCard = createBotSectionCard('bot-profile-intro-card');
+    const wrap = document.createElement('div');
+    wrap.className = 'bot-profile-subpage-field';
+    wrap.appendChild(introInput);
+    const hint = document.createElement('div');
+    hint.className = 'set-row-hint';
+    hint.textContent = '描述该 Bot 的角色定位与回复风格（最多 300 字）';
+    introCard.group.append(wrap, hint);
+
+    openBotSubPage({
+      id: 'intro',
+      title: '人设 / 介绍',
+      mountBody: (container) => {
+        container.appendChild(introCard.sec);
+      },
+      onLeave: () => {
+        const summary = summarizeIntro(introInput.value);
+        introNavRow.valEl.textContent = summary;
+        introNavRow.valEl.title = summary;
+      },
+    });
+  };
+
+  openSoulSubPage = () => {
+    openBotSubPage({
+      id: 'soul',
+      title: 'Soul.md',
+      mountBody: (container) => {
+        container.appendChild(soulGroup.sec);
+      },
+      onEnter: (fabHost) => {
+        const fabs = mountCornerFabs(fabHost, { bl: [sourceFabItem] });
+        sourceFabBtn = fabHost.querySelector('#bot-profile-source-fab');
+        syncSourceFab(soulDoc.getMode());
+        return fabs;
+      },
+      onLeave: () => {
+        sourceFabBtn = null;
+        const summary = summarizeSoul(soulDoc.getValue());
+        soulNavRow.valEl.textContent = summary;
+        soulNavRow.valEl.title = summary;
+      },
+    });
+  };
+
+  openFeishuSubPage = () => {
+    if (!feishuSec) return;
+    openBotSubPage({
+      id: 'feishu',
+      title: '飞书绑定',
+      mountBody: (container) => {
+        container.appendChild(feishuSec);
+      },
+    });
+  };
+
   if (!currentBot.isDefault) {
-    const dangerWrap = document.createElement('div');
-    dangerWrap.className = 'pf-danger-section bot-profile-danger-section';
+    const dangerCard = createBotSectionCard('bot-profile-danger-card');
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
-    deleteBtn.className = 'pf-danger-btn bot-profile-delete-btn';
+    deleteBtn.className = 'bot-profile-delete-btn';
     deleteBtn.dataset.botProfileAction = 'delete';
     deleteBtn.textContent = t('profile.deleteBot');
     deleteBtn.addEventListener('click', () => {
@@ -2585,8 +2624,8 @@ export function openBotProfileModal(bot) {
         void runDelete();
       }
     });
-    dangerWrap.appendChild(deleteBtn);
-    modal.appendChild(dangerWrap);
+    dangerCard.group.appendChild(deleteBtn);
+    modal.appendChild(dangerCard.sec);
   }
 
   if (isMobile) {
@@ -2610,10 +2649,8 @@ export function openBotProfileModal(bot) {
           onClick: handleSave,
         },
       ],
-      bl: [sourceFabItem],
     });
     mobileSaveBtn = subpage.querySelector('#bot-profile-save-fab');
-    sourceFabBtn = subpage.querySelector('#bot-profile-source-fab');
     document.body.appendChild(subpage);
   } else {
     backdrop.addEventListener('click', (e) => {
@@ -2625,11 +2662,8 @@ export function openBotProfileModal(bot) {
     actionsBar.appendChild(createUiPillGroup([closeBtn, saveBtn], { ariaLabel: 'Bot 资料操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
+    modalFrameEl = modalFrame;
     modalFrame.append(modal, actionsBar);
-    cornerFabs = mountCornerFabs(modalFrame, {
-      bl: [sourceFabItem],
-    });
-    sourceFabBtn = modalFrame.querySelector('#bot-profile-source-fab');
     backdrop.appendChild(modalFrame);
     document.body.appendChild(backdrop);
   }
