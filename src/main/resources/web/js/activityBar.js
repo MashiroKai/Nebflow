@@ -648,12 +648,18 @@ function openAccountMenu(anchorEl) {
 /**
  * 官网个人主页跳转（登录架构批 2026-12-02 取代 `openWebsiteLogin` 的官网 /login 新开窗）：
  * 同窗 `location.assign` + 判据/单飞在 officialSite.js 单点（隔离实例 / 旧网关不跳）。
+ * `explicit` 腿（缺陷 1 校正 2026-12-11）：本函是**用户点的**（活动栏账号菜单「官网
+ * 个人主页」），故跳过隔离闸判据——自动腿（未登录读数）才按 `enrollIsolated` 让位；
+ * 隔离实例若要登录，入口只有这里。
  * `loginFlowGuardUntil` 护栏保留：非手势事件重复触发时压制在守卫窗内。
  */
 export function openOfficialProfile() {
   if (Date.now() < loginFlowGuardUntil) return;
   loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-  jumpOfficialProfile(/** @type {{enrollIsolated?: boolean}} */ (/** @type {unknown} */ (getNeblinkState())));
+  jumpOfficialProfile(
+    /** @type {{enrollIsolated?: boolean}} */ (/** @type {unknown} */ (getNeblinkState())),
+    { explicit: true },
+  );
 }
 
 function bindAvatar() {

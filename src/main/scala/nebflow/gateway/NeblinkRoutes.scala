@@ -283,15 +283,17 @@ private[gateway] object NeblinkRoutes:
             selfBio <- sharedResources.friendService match
               case Some(fs) => fs.descriptions.map(_.selfBio)
               case None => IO.pure("")
-            // 登录架构批（C3 隔离闸读数，2026-12-02）：本实例是否处于「不得自动
-            // 登录 / 不得跳产线官网」的隔离态 —— **只读** EnrollGuard（闸 1 不改）。
-            // 无目标（案 b①）或隔离根×生产域（显式生产 URL 同判）⇒ true；控制台
-            // 前端只在该读数为**显式 false** 时才执行「未登录 → 跳官网个人主页」
-            // （旧网关/测试桩无此键 ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）。
-            enrollTarget <- neblinkServerUrl(None)
-            enrollIsolated = enrollTarget.fold(true)(u =>
-              EnrollGuard.prodFallbackRefusal.nonEmpty || EnrollGuard.enrollRefusal(u).nonEmpty
-            )
+            // 登录架构批（C3 隔离闸读数，2026-12-02；缺陷 1 校正 2026-12-11）：本
+            // 实例是**否处于「不得跳产线官网」的隔离态**。判据 = **数据根隔离**
+            // （[[nebflow.neblink.identity.EnrollGuard.isolatedDataRoot]]），不是入网闸：
+            // 「可否往生产网注册设备」（`enrollRefusal` / `prodFallbackRefusal`，含
+            // `NEBFLOW_ALLOW_PROD_ENROLL=1` 放行）与「要不要把浏览器弹到产线官网」是
+            // 两件事——错接之后，凡置了放行开关的机器（操作员/取证机常驻），`--home`
+            // 实例都报 false ⇒ 前端按契约弹官网、取证被带走。控制台前端只在该读数为
+            // **显式 false** 时才执行「未登录 → 跳官网个人主页」（旧网关/测试桩无此键
+            // ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）；显式点「官网个人主页」不受
+            // 本读数限制（`officialSite.js` 的 explicit 腿）。
+            enrollIsolated = EnrollGuard.isolatedDataRoot
             r <- Ok(
               Json.obj(
                 "loggedIn" -> loggedIn.asJson,

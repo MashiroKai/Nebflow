@@ -12,12 +12,13 @@ import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
-  rmSync, statSync, writeFileSync, readdirSync,
+  mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath } from './harness/isolated-browser.mjs';
 import { establishSession } from './helpers/session-rail.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,26 +32,17 @@ const EVIDENCE_DIR = resolve(
 const ISO_BASE = join(tmpdir(), 'stand-canvas-notify-tier', 'iso-runs');
 const FORBIDDEN = new Set([6138, 6399, 13764, 8080, 8097, 3000, 5173]);
 
-function resolveClasspath() {
-  for (const base of [REPO, resolve(REPO, '../../..')]) {
-    const scalaDir = join(base, 'target', 'scala-3.5.2');
-    if (existsSync(scalaDir)) {
-      const jar = readdirSync(scalaDir)
-        .filter((f) => /^stand-assembly-.*\.jar$/.test(f))
-        .map((f) => ({ p: join(scalaDir, f), t: statSync(join(scalaDir, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t)[0]?.p;
-      if (jar) return `${join(REPO, 'src', 'main', 'resources')}${path.delimiter}${jar}`;
-    }
-    const cpFile = join(base, 'target', 'iso-fullclasspath.txt');
-    if (existsSync(cpFile)) {
-      const raw = readFileSync(cpFile, 'utf8').trim().split('\n').pop();
-      return `${join(REPO, 'src', 'main', 'resources')}${path.delimiter}${raw}`;
-    }
-  }
-  throw new Error('missing target/iso-fullclasspath.txt and target/scala-3.5.2/stand-assembly-*.jar');
+/** classpath = tests/harness/isolated-browser.mjs 单一实现（缺陷 4，2026-12-11）。
+ *  旧实现自建「assembly jar 优先，否则直读 iso-fullclasspath.txt 最后一行」两分支：
+ *  后者不查过期、不查死路径（缓存指向已删 worktree 时 `java -cp` 拿死路径照跑）。
+ *  本 spec 保留自己的**资源树优先**口径（`src/main/resources` 前置，测源码树），
+ *  但取值合法性交给 ensureClasspath（缺失/过期/死路径 ⇒ 自动重建）。 */
+async function resolveClasspath() {
+  const { cp } = await ensureClasspath({ quiet: true });
+  return `${join(REPO, 'src', 'main', 'resources')}${path.delimiter}${cp}`;
 }
 
-const CP = resolveClasspath();
+const CP = await resolveClasspath();
 const PROJECT = 'notify-tier-e2e';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log('[tier-spec]', ...a);

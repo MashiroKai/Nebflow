@@ -83,6 +83,23 @@ object EnrollGuard:
     catch case _: Exception => None
 
   /**
+   * **导航闸读数**（缺陷 1，2026-12-11）—— `/api/neblink/status.enrollIsolated`
+   * 的唯一取值面：本实例的数据根是否被重定向（`--home` / `<PREFIX>_HOME`）。
+   *
+   * 🔴 与 [[enrollRefusal]] / [[prodFallbackRefusal]] **刻意为两个读数**：那两个是
+   * **凭据安全闸**（「这个实例可不可以往生产网注册设备」），本条是**导航判据**
+   * （「控制台要不要把浏览器弹到产线官网」）。曾经的错接：`enrollIsolated` 由入网
+   * 闸派生 ⇒ 只要环境里置了 `NEBFLOW_ALLOW_PROD_ENROLL=1`（操作员/取证机器的常驻
+   * 开关）或 `prodFallbackRefusal` 被放行，隔离实例就报 `enrollIsolated:false`，
+   * 前端按 `officialSite.js` 的「未登录 ⇒ 跳官网」契约把 `--home` 实例弹到
+   * `mystand.space/settings` —— 取证 / 隔离演示 / CI 截图全被带走。
+   *
+   * 放行开关**不**改变隔离性：置了它，隔离根依旧是隔离根（不弹官网），只是允许
+   * 显式登录落到生产账号。入网闸本身逐字未动。
+   */
+  def isolatedDataRoot: Boolean = DeviceIdentity.isNonDefaultHome
+
+  /**
    * Live decision — reads the current data root and the explicit switch.
    * Automatic paths (boot client, silent re-login) use this
    * and are gated exactly as before.

@@ -37,10 +37,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync, cpSync,
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync, cpSync, realpathSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, dirname, resolve, relative } from 'node:path';
+import { join, dirname, resolve, relative, delimiter, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -165,39 +165,94 @@ function newestMtime(dir, budget = 40_000) {
  * 取得可 `java -cp` 直接启动的 classpath（**快路径**：实测 7s 起服，见 README 实测表）。
  * 缓存 = `target/iso-fullclasspath.txt`；class 树比缓存新 ⇒ 视为过期重导出。
  * 绝不在过期时静默用旧 classpath（旧字节 = 假绿）。
+ *
+ * 缓存失效判据（缺陷 4，2026-12-11）：除「缓存缺失 / 非本 worktree classes / classes
+ * 更新」外，**cp 里指向本仓 `target/scala-*` 的条目已不存在**同样算失效 —— 典型场景
+ * 是缓存行指向一个**已被删除的 worktree**（缓存文件被拷贝/共享，或 worktree 被回收后
+ * 重跑）：`java -cp` 拿着死路径照样起（其余条目在），class 却来自别处或根本没有。
+ * 命中即重新导出（自动重建），绝不把死路径当活路径用。
  */
 export async function ensureClasspath({ force = false, quiet = false } = {}) {
   const log = (m) => { if (!quiet) console.log(m); };
   const cls = classesDir();
   const cache = join(REPO, 'target', 'iso-fullclasspath.txt');
+  /** cp 行里是否有已消失的本仓构建产物（`<repo>/target/scala-xxxx/…`）。 */
+  const hasDeadBuildEntry = (line) => {
+    if (!line) return true;
+    for (const entry of line.split(delimiter)) {
+      if (!/[/\\]target[/\\]scala-[^/\\]*[/\\]/.test(entry)) continue;   // 只查本仓构建产物
+      if (!existsSync(entry)) return true;
+    }
+    return false;
+  };
   const stale = () => {
     if (!existsSync(cache)) return true;
     const cp = readFileSync(cache, 'utf8').trim().split('\n').pop() || '';
     if (!cp || !cp.includes(cls || '\u0000')) return true;
+    if (hasDeadBuildEntry(cp)) return true;
     const cacheAt = statSync(cache).mtimeMs;
     return newestMtime(cls) > cacheAt + 1000;
   };
 
   if (!force && cls && !stale()) {
     const cp = readFileSync(cache, 'utf8').trim().split('\n').pop();
-    log(`[iso] classpath: 缓存命中（${cp.split(':').length} entries，classes=${relative(REPO, cls)}）`);
+    log(`[iso] classpath: 缓存命中（${cp.split(delimiter).length} entries，classes=${relative(REPO, cls)}）`);
     return { cp, source: 'cache' };
   }
 
   log('[iso] classpath: 未命中 ⇒ 跑 sbt 导出（首次/编译后每 worktree 一次，实测 1m15s 冷编译；之后走缓存）');
   mkdirSync(join(REPO, 'target'), { recursive: true });
   const t0 = Date.now();
-  const r = spawnSync('sbt', ['-batch', '--error', 'export Runtime/fullClasspath'], {
-    cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  // Windows 两处硬坑（缺陷 4 病根：这条「自动重建」腿在 Windows 上**从来没跑通**，
+  // 缓存只能人工预生成 ⇒ 指向已删 worktree 的死路径缓存永远不重建）：
+  //   ① `sbt` 在 PATH 上是 **sbt.bat**，Node 的 spawn 不走 PATHEXT ⇒ `rc=null`(ENOENT)；
+  //      `spawn('sbt.bat')` 直接抛 EINVAL（Node ≥20 的 .bat 限制）⇒ 必须经 shell 解析。
+  //   ② 经 cmd 之后**任务必须整串加引号**（`"export Runtime/fullClasspath"`）：拆成两个
+  //      参数会被 sbt.bat 的参数转发吃掉，得到 `[error] export usage: export <tasks>+`。
+  //      （实测：拆开 ⇒ rc=1；整串 ⇒ rc=0 且末行是 classpath。）
+  const winShell = process.platform === 'win32';
+  const sbtArgs = winShell
+    ? ['-batch', '"export Runtime/fullClasspath"']
+    : ['-batch', 'export Runtime/fullClasspath'];
+  const r = spawnSync('sbt', sbtArgs, {
+    cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: winShell,
   });
   if (r.status !== 0) {
-    throw new Error(`[iso] sbt export 失败（rc=${r.status}）：\n${(r.stderr || '').slice(-2000)}`);
+    throw new Error(
+      `[iso] sbt export 失败（rc=${r.status}${r.error ? ' ' + r.error.message : ''}）：\n${(r.stderr || '').slice(-2000)}`
+    );
   }
   const cp = (r.stdout || '').trim().split('\n').filter(Boolean).pop();
-  if (!cp || !cp.includes(':')) throw new Error('[iso] sbt export 输出里没有 classpath');
+  // 分隔符按平台取（Windows `;` / POSIX `:`）—— 旧实现写死 ':'，在 Windows 上
+  // 「含 ':'」恒真（盘符）而 split 计数全错，等于没校验。
+  if (!cp || !cp.includes(delimiter)) throw new Error('[iso] sbt export 输出里没有 classpath');
+  if (hasDeadBuildEntry(cp)) throw new Error(`[iso] sbt export 的 classpath 含不存在的构建产物目录：${cp.slice(0, 300)}`);
   writeFileSync(cache, cp + '\n');
-  log(`[iso] classpath: 导出完成（${cp.split(':').length} entries，${Math.round((Date.now() - t0) / 1000)}s）`);
+  log(`[iso] classpath: 导出完成（${cp.split(delimiter).length} entries，${Math.round((Date.now() - t0) / 1000)}s）`);
   return { cp, source: 'sbt-export' };
+}
+
+/** 铸一张一次性控制台票（真实登录链：POST /api/auth/console-ticket ⇒ `?ticket=` 入口）。
+ *
+ *  网关预热期（缺陷 2/4 同批，2026-12-11）：`/api/health` 200 ≠ 网关就绪 —— 铸票会吃
+ *  503 `{"phase":"warming","retryAfterSec":N}`。原实现在两处各写一份调用（本模块的
+ *  `inst.mintTicket` 与 `_capture-diff-ui-real-host.mjs` 的内联腿），于是各自要么单次
+ *  即抛、要么各自复制一段重试循环（主目录 WIP 里的临时补丁就是这么长出来的）。
+ *  预热是**启动面的正常阶段**，不是失败：重试收口到本函数，调用点零重试代码。
+ *  只对 503+warming 重试；其余非 200（鉴权失败等）立刻抛，不掩盖真故障。 */
+export async function mintConsoleTicket({ baseUrl, token, timeoutMs = 45_000 }) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const r = await fetch(`${baseUrl}/api/auth/console-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ticket) return { ticket: j.ticket, url: `${baseUrl}/?ticket=${encodeURIComponent(j.ticket)}` };
+    if (r.status !== 503 || !j.phase) throw new Error(`[iso] console-ticket HTTP ${r.status}`);
+    if (Date.now() > deadline) throw new Error('[iso] console-ticket 预热重试超时（网关迟迟未就绪）');
+    await sleep(Math.max(300, Number(j.retryAfterSec || 1) * 1000));
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -457,15 +512,9 @@ export async function startIsolatedInstance(opts = {}) {
     cpSource,
     engineLog,
     pid: child.pid,
-    /** 铸一张一次性控制台票（走真实登录链：/api/auth/console-ticket ⇒ ?ticket=）。 */
-    async mintTicket() {
-      const r = await fetch(`${baseUrl}/api/auth/console-ticket`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!r.ok) throw new Error(`[iso] console-ticket HTTP ${r.status}`);
-      const j = await r.json();
-      return { ticket: j.ticket, url: `${baseUrl}/?ticket=${encodeURIComponent(j.ticket)}` };
+    /** 铸一张一次性控制台票（预热重试单点在 [[mintConsoleTicket]]）。 */
+    async mintTicket({ timeoutMs = 45_000 } = {}) {
+      return mintConsoleTicket({ baseUrl, token, timeoutMs });
     },
     /** 回收：SIGTERM → 等进程退出 → 等端口释放 → 删临时根 → 逐条自证。 */
     async close({ quiet: q2 = quiet } = {}) {
@@ -483,10 +532,18 @@ export async function startIsolatedInstance(opts = {}) {
         report.procGone = !pidAlive(child.pid);
         report.reaped = await reapHomeOwned(port, home);
         report.portClosed = await waitPortClosed(port, 20_000);
-        // 根目录删除：路径必须在我们自己的临时基目录之下（回收路径硬断言）
-        const realRoot = resolve(root);
-        if (!realRoot.startsWith(resolve(ISO_BASE) + '/')) {
-          throw new Error(`[iso] 拒绝删除非隔离根目录: ${realRoot}`);
+        // 根目录删除：路径必须在我们自己的临时基目录之下（回收路径硬断言）。
+        // Windows 8.3 坑（2026-12-11）：%TEMP% 可能回短名（`D:\STAND-~3\…`）而
+        // mkdtemp 回长名，两侧字符串直接 compare 会把**自己的**根判成「非隔离根」并
+        // 抛错 ⇒ 每次隔离 run 的收尾都红（还留一个临时根）。两侧都用
+        // realpathSync.native 展开 8.3 后比较；安全语义不变（仍旧只允许删基目录之下）。
+        const longPath = (p) => {
+          try { return realpathSync.native(p); } catch { return resolve(p); }
+        };
+        const realRoot = longPath(root);
+        const realBase = longPath(ISO_BASE);
+        if (realRoot !== realBase && !realRoot.startsWith(realBase.endsWith(sep) ? realBase : realBase + sep)) {
+          throw new Error(`[iso] 拒绝删除非隔离根目录: ${realRoot}（基目录 ${realBase}）`);
         }
         rmSync(realRoot, { recursive: true, force: true });
         report.dirGone = !existsSync(realRoot);

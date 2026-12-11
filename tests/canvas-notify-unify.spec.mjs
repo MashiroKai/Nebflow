@@ -16,10 +16,11 @@
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import path, { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath } from './harness/isolated-browser.mjs';
 import { establishSession } from './helpers/session-rail.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,19 +39,10 @@ const SHOT_TS = (() => {
 
 const ISO_BASE = join(tmpdir(), 'stand-canvas-notify-unify', 'iso-runs');
 const FORBIDDEN = new Set([6138, 6399, 13764, 8080, 8097, 3000, 5173]);
-const resolveClasspath = () => {
-  const cpFile = join(REPO, 'target', 'iso-fullclasspath.txt');
-  if (existsSync(cpFile)) return readFileSync(cpFile, 'utf8').trim().split('\n').pop();
-  const scalaDir = join(REPO, 'target', 'scala-3.5.2');
-  const jar = existsSync(scalaDir)
-    ? readdirSync(scalaDir).filter((f) => /^stand-assembly-.*\.jar$/.test(f))
-        .map((f) => ({ p: join(scalaDir, f), t: statSync(join(scalaDir, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t)[0]?.p
-    : null;
-  if (!jar) throw new Error('missing target/iso-fullclasspath.txt and target/scala-3.5.2/stand-assembly-*.jar');
-  return `${join(REPO, 'src', 'main', 'resources')}${path.delimiter}${jar}`;
-};
-const CP = resolveClasspath();
+// classpath 单一实现（缺陷 4，2026-12-11）：删除本文件原先的「缓存行 or assembly jar」
+// 二选一读取——那是第二套判据（既不查过期，也不查死路径）。ensureClasspath 自带
+// 缺失/过期/死路径重建。
+const CP = (await ensureClasspath({ quiet: true })).cp;
 const PROJECT = 'notify-unify-s2';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

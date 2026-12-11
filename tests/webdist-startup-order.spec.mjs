@@ -10,9 +10,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath } from './harness/isolated-browser.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CP = readFileSync(join(REPO, 'target', 'iso-fullclasspath.txt'), 'utf8').trim().split('\n').pop();
+// classpath 走单一实现（缺陷 4，2026-12-11）：旧写法直读缓存文件最后一行，绕过过期 /
+// 死路径校验。ensureClasspath 缺失即导出、过期即重建。
+const CP = (await ensureClasspath({ quiet: true })).cp;
 const ISO_BASE = 'D:/stand-tmp/stand-webdist-startup-order';
 const FORBIDDEN = new Set([6138, 6399, 13764, 8080, 8097, 3000, 5173]);
 

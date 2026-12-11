@@ -47,6 +47,8 @@ const TONE_ICONS = {
 const records = new Map();
 /** 溢出排队（优先级弃低者；槽位空出时按序补位）。 */
 const queue = [];
+/** 登记表变更订阅（几何消费面：diff 胶囊座位随提示条挂/撤让位）。 */
+const changeListeners = new Set();
 let seq = 0;
 let host = null;
 let slotTop = null;
@@ -412,6 +414,7 @@ export function publish(opts) {
   insertPill(rec);
   if (opts.autoHideMs) rec.timer = resetAutoHide(rec, opts.autoHideMs);
   reconcileOverflow();
+  emitChange();
   return id;
 }
 
@@ -438,6 +441,7 @@ export function dismiss(id) {
     reconcileOverflow();
     if (nrec.el.classList.contains('cnx-queued')) break;   // 仍放不下 ⇒ 停
   }
+  emitChange();
 }
 
 /** 撤某 kind 的全部（若传 paneEl 则只撤该页签下的该 kind）。 */
@@ -457,6 +461,48 @@ export function hasNotice(kind, paneEl = undefined) {
     return true;
   }
   return false;
+}
+
+/**
+ * 某 kind 的在场胶囊**元素**（若传 paneEl 则限定该页签）；无 ⇒ `null`。
+ *
+ * 给几何消费面读真实 rect 用（缺陷 2，2026-12-11）：胶囊由 [[ensureHost]] 挂
+ * `#canvas-notify-host`（桌面 `#canvas-panel` / 手机 `.mf-cv-host`），**永不是
+ * `.canvas-tab-pane` 的子元素** —— 消费面按 DOM 结构（`pane.querySelector(':scope >
+ * …')`）找它必然落空，只有本登记表知道「哪颗胶囊属于哪个页签」。判据单源留在本模块
+ * （`records`），消费面不再自建第二套查找。
+ * `kind` 支持传 `extraClass`（如 `'canvas-update-hint'`）：发布方把该串挂在胶囊
+ * class 上，按它认领等价且不必让消费面知道 kind 字面。
+ */
+export function noticeElement(kind, paneEl = undefined) {
+  for (const rec of records.values()) {
+    if (paneEl !== undefined && rec.paneEl !== paneEl) continue;
+    const isKind = rec.kind === kind;
+    const hasClass = rec.el instanceof Element && rec.el.classList.contains(kind);
+    if (!isKind && !hasClass) continue;
+    return rec.el instanceof Element && rec.el.isConnected ? rec.el : null;
+  }
+  return null;
+}
+
+/**
+ * 订阅「胶囊在场集合变更」（挂/撤/换宿主）。回调在 DOM 落地**之后**同步跑，
+ * 消费面可立即读真实 rect。返回退订函数（组件拆除必须调用，防泄漏）。
+ *
+ * 存在理由（缺陷 2 同批）：胶囊不在 `.canvas-tab-pane` 内，页签级 MutationObserver
+ * 观测不到它 ⇒ 座位重算失去触发源（原先靠「提示条是 pane 子元素」的假设）。
+ * 判据单源仍在本模块（`records` 是唯一事实），消费面不自建第二套监听。
+ */
+export function onNoticeChange(cb) {
+  if (typeof cb !== 'function') return () => {};
+  changeListeners.add(cb);
+  return () => { changeListeners.delete(cb); };
+}
+
+function emitChange() {
+  for (const cb of [...changeListeners]) {
+    try { cb(); } catch { /* 消费面异常不得反噬通知面 */ }
+  }
 }
 
 /**

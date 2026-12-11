@@ -49,6 +49,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath } from './harness/isolated-browser.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -297,8 +298,8 @@ async function startIsolated(mock) {
   const base = `http://127.0.0.1:${port}`;
   const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
   delete env.STAND_OPEN_BROWSER; delete env.NEBFLOW_OPEN_BROWSER;
-  const cp = readFileSync(join(REPO, 'target', 'iso-fullclasspath.txt'), 'utf8').trim().split('\n').pop();
-  if (!cp || !cp.includes(';')) throw new Error('classpath 缓存不可用（先跑 sbt export Runtime/fullClasspath）');
+  // classpath 单一实现（缺陷 4）：缺失/过期/死路径 ⇒ 自动重建，不再直读缓存行。
+  const { cp } = await ensureClasspath({ quiet: true });
   const child = spawn('java', ['-Dnebflow.session.maxStoredUiMessages=800', '-cp', cp, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
     cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'],
   });

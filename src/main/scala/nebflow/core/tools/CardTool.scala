@@ -633,7 +633,9 @@ dot -Tsvg -o /tmp/output.svg input.dot
 
 ### Embedding external content
 
-HTML must be self-contained (all styles/tags inline, no external CSS/JS).
+HTML must be self-contained (all styles/tags inline, no external CSS/JS **files**).
+
+**Inline `<script>` runs** (缺陷 3 实证批 2026-12-11：`tests/card-sandbox-js.spec.mjs` 在真宿主上钉住 —— 沙箱 = `sandbox="allow-scripts allow-same-origin"`，内联脚本、`document` 级事件委托、`DOMContentLoaded` 三腿全部执行，交互按钮可点且回写真实 DOM）。写交互卡片时按浏览器语义排布：**`<script>` 放在它要操作的元素之后**（脚本在解析期立即执行，放在元素之前 `document.getElementById` 拿到 `null` 就是「按钮死了」；要么把脚本移到最后，要么把初始化包进 `DOMContentLoaded`）。不要引入外部脚本文件、不要依赖打包器。
 
 Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never resolved — that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either.
 

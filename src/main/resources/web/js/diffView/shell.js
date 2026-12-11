@@ -26,6 +26,7 @@
 //   负控接缝：_navEnabled / _swipeEnabled（缺省 true；测试定向负控置 false）
 
 import { setHtmlTree } from '../dom.js';
+import { noticeElement, onNoticeChange } from '../canvasNotify.js';
 
 /** 桌面/手机按钮位唯一落点配置（语义单源；座位类 ↔ css/diffView.css §P0 块互为镜像）。
  *  seat 语义：'fab-row' = 右缘 Ask 同行辅助圆钮（note 位第 1 格，entry 第 2 格，
@@ -197,6 +198,7 @@ export function mountShell(root, opts) {
   const skipFloat = opts.hasOwnTitle === true && !!pane;
   let seatRaf = 0;
   let seatObs = null;
+  let seatOffNotice = null;
   let clearPending = false;
 
   if (!skipFloat) root.prepend(subbar);
@@ -236,7 +238,18 @@ export function mountShell(root, opts) {
       : (header && header.getClientRects().length
         ? Math.max(0, Math.round(header.getBoundingClientRect().bottom - paneTop)) + sp2
         : 12);
-    const hint = pane.querySelector(':scope > .canvas-update-hint');
+    // 追加尺：「磁盘有更新」提示条（canvas.js 迟滞腿，`publishCanvasNotice` 的
+    // extraClass `canvas-update-hint`）在场 ⇒ 其底缘 + --ds-space-1 与基座取大 ——
+    // 胶囊让到提示条下方，撤场/滚走即回常位（硬伤②最小让位；提示条体系归既有批，
+    // 这里只读几何，不碰通知逻辑）。
+    // 🔴 缺陷 2（2026-12-11）校正：提示条**不在 pane 里**——`publishCanvasNotice`
+    // 把胶囊挂 `#canvas-notify-host`（canvasNotify.js ensureHost：桌面 #canvas-panel /
+    // 手机 .mf-cv-host，见该文件头）。原实现按 DOM 结构 `pane.querySelector(':scope >
+    // .canvas-update-hint')` 找它，恒落空 ⇒ hintMin 恒 0 ⇒ 手机 375 亮色档胶囊压在
+    // 提示条上（实测基座 76 / 提示条 80..138，点名命中的是提示条自己）。查找改由
+    // 通知登记表（canvasNotify.noticeElement，判据单源在这里）按页签认领，几何读取
+    // 方式不变。
+    const hint = noticeElement('canvas-update-hint', pane);
     const hintMin = hint && hint.getClientRects().length
       ? Math.round(hint.getBoundingClientRect().bottom - paneTop) + sp1
       : 0;
@@ -268,12 +281,17 @@ export function mountShell(root, opts) {
       seatSync(wc);
     });
   };
+  const onSeatScroll = () => seatQueue(false);   // 滚动只让位，占位不重算
+  const onSeatResize = () => seatQueue(true);
   if (pane && !skipFloat) {
     seatQueue(true);
-    seatObs = new MutationObserver(() => seatQueue(true));   // 提示条挂/撤 ⇒ 座位+占位都重算
+    seatObs = new MutationObserver(() => seatQueue(true));   // 页签自身内容变（含正文占位）⇒ 重算
     seatObs.observe(pane, { childList: true });
-    pane.addEventListener('scroll', () => seatQueue(false), { passive: true });  // 滚动只让位，占位不重算
-    window.addEventListener('resize', () => seatQueue(true));
+    // 提示条挂/撤的触发源（缺陷 2）：胶囊不在本页签内（挂 #canvas-notify-host），
+    // 页签 MutationObserver 看不到它 ⇒ 订阅通知登记表的变更（判据单源在彼处）。
+    seatOffNotice = onNoticeChange(() => seatQueue(true));
+    pane.addEventListener('scroll', onSeatScroll, { passive: true });
+    window.addEventListener('resize', onSeatResize);
   }
 
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────
@@ -346,9 +364,10 @@ export function mountShell(root, opts) {
     surface?.removeEventListener?.('touchcancel', onTouchCancel);
     if (seatRaf) cancelAnimationFrame(seatRaf);
     seatObs?.disconnect();
+    seatOffNotice?.();
     if (pane) {
-      pane.removeEventListener('scroll', seatQueue);
-      window.removeEventListener('resize', seatQueue);
+      pane.removeEventListener('scroll', onSeatScroll);
+      window.removeEventListener('resize', onSeatResize);
     }
     subbar.remove();
   };
