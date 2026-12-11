@@ -27,7 +27,7 @@ const indexHtml = read('src/main/resources/web/index.html');
 assert(indexHtml.includes('href="css/ui-kit.css"'), 'index.html 未引入 css/ui-kit.css');
 
 const uiKitJs = exists('src/main/resources/web/js/uiKit.js') ? read('src/main/resources/web/js/uiKit.js') : '';
-for (const fn of ['createUiPanel', 'createUiButton', 'createUiPillGroup', 'createUiSelect', 'trackUiPopover']) {
+for (const fn of ['createUiPanel', 'createUiButton', 'createUiPillGroup', 'createUiSelect', 'trackUiPopover', 'createUiSegmentedBar', 'bindUiSegmentedBar', 'setUiSegmentedValue']) {
   assert(uiKitJs.includes(fn), `js/uiKit.js 缺少导出 ${fn}`);
 }
 assert(

@@ -20,7 +20,7 @@ import { setHtmlTree } from './dom.js';
 import { createIconsIn } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect, placeStandPopover } from './components/standSelect.js';
-import { createUiButton, createUiCloseButton, createUiPillGroup } from './uiKit.js';
+import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegmentedBar, setUiSegmentedValue } from './uiKit.js';
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
@@ -998,26 +998,21 @@ function openBotFormModal(opts = {}) {
   let avatarMode = 'pixel'; // 'pixel' | 'upload'
   let uploadedAvatarDataUrl = '';
 
-  const modeTabs = document.createElement('div');
-  modeTabs.className = 'bot-create-avatar-tabs';
-  modeTabs.setAttribute('role', 'tablist');
-  const pixelModeBtn = document.createElement('button');
-  pixelModeBtn.type = 'button';
-  pixelModeBtn.className = 'bot-create-avatar-tab active';
-  pixelModeBtn.dataset.mode = 'pixel';
-  pixelModeBtn.textContent = '像素画板';
-  pixelModeBtn.setAttribute('role', 'tab');
-  pixelModeBtn.setAttribute('aria-selected', 'true');
-
-  const uploadModeBtn = document.createElement('button');
-  uploadModeBtn.type = 'button';
-  uploadModeBtn.className = 'bot-create-avatar-tab';
-  uploadModeBtn.dataset.mode = 'upload';
-  uploadModeBtn.textContent = '上传图片';
-  uploadModeBtn.setAttribute('role', 'tab');
-  uploadModeBtn.setAttribute('aria-selected', 'false');
-
-  modeTabs.append(pixelModeBtn, uploadModeBtn);
+  const modeTabs = createUiSegmentedBar({
+    className: 'bot-create-avatar-tabs',
+    tabClassName: 'bot-create-avatar-tab',
+    activeClass: 'active',
+    valueAttr: 'mode',
+    inline: true,
+    compact: true,
+    ariaLabel: '头像创建方式',
+    value: 'pixel',
+    items: [
+      { value: 'pixel', label: '像素画板' },
+      { value: 'upload', label: '上传图片' },
+    ],
+    onChange: (nextMode) => setAvatarMode(nextMode),
+  });
   avatarHeader.append(avatarLabel, modeTabs);
 
   const pixelEditor = createBotPixelAvatarEditor();
@@ -1080,16 +1075,11 @@ function openBotFormModal(opts = {}) {
 
   const setAvatarMode = (nextMode) => {
     avatarMode = nextMode === 'upload' ? 'upload' : 'pixel';
-    pixelModeBtn.classList.toggle('active', avatarMode === 'pixel');
-    pixelModeBtn.setAttribute('aria-selected', avatarMode === 'pixel' ? 'true' : 'false');
-    uploadModeBtn.classList.toggle('active', avatarMode === 'upload');
-    uploadModeBtn.setAttribute('aria-selected', avatarMode === 'upload' ? 'true' : 'false');
+    setUiSegmentedValue(modeTabs, avatarMode, { valueAttr: 'mode', activeClass: 'active' });
     pixelEditor.el.hidden = avatarMode !== 'pixel';
     uploadPanel.hidden = avatarMode !== 'upload';
     if (avatarMode === 'upload') renderUploadPreview();
   };
-  pixelModeBtn.addEventListener('click', () => setAvatarMode('pixel'));
-  uploadModeBtn.addEventListener('click', () => setAvatarMode('upload'));
 
   avatarField.append(avatarHeader, pixelEditor.el, uploadPanel);
   modal.appendChild(avatarField);

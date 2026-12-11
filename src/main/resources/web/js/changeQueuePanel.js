@@ -4,6 +4,7 @@ import {
   fetchProjectCleanupPlan,
   postProjectChangeAction,
 } from './nodeData.js';
+import { bindUiSegmentedBar } from './uiKit.js';
 
 const STEPS = [
   { num: '01', shortName: '独立工作树', body: '任务在托管 worktree 中隔离执行，不污染主仓工作区。' },
@@ -219,31 +220,40 @@ export function renderCandidateEvidenceCards(container, store, handlers = {}) {
     };
   })();
 
+  const evTabsEl = el('div', { className: 'ui-seg-bar ui-seg-bar--inline ui-seg-bar--compact cq-ev-tabs', role: 'tablist', 'aria-label': '门禁证据' },
+    el('button', {
+      type: 'button',
+      className: `ui-seg-tab cq-ev-tab${store.evidenceTab === 'scenario' ? ' active' : ''}`,
+      role: 'tab',
+      'aria-selected': String(store.evidenceTab === 'scenario'),
+      'data-ev-tab': 'scenario',
+      textContent: '场景',
+      onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('scenario'),
+    }),
+    el('button', {
+      type: 'button',
+      className: `ui-seg-tab cq-ev-tab${store.evidenceTab === 'test' ? ' active' : ''}`,
+      role: 'tab',
+      'aria-selected': String(store.evidenceTab === 'test'),
+      'data-ev-tab': 'test',
+      textContent: '测试',
+      onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('test'),
+    }),
+    el('button', {
+      type: 'button',
+      className: `ui-seg-tab cq-ev-tab${store.evidenceTab === 'run' ? ' active' : ''}`,
+      role: 'tab',
+      'aria-selected': String(store.evidenceTab === 'run'),
+      'data-ev-tab': 'run',
+      textContent: '日志',
+      onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('run'),
+    })
+  );
+  bindUiSegmentedBar(evTabsEl);
+
   panel.appendChild(el('section', { className: 'cq-section', id: 'cq-git-evidence-card' },
     el('div', { className: 'cq-section-head' },
-      el('div', { className: 'cq-ev-tabs', role: 'tablist', 'aria-label': '门禁证据' },
-        el('button', {
-          type: 'button',
-          className: `cq-ev-tab${store.evidenceTab === 'scenario' ? ' active' : ''}`,
-          'data-ev-tab': 'scenario',
-          textContent: '场景',
-          onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('scenario'),
-        }),
-        el('button', {
-          type: 'button',
-          className: `cq-ev-tab${store.evidenceTab === 'test' ? ' active' : ''}`,
-          'data-ev-tab': 'test',
-          textContent: '测试',
-          onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('test'),
-        }),
-        el('button', {
-          type: 'button',
-          className: `cq-ev-tab${store.evidenceTab === 'run' ? ' active' : ''}`,
-          'data-ev-tab': 'run',
-          textContent: '日志',
-          onClick: () => handlers.onSelectEvidenceTab && handlers.onSelectEvidenceTab('run'),
-        })
-      ),
+      evTabsEl,
       el('span', { className: 'cq-muted cq-fs-sm', textContent: evContent.summary })
     ),
     el('pre', { className: 'cq-code-block', textContent: evContent.code })
@@ -612,32 +622,36 @@ export function mountProjectDeliveryPanel(pane, opts = {}) {
     const landedList = store.changes.filter((c) => uiBucket(c.status) === 'landed');
 
     // 1-row minimal topbar: segmented switch + optional project pill + icon refresh
+    const cqTabsEl = el('nav', { className: 'ui-seg-bar ui-seg-bar--inline ui-seg-bar--compact cq-tabs', role: 'tablist', 'aria-label': '视图切换' },
+      el('button', {
+        type: 'button',
+        id: 'cq-tab-project',
+        className: `ui-seg-tab cq-tab-btn${store.tab === 'project' ? ' active' : ''}`,
+        role: 'tab',
+        'aria-selected': String(store.tab === 'project'),
+        textContent: '队列',
+        onClick: () => switchTab('project'),
+      }),
+      el('button', {
+        type: 'button',
+        id: 'cq-tab-git',
+        className: `ui-seg-tab cq-tab-btn${store.tab === 'git' ? ' active' : ''}`,
+        role: 'tab',
+        'aria-selected': String(store.tab === 'git'),
+        textContent: 'Git',
+        onClick: () => switchTab('git'),
+      },
+      'Git',
+      blockedList.length > 0
+        ? el('span', { className: 'cq-tab-count', id: 'cq-git-tab-badge', textContent: String(blockedList.length) })
+        : null
+      )
+    );
+    bindUiSegmentedBar(cqTabsEl);
+
     const topbar = el('header', { className: 'cq-topbar' },
       el('div', { className: 'cq-topbar-left' },
-        el('nav', { className: 'cq-tabs', role: 'tablist', 'aria-label': '视图切换' },
-          el('button', {
-            type: 'button',
-            id: 'cq-tab-project',
-            className: `cq-tab-btn${store.tab === 'project' ? ' active' : ''}`,
-            role: 'tab',
-            'aria-selected': String(store.tab === 'project'),
-            textContent: '队列',
-            onClick: () => switchTab('project'),
-          }),
-          el('button', {
-            type: 'button',
-            id: 'cq-tab-git',
-            className: `cq-tab-btn${store.tab === 'git' ? ' active' : ''}`,
-            role: 'tab',
-            'aria-selected': String(store.tab === 'git'),
-            onClick: () => switchTab('git'),
-          },
-          'Git',
-          blockedList.length > 0
-            ? el('span', { className: 'cq-tab-count', id: 'cq-git-tab-badge', textContent: String(blockedList.length) })
-            : null
-          )
-        ),
+        cqTabsEl,
         store.projectNames.length > 1
           ? el('div', { className: 'cq-proj-switcher', role: 'group', 'aria-label': '切换项目' },
             ...store.projectNames.map((nm) => el('button', {

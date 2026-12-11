@@ -3,6 +3,7 @@
 
 import { sendWs, onMessage } from './ws.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
+import { createUiSegmentedBar, setUiSegmentedValue } from './uiKit.js';
 
 /**
  * Mounts the shared User.md & Memory.md editor into `host`.
@@ -41,27 +42,22 @@ export function mountSharedPersonalMemory(host, opts = {}) {
     ? 'shared-personal-memory shared-personal-memory--unclipped'
     : 'shared-personal-memory';
 
-  const tabBar = document.createElement('div');
-  tabBar.className = 'spm-tabs';
-  tabBar.setAttribute('role', 'tablist');
-
-  const btnUser = document.createElement('button');
-  btnUser.type = 'button';
-  btnUser.className = 'cfg-btn set-btn spm-tab active';
-  btnUser.dataset.scope = 'user';
-  btnUser.setAttribute('role', 'tab');
-  btnUser.setAttribute('aria-selected', 'true');
-  btnUser.textContent = 'User.md · 个人资料';
-
-  const btnMem = document.createElement('button');
-  btnMem.type = 'button';
-  btnMem.className = 'cfg-btn set-btn spm-tab';
-  btnMem.dataset.scope = 'memory';
-  btnMem.setAttribute('role', 'tab');
-  btnMem.setAttribute('aria-selected', 'false');
-  btnMem.textContent = 'Memory.md · 记忆索引';
-
-  tabBar.append(btnUser, btnMem);
+  const tabBar = createUiSegmentedBar({
+    className: 'spm-tabs',
+    tabClassName: 'spm-tab',
+    activeClass: 'active',
+    valueAttr: 'scope',
+    ariaLabel: '个人资料与记忆',
+    value: activeScope,
+    items: [
+      { value: 'user', label: 'User.md · 个人资料' },
+      { value: 'memory', label: 'Memory.md · 记忆索引' },
+    ],
+    onChange: (scope) => {
+      if (cache[activeScope] !== null) cache[activeScope] = mdDoc.getValue();
+      loadScope(scope);
+    },
+  });
 
   const hint = document.createElement('div');
   hint.className = 'set-row-hint spm-hint';
@@ -104,10 +100,7 @@ export function mountSharedPersonalMemory(host, opts = {}) {
 
   const loadScope = (scope) => {
     activeScope = scope;
-    btnUser.classList.toggle('active', scope === 'user');
-    btnUser.setAttribute('aria-selected', scope === 'user' ? 'true' : 'false');
-    btnMem.classList.toggle('active', scope === 'memory');
-    btnMem.setAttribute('aria-selected', scope === 'memory' ? 'true' : 'false');
+    setUiSegmentedValue(tabBar, scope, { valueAttr: 'scope', activeClass: 'active' });
     updateHint();
     statusEl.textContent = '';
     if (cache[scope] !== null) {
@@ -125,17 +118,6 @@ export function mountSharedPersonalMemory(host, opts = {}) {
       sendWs({ type: 'getMemory', scope });
     }
   };
-
-  btnUser.addEventListener('click', () => {
-    if (activeScope === 'user') return;
-    if (cache[activeScope] !== null) cache[activeScope] = mdDoc.getValue();
-    loadScope('user');
-  });
-  btnMem.addEventListener('click', () => {
-    if (activeScope === 'memory') return;
-    if (cache[activeScope] !== null) cache[activeScope] = mdDoc.getValue();
-    loadScope('memory');
-  });
 
   const triggerSave = () => {
     const content = mdDoc.getValue();
