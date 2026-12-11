@@ -317,6 +317,117 @@ try {
     }, { vpName: vp.name, isMobile: vp.hasTouch });
 
     failures.push(...splitIssues);
+
+    // ── CU (cu-watch) & BU (url) Canvas 胶囊门禁 ──────────────────────────
+    await vpPage.route('**/api/canvas/browser-open', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, session: 'canvas', tabId: 'gate-tab-1', ticket: 'utk-gate-1', url: 'https://example.com' }),
+      });
+    });
+    await vpPage.evaluate(async () => {
+      const { openWorkspaceItem } = await import('/js/canvas.js');
+      await openWorkspaceItem({
+        id: 'cu-watch:gate',
+        itemType: 'cu-watch',
+        ticket: 'ctk-gate-1',
+        title: 'Gate Window',
+        pinned: true,
+      });
+    });
+    await settle(vpPage);
+    const cuIssues = await vpPage.evaluate(({ vpName, isMobile }) => {
+      const errs = [];
+      const vis = e => { if (!e) return false; const s = getComputedStyle(e); return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0; };
+      const pane = document.querySelector('.canvas-tab-pane[data-type="cu-watch"]');
+      if (!pane) return [`${vpName} cu-watch: missing pane`];
+      const pr = pane.getBoundingClientRect();
+      const midX = pr.left + pr.width / 2;
+      if (document.querySelector('#canvas-notes-fab')) errs.push(`${vpName} cu-watch: #canvas-notes-fab leaked`);
+      if (pane.querySelector('.canvas-url-bar') || pane.querySelector('.canvas-url-hint')) errs.push(`${vpName} cu-watch: legacy bar/hint present`);
+      const leftPills = pane.querySelector('.live-viewer-pills-left');
+      const rightPills = pane.querySelector('.live-viewer-pills');
+      if (!vis(leftPills)) errs.push(`${vpName} cu-watch: .live-viewer-pills-left not visible`);
+      if (!vis(rightPills)) errs.push(`${vpName} cu-watch: .live-viewer-pills not visible`);
+      if (vis(leftPills) && vis(rightPills)) {
+        const lr = leftPills.getBoundingClientRect();
+        const rr = rightPills.getBoundingClientRect();
+        if (lr.right > midX + 1) errs.push(`${vpName} cu-watch: left pills crossed midX`);
+        if (rr.left < midX - 1) errs.push(`${vpName} cu-watch: right pills crossed midX`);
+        if (isMobile) {
+          const leftBtns = [...leftPills.querySelectorAll('.ui-pill-btn')].filter(vis);
+          const rightBtns = [...rightPills.querySelectorAll('.ui-pill-btn')].filter(vis);
+          if (leftBtns.length > 3) errs.push(`${vpName} cu-watch: mobile left pills > 3 (${leftBtns.length})`);
+          if (rightBtns.length > 3) errs.push(`${vpName} cu-watch: mobile right pills > 3 (${rightBtns.length})`);
+          const dock = document.querySelector('#mobile-dock');
+          const dr = dock ? dock.getBoundingClientRect() : null;
+          if (dr && dr.height > 0 && (lr.bottom > dr.top + 1 || rr.bottom > dr.top + 1)) {
+            errs.push(`${vpName} cu-watch: pills overlap #mobile-dock`);
+          }
+          const dots = document.querySelector('.mf-dots');
+          const dotsR = dots ? dots.getBoundingClientRect() : null;
+          if (dotsR && dotsR.height > 0 && (lr.right > dotsR.left + 1 || dotsR.right > rr.left + 1)) {
+            errs.push(`${vpName} cu-watch: pills collide with .mf-dots`);
+          }
+        }
+      }
+      return errs;
+    }, { vpName: vp.name, isMobile: vp.hasTouch });
+    failures.push(...cuIssues);
+
+    await vpPage.evaluate(async () => {
+      const { openWorkspaceItem } = await import('/js/canvas.js');
+      await openWorkspaceItem({
+        id: 'url:https://example.com',
+        itemType: 'url',
+        url: 'https://example.com',
+        title: 'Example',
+        pinned: true,
+      });
+    });
+    await vpPage.waitForSelector('.canvas-tab-pane[data-type="url"] .live-viewer-pills', { state: 'visible', timeout: 10000 });
+    await settle(vpPage);
+    const urlIssues = await vpPage.evaluate(({ vpName, isMobile }) => {
+      const errs = [];
+      const vis = e => { if (!e) return false; const s = getComputedStyle(e); return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0; };
+      const pane = document.querySelector('.canvas-tab-pane[data-type="url"]');
+      if (!pane) return [`${vpName} url: missing pane`];
+      const pr = pane.getBoundingClientRect();
+      const midX = pr.left + pr.width / 2;
+      if (document.querySelector('#canvas-notes-fab')) errs.push(`${vpName} url: #canvas-notes-fab leaked`);
+      if (pane.querySelector('.canvas-url-bar')) errs.push(`${vpName} url: legacy .canvas-url-bar present`);
+      if (pane.querySelector('.canvas-url-hint')) errs.push(`${vpName} url: legacy .canvas-url-hint present`);
+      const leftPills = pane.querySelector('.live-viewer-pills-left');
+      const rightPills = pane.querySelector('.live-viewer-pills');
+      if (!vis(leftPills)) errs.push(`${vpName} url: .live-viewer-pills-left not visible`);
+      if (!vis(rightPills)) errs.push(`${vpName} url: .live-viewer-pills not visible`);
+      if (vis(leftPills) && vis(rightPills)) {
+        const lr = leftPills.getBoundingClientRect();
+        const rr = rightPills.getBoundingClientRect();
+        if (lr.right > midX + 1) errs.push(`${vpName} url: left pills crossed midX`);
+        if (rr.left < midX - 1) errs.push(`${vpName} url: right pills crossed midX`);
+        if (isMobile) {
+          const leftBtns = [...leftPills.querySelectorAll('.ui-pill-btn')].filter(vis);
+          const rightBtns = [...rightPills.querySelectorAll('.ui-pill-btn')].filter(vis);
+          if (leftBtns.length > 3) errs.push(`${vpName} url: mobile left pills > 3 (${leftBtns.length})`);
+          if (rightBtns.length > 3) errs.push(`${vpName} url: mobile right pills > 3 (${rightBtns.length})`);
+          const dock = document.querySelector('#mobile-dock');
+          const dr = dock ? dock.getBoundingClientRect() : null;
+          if (dr && dr.height > 0 && (lr.bottom > dr.top + 1 || rr.bottom > dr.top + 1)) {
+            errs.push(`${vpName} url: pills overlap #mobile-dock`);
+          }
+          const dots = document.querySelector('.mf-dots');
+          const dotsR = dots ? dots.getBoundingClientRect() : null;
+          if (dotsR && dotsR.height > 0 && (lr.right > dotsR.left + 1 || dotsR.right > rr.left + 1)) {
+            errs.push(`${vpName} url: pills collide with .mf-dots`);
+          }
+        }
+      }
+      return errs;
+    }, { vpName: vp.name, isMobile: vp.hasTouch });
+    failures.push(...urlIssues);
+
     await vpCtx.close();
   }
 } finally { await browser.close(); }

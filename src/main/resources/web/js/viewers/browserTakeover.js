@@ -378,7 +378,11 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   } else {
     stage.append(image);
   }
-  viewportBox.append(banner, stage);
+  if (canvasUrlMode) {
+    viewportBox.append(stage);
+  } else {
+    viewportBox.append(banner, stage);
+  }
 
   let selecting = false;
   let select = null;
@@ -388,7 +392,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   if (!watch) {
     select = document.createElement('button');
     select.type = 'button';
-    select.className = 'ui-pill-btn takeover-select';
+    select.className = `ui-pill-btn takeover-select${canvasUrlMode ? ' is-desktop-only-pill' : ''}`;
     setHtmlTree(select, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7 17 2.5-6.5L19 11z"/></svg>');
     select.setAttribute('aria-label', t('ref.selectElement'));
     select.title = t('ref.selectElement');
@@ -411,7 +415,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     keyboard.setAttribute('aria-pressed', 'false');
     pan = document.createElement('button');
     pan.type = 'button';
-    pan.className = 'ui-pill-btn takeover-pan';
+    pan.className = `ui-pill-btn takeover-pan${canvasUrlMode ? ' is-desktop-only-pill' : ''}`;
     setHtmlTree(pan, viewerControlIcon('pan'));
     pan.setAttribute('aria-label', t('takeover.pan'));
     pan.title = t('takeover.pan');
@@ -430,7 +434,8 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   };
 
   // 右下角统一纯图标毛玻璃胶囊组（ui-kit-spec.md §1.3 + 视觉预览）：
-  // 观察态仅保留视图缩放/适配控制；接管态保留点选/键盘/平移/适配控制。
+  // 观察态仅保留视图缩放/适配控制；接管态保留点选/键盘/平移/适配控制；
+  // Canvas URL 流在手机端收拢次要控制进更多菜单，保持单侧 ≤3 颗按钮。
   const pillGroup = document.createElement('div');
   pillGroup.className = 'ui-pill-group nf-glass live-viewer-pills';
   pillGroup.setAttribute('role', 'group');
@@ -443,6 +448,67 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   zoomBtn.title = t('canvas.zoomFit');
   zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
 
+  let fullscreenBtn = null;
+  let moreMenu = null;
+  let moreBtn = null;
+  const toggleFullscreen = () => {
+    const target = pane.closest('.canvas-tab-pane') || pane;
+    if (document.fullscreenElement === target) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      target.requestFullscreen?.().catch(() => {});
+    }
+  };
+  if (canvasUrlMode && !watch) {
+    fullscreenBtn = document.createElement('button');
+    fullscreenBtn.type = 'button';
+    fullscreenBtn.className = 'ui-pill-btn takeover-fullscreen is-desktop-only-pill';
+    setHtmlTree(fullscreenBtn, '<i data-lucide="expand"></i>');
+    fullscreenBtn.title = '全屏';
+    fullscreenBtn.setAttribute('aria-label', '全屏');
+    fullscreenBtn.onclick = toggleFullscreen;
+
+    moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'ui-pill-btn takeover-more is-mobile-only-pill';
+    setHtmlTree(moreBtn, '<i data-lucide="ellipsis"></i>');
+    moreBtn.title = '更多操作';
+    moreBtn.setAttribute('aria-label', '更多操作');
+    moreBtn.setAttribute('aria-expanded', 'false');
+
+    moreMenu = document.createElement('div');
+    moreMenu.className = 'live-viewer-more-menu nf-glass';
+    moreMenu.setAttribute('role', 'menu');
+    moreMenu.hidden = true;
+
+    const makeMenuItem = (label, onClick) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'live-viewer-more-item';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = label;
+      item.onclick = () => {
+        moreMenu.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+        onClick();
+      };
+      return item;
+    };
+    const mSelect = makeMenuItem(t('ref.selectElement'), () => select?.click());
+    const mPan = makeMenuItem(t('takeover.pan'), () => pan?.click());
+    const mFs = makeMenuItem('全屏', toggleFullscreen);
+    moreMenu.append(mSelect, mPan, mFs);
+
+    moreBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = moreMenu.hidden;
+      moreMenu.hidden = !willOpen;
+      moreBtn.setAttribute('aria-expanded', String(willOpen));
+      mSelect.classList.toggle('is-active', selecting);
+      mPan.classList.toggle('is-active', panning);
+    };
+  }
+
   let zoomInBtn = null;
   if (watch) {
     zoomInBtn = document.createElement('button');
@@ -453,6 +519,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     zoomInBtn.setAttribute('aria-label', t('browserWatch.zoomIn'));
     pillGroup.append(zoomInBtn, zoomBtn);
     pane.replaceChildren(viewportBox, notice, closedOverlay, pillGroup);
+  } else if (canvasUrlMode) {
+    pillGroup.append(select, keyboard, pan, zoomBtn, fullscreenBtn, moreBtn);
+    pane.replaceChildren(viewportBox, notice, disconnectOverlay, closedOverlay, textInput, moreMenu, pillGroup);
   } else {
     pillGroup.append(select, keyboard, pan, zoomBtn);
     pane.replaceChildren(viewportBox, notice, disconnectOverlay, closedOverlay, textInput, pillGroup);
@@ -460,8 +529,8 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   createIconsIn(pane);
   let zoom = 1;
   const updateZoom = () => {
-    image.style.maxWidth = zoom === 1 ? '100%' : 'none';
-    image.style.maxHeight = zoom === 1 ? '75vh' : 'none';
+    image.style.maxWidth = zoom === 1 ? '' : 'none';
+    image.style.maxHeight = zoom === 1 ? '' : 'none';
     image.style.width = zoom === 1 ? '' : '100%';
     image.style.height = 'auto';
     stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;

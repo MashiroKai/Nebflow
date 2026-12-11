@@ -49,9 +49,28 @@ function escHtml(s) {
   ));
 }
 
+const NON_DOC_TYPES = new Set([
+  'url',
+  'browser-takeover',
+  'browser-watch',
+  'cu-watch',
+  'projects',
+  'flows',
+  'teams',
+  'filechanges',
+  'flow-run',
+  'terminals',
+]);
+
+function isNotesEligibleEntry(entry) {
+  if (!entry) return false;
+  if (NON_DOC_TYPES.has(entry.type)) return false;
+  return Boolean(entry.absPath || entry.filePath);
+}
+
 function getActiveDocInfo() {
   const entry = activeCanvasEntry();
-  if (!entry) return { docPath: '', pane: null, title: '' };
+  if (!isNotesEligibleEntry(entry)) return { docPath: '', pane: null, title: '' };
   const docPath = entry.absPath || entry.filePath || '';
   const pane = entry.paneEl || document.querySelector('.canvas-tab-pane.active') || document.querySelector('.mf-canvas-page .canvas-tab-pane');
   const title = entry.title || docPath.split(/[\\/]/).pop() || 'document';
@@ -661,6 +680,16 @@ function updateFabBadge(count) {
   fabBadgeEl.hidden = !count;
 }
 
+function unmountFab() {
+  if (fabHandle) {
+    try { fabHandle.destroy(); } catch { /* noop */ }
+    fabHandle = null;
+  }
+  fabHostEl = null;
+  fabBadgeEl = null;
+  if (popoverEl) popoverEl.hidden = true;
+}
+
 function ensureFabMounted() {
   const host = resolveFabHost();
   if (!host) return;
@@ -701,11 +730,11 @@ async function syncActiveDocument() {
   const { docPath, pane } = getActiveDocInfo();
   currentDocPath = docPath;
   currentPane = pane;
-  ensureFabMounted();
   if (!docPath) {
-    updateFabBadge(0);
+    unmountFab();
     return;
   }
+  ensureFabMounted();
   const notes = await fetchNotes(docPath);
   if (currentDocPath !== docPath) return;
   updateFabBadge(notes.length);
