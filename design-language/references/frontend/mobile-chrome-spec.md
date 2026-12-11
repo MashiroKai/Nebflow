@@ -191,6 +191,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 45 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
 | 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存（名称/像素与图片头像/人设/模型/项目/插件/Soul 已收拢至资料页内），通顶滚动无截断 |
 | 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
+| 48 | 转发目标选择器 (`forward-picker`) | 独立全屏模态（无顶部悬浮胶囊/返回钮，顶栏「取消」+ 居中标题） | `js/forwardPicker.js` | 登记免检：手机层全屏 `nf-fwd-overlay.is-mobile`，顶栏使用「取消」钮（`nf-fwd-header-cancel`）与 Esc 关闭，不走 `mobileSheetBack` 悬浮返回胶囊；桌面层 440px 居中实底模态 |
 
 ### 3.3 顶部统一机检
 
