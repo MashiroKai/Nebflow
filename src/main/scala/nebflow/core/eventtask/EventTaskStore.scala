@@ -143,7 +143,12 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
             case EventTriggerSpec.Heartbeat(intervalMs, _, _) => Some(now + math.max(1000L, intervalMs))
             case EventTriggerSpec.Conditional(_, _, intervalMs, _, _, _, _, _) =>
               Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Scheduled(at, _, _) => Some(math.max(at, now))
+            case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
+              cronOpt
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .flatMap(expr => CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now)))
+                .orElse(Some(math.max(at, now)))
         }
         t.copy(
           status = EventTaskStatus.Running,
@@ -180,6 +185,13 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
       if next != current then saveUnlocked(next)
       res
     })
+
+  /** Idempotent cleanup of legacy completed rows; failed/running/paused rows are preserved. */
+  def pruneCompleted(): IO[Int] =
+    mutateAll { current =>
+      val next = current.filterNot(_.status == EventTaskStatus.Completed)
+      (next, current.size - next.size)
+    }
 end EventTaskStore
 
 object EventTaskStore:

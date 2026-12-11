@@ -61,7 +61,7 @@ function formatTimeShort(ms) {
 /**
  * @param {'scheduled'|'conditional'} kind
  * @param {string} rawText
- * @param {'once'|'hourly'|'daily'|'weekly'} [repeatHint]
+ * @param {'once'|'hourly'|'daily'|'weekly'|'cron'} [repeatHint]
  */
 function parseAutoSchedule(kind, rawText, repeatHint) {
   const txt = String(rawText || '').trim();
@@ -72,6 +72,9 @@ function parseAutoSchedule(kind, rawText, repeatHint) {
       probeParam: txt || 'true',
       intervalMs: 15 * 60 * 1000,
     };
+  }
+  if (repeatHint === 'cron') {
+    return { kind: 'scheduled', cron: txt || '0 9 * * *', repeat: null };
   }
   const inferRepeat = () => {
     if (txt.includes('每天')) return 'daily';
@@ -107,6 +110,7 @@ function formatAutoWhenInput(task) {
     return (task.triggerSpec && task.triggerSpec.probeParam) || 'git-tip:main';
   }
   const spec = task.triggerSpec || {};
+  if (spec.cron) return spec.cron;
   const at = Number.isFinite(task.nextTriggerAt) ? task.nextTriggerAt : spec.triggerAt;
   const prefix = spec.repeat === 'daily' ? '每天 ' : (spec.repeat === 'hourly' ? '每小时 ' : (spec.repeat === 'weekly' ? '每周 ' : ''));
   if (Number.isFinite(at)) {
@@ -124,13 +128,18 @@ function detectRepeatFromText(txt) {
   return 'once';
 }
 
-/** @param {string} txt @param {'once'|'hourly'|'daily'|'weekly'} repeat */
+/** @param {string} txt @param {'once'|'hourly'|'daily'|'weekly'|'cron'} repeat */
 function applyRepeatPrefix(txt, repeat) {
-  const stripped = String(txt || '').replace(/^(每天|每小时|每周)\s*/, '').trim() || '09:00';
-  if (repeat === 'daily') return `每天 ${stripped}`;
-  if (repeat === 'hourly') return `每小时 ${stripped}`;
-  if (repeat === 'weekly') return `每周 ${stripped}`;
-  return stripped;
+  const clean = String(txt || '').trim();
+  if (repeat === 'cron') {
+    return clean.split(/\s+/).length === 5 ? clean : '0 9 * * *';
+  }
+  const stripped = clean.replace(/^(每天|每小时|每周)\s*/, '').trim() || '09:00';
+  const base = stripped.split(/\s+/).length === 5 ? '09:00' : stripped;
+  if (repeat === 'daily') return `每天 ${base}`;
+  if (repeat === 'hourly') return `每小时 ${base}`;
+  if (repeat === 'weekly') return `每周 ${base}`;
+  return base;
 }
 
 /** 内联描边图标（禁 innerHTML 面：组件契约 R5 —— 写 DOM 走 DOM 构建器）。 */
@@ -161,13 +170,27 @@ function svgIcon(/** @type {string[]} */ ds) {
 export function mountAutoTaskPanel(container, { isMobile = false, showHeader = true, onCountChange = undefined, onClose = undefined } = {}) {
   if (!container) return { destroy() {}, openCreate() {}, setMobile() {} };
 
-  /** @type {{ mode: 'create'|'edit', id?: string, content: string, kind: 'scheduled'|'conditional', whenText: string, repeat: 'once'|'hourly'|'daily'|'weekly' } | null} */
+  /** @type {{ mode: 'create'|'edit', id?: string, content: string, kind: 'scheduled'|'conditional', whenText: string, repeat: 'once'|'hourly'|'daily'|'weekly'|'cron' } | null} */
   let autoForm = null;
+  /** @type {{ ok: boolean, nextTriggers?: number[], error?: string, cron?: string } | null} */
+  let cronPreview = null;
+  let cronPreviewTimer = null;
   let mobileMode = !!isMobile;
   /** @type {'all'|'auto'|'daemon'} */
   let activeTab = 'all';
   /** @type {string|null} */
   let logDaemonId = null;
+
+  function requestCronPreview(expr) {
+    const clean = String(expr || '').trim();
+    if (!clean) {
+      cronPreview = null;
+      return;
+    }
+    let tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    todoStore.previewEventTask({ originalInput: clean, cron: clean, timeZone: tz });
+  }
 
   // ── 四角悬浮 chrome（「corner-chrome」标准 v1 的第一实例；几何见
   //    css/cornerChrome.css，标准正文见 vault 文档）──────────────────────────
@@ -290,22 +313,34 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
 
   function renderAutoRow(/** @type {any} */ t) {
     const isRunning = t.status === 'running';
+    const isFailed = t.status === 'failed';
     const isEvent = t.kind === 'conditional' || t.kind === 'heartbeat';
-    const pillCls = !isRunning ? 'v2-pill-paused' : (isEvent ? 'v2-pill-event' : 'v2-pill-sched');
-    const pillLabel = !isRunning ? `${isEvent ? '事件' : '定时'} · 已暂停` : (isEvent ? '事件' : '定时');
-    const repeatBadge = t.triggerSpec && t.triggerSpec.repeat === 'daily'
-      ? '每天'
-      : (t.triggerSpec && t.triggerSpec.repeat === 'hourly'
-        ? '每小时'
-        : (t.triggerSpec && t.triggerSpec.repeat === 'weekly' ? '每周' : ''));
-    const nextText = !isRunning
-      ? '暂停中'
-      : (Number.isFinite(t.nextTriggerAt) ? formatTimeShort(t.nextTriggerAt) : '已完成');
+    const pillCls = isFailed
+      ? 'v2-pill-failed'
+      : (!isRunning ? 'v2-pill-paused' : (isEvent ? 'v2-pill-event' : 'v2-pill-sched'));
+    const pillLabel = isFailed
+      ? `${isEvent ? '事件' : '定时'} · 失败`
+      : (!isRunning ? `${isEvent ? '事件' : '定时'} · 已暂停` : (isEvent ? '事件' : '定时'));
+    const cronExpr = t.triggerSpec && t.triggerSpec.cron ? String(t.triggerSpec.cron).trim() : '';
+    const repeatBadge = cronExpr
+      ? `cron ${cronExpr}`
+      : (t.triggerSpec && t.triggerSpec.repeat === 'daily'
+        ? '每天'
+        : (t.triggerSpec && t.triggerSpec.repeat === 'hourly'
+          ? '每小时'
+          : (t.triggerSpec && t.triggerSpec.repeat === 'weekly' ? '每周' : '')));
+    const nextText = isFailed
+      ? '已失败（需手动清除）'
+      : (!isRunning
+        ? '暂停中'
+        : (Number.isFinite(t.nextTriggerAt) ? formatTimeShort(t.nextTriggerAt) : '已完成'));
     const lastAt = Number.isFinite(t.lastFiredAt) ? formatTimeShort(t.lastFiredAt) : '';
-    const lastSummary = t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发');
+    const lastSummary = isFailed
+      ? (t.lastError || t.lastResultSummary || '执行失败')
+      : (t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发'));
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
     return `
-      <div class="v2-row" data-event-id="${esc(t.id)}">
+      <div class="v2-row ${isFailed ? 'v2-row-failed' : ''}" data-event-id="${esc(t.id)}">
         <div class="v2-main">
           <div class="v2-title">${esc(t.title || t.content)}</div>
           <div class="v2-meta">
@@ -375,9 +410,25 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
             <button type="button" class="v2-chip ${autoForm.repeat === 'hourly' ? 'is-selected' : ''}" data-auto="repeat" data-repeat="hourly">每小时</button>
             <button type="button" class="v2-chip ${autoForm.repeat === 'daily' ? 'is-selected' : ''}" data-auto="repeat" data-repeat="daily">每天</button>
             <button type="button" class="v2-chip ${autoForm.repeat === 'weekly' ? 'is-selected' : ''}" data-auto="repeat" data-repeat="weekly">每周</button>
+            <button type="button" class="v2-chip ${autoForm.repeat === 'cron' ? 'is-selected' : ''}" data-auto="repeat" data-repeat="cron">Cron</button>
           </div>
         `
         : '';
+      const isCronMode = autoForm.kind === 'scheduled' && autoForm.repeat === 'cron';
+      let cronPreviewHtml = '';
+      if (isCronMode) {
+        if (cronPreview && cronPreview.ok && Array.isArray(cronPreview.nextTriggers) && cronPreview.nextTriggers.length > 0) {
+          const times = cronPreview.nextTriggers.slice(0, 3).map((ms) => formatTimeShort(ms)).join(' · ');
+          cronPreviewHtml = `<div class="v2-cron-preview" data-auto="cron-preview">下次 ${cronPreview.nextTriggers.slice(0, 3).length} 次：${esc(times)}</div>`;
+        } else if (cronPreview && !cronPreview.ok) {
+          cronPreviewHtml = `<div class="v2-cron-preview is-error" data-auto="cron-preview">${esc(cronPreview.error || 'Cron 表达式无效（需 5 段：分 时 日 月 周）')}</div>`;
+        } else {
+          cronPreviewHtml = '<div class="v2-cron-preview" data-auto="cron-preview">格式：分 时 日 月 周（如 0 9 * * 1-5 或 */5 * * * *）</div>';
+        }
+      }
+      const whenPlaceholder = autoForm.kind === 'conditional'
+        ? '例如：git-tip:main 或 shell 条件'
+        : (isCronMode ? '例如：0 9 * * 1-5 或 */5 * * * *' : '例如：每天 09:00 或 5秒后');
       bodyHtml = `
         <div class="v2-inline-form" data-auto="form">
           <div class="v2-form-title">${isEdit ? '编辑自动任务' : '新建自动任务'}</div>
@@ -392,7 +443,8 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
               <button type="button" class="v2-chip ${autoForm.kind === 'conditional' ? 'is-selected' : ''}" data-auto="kind" data-kind="conditional">事件触发</button>
             </div>
             ${repeatChips}
-            <input id="v2-auto-when" class="v2-input" type="text" placeholder="${autoForm.kind === 'scheduled' ? '例如：每天 09:00 或 5秒后' : '例如：git-tip:main 或 shell 条件'}" value="${esc(autoForm.whenText)}" />
+            <input id="v2-auto-when" class="v2-input" type="text" placeholder="${whenPlaceholder}" value="${esc(autoForm.whenText)}" />
+            ${cronPreviewHtml}
             <div class="v2-field-hint" style="margin-top:6px;">到点或事件满足时，自动转发给当前 Bot 执行并记录上次结果</div>
           </div>
           <div class="v2-form-foot">
@@ -503,7 +555,12 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     else if (t.id === 'v2-auto-when') {
       autoForm.whenText = t.value;
       if (autoForm.kind === 'scheduled') {
-        autoForm.repeat = detectRepeatFromText(t.value);
+        if (autoForm.repeat === 'cron') {
+          if (cronPreviewTimer) clearTimeout(cronPreviewTimer);
+          cronPreviewTimer = setTimeout(() => requestCronPreview(autoForm ? autoForm.whenText : ''), 150);
+        } else {
+          autoForm.repeat = detectRepeatFromText(t.value);
+        }
       }
     }
   }
@@ -603,15 +660,18 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     }
     if (act === 'repeat' && autoForm) {
       const rep = btn.getAttribute('data-repeat');
-      if (rep === 'once' || rep === 'hourly' || rep === 'daily' || rep === 'weekly') {
+      if (rep === 'once' || rep === 'hourly' || rep === 'daily' || rep === 'weekly' || rep === 'cron') {
         autoForm.repeat = rep;
         autoForm.whenText = applyRepeatPrefix(autoForm.whenText, rep);
+        if (rep === 'cron') requestCronPreview(autoForm.whenText);
+        else cronPreview = null;
         render();
       }
       return;
     }
     if (act === 'cancel') {
       autoForm = null;
+      cronPreview = null;
       render();
       return;
     }
@@ -621,6 +681,14 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       const content = (contentEl instanceof HTMLTextAreaElement ? contentEl.value : autoForm.content).trim();
       const whenText = (whenEl instanceof HTMLInputElement ? whenEl.value : autoForm.whenText).trim();
       if (!content) return;
+      if (autoForm.kind === 'scheduled' && autoForm.repeat === 'cron') {
+        const parts = whenText.split(/\s+/).filter(Boolean);
+        if (parts.length !== 5) {
+          cronPreview = { ok: false, error: 'Cron 表达式需为 5 段（分 时 日 月 周）' };
+          render();
+          return;
+        }
+      }
       const parsed = parseAutoSchedule(autoForm.kind, whenText, autoForm.repeat);
       if (autoForm.mode === 'edit' && autoForm.id) {
         todoStore.updateEventTask(autoForm.id, { content, title: content.split('\n')[0].slice(0, 48), ...parsed });
@@ -628,6 +696,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         todoStore.createEventTask({ content, title: content.split('\n')[0].slice(0, 48), ...parsed });
       }
       autoForm = null;
+      cronPreview = null;
       render();
       return;
     }
@@ -643,14 +712,17 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       const task = todoStore.eventTasks().find((x) => x.id === id);
       if (!task) return;
       const whenText = formatAutoWhenInput(task);
+      const hasCron = !!(task.triggerSpec && task.triggerSpec.cron);
       autoForm = {
         mode: 'edit',
         id: task.id,
         content: task.content || task.title || '',
         kind: task.kind === 'conditional' ? 'conditional' : 'scheduled',
         whenText,
-        repeat: detectRepeatFromText(whenText),
+        repeat: hasCron ? 'cron' : detectRepeatFromText(whenText),
       };
+      if (hasCron) requestCronPreview(whenText);
+      else cronPreview = null;
       render();
       return;
     }
@@ -663,6 +735,11 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
   container.addEventListener('input', onInput);
   container.addEventListener('keydown', onKeyDown);
   const unsub = todoStore.subscribe(() => render());
+  const unsubPreview = todoStore.subscribePreview((msg) => {
+    if (!autoForm || autoForm.repeat !== 'cron') return;
+    cronPreview = msg;
+    render();
+  });
   const unsubDaemons = subscribeDaemons(() => render());
   refreshDaemons();
   const pollTimer = setInterval(() => {
@@ -683,7 +760,9 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     },
     destroy() {
       clearInterval(pollTimer);
+      if (cronPreviewTimer) clearTimeout(cronPreviewTimer);
       unsub();
+      unsubPreview();
       unsubDaemons();
       container.removeEventListener('click', onClick);
       container.removeEventListener('input', onInput);

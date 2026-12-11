@@ -70,7 +70,9 @@ class EventTaskService(
         _ <- wakeSignal.set(false)
         _ <- loop
       yield ()
-    loop
+    store
+      .pruneCompleted()
+      .handleErrorWith(e => logger.warn(s"Startup pruneCompleted failed: ${e.getMessage}").as(0)) *> loop
 
   def fireDueTasks(): IO[Unit] =
     val now = clock()
@@ -223,7 +225,7 @@ class EventTaskService(
           .map(_.toMap)
         claimed <- store.mutateAll { all =>
           val claimedBuf = scala.collection.mutable.ListBuffer.empty[EventTask]
-          val nextAll = all.map { t =>
+          val nextAll = all.flatMap { t =>
             if candidateIds.contains(t.id) && t.isRunnable && t.nextTriggerAt.exists(_ <= now) then
               val (streakOpt, crossed) = idleMap.getOrElse(t.id, (None, false))
               val updated = settleOnClaim(t, now, streakOpt, crossed)
@@ -231,8 +233,8 @@ class EventTaskService(
                 idleStreak = streakOpt.getOrElse(t.idleStreak),
                 reviewFlag = t.reviewFlag || crossed
               )
-              updated
-            else t
+              if updated.status == EventTaskStatus.Completed then None else Some(updated)
+            else Some(t)
           }
           (nextAll, claimedBuf.toList)
         }
@@ -247,33 +249,61 @@ class EventTaskService(
       case EventTaskKind.Heartbeat => Some("心跳触发已转发至 Bot 会话")
     t.triggerSpec match
       case s: EventTriggerSpec.Scheduled =>
-        s.repeat.filter(nextPeriodMs(_).isDefined) match
-          case Some(r) =>
-            val r2 = if crossed then downfreqStep(r) else r
-            val next = snapNextTrigger(s.triggerAt, r2, now)
-            t.copy(
-              triggerSpec = s.copy(triggerAt = next, repeat = Some(r2)),
-              lastTriggeredAt = Some(now),
-              lastFiredAt = Some(now),
-              lastResultSummary = fireSummary,
-              nextTriggerAt = Some(next),
-              idleStreak = nextStreak,
-              reviewFlag = nextReview,
-              updatedAt = now,
-              revision = t.revision + 1
-            )
+        s.cron.map(_.trim).filter(_.nonEmpty) match
+          case Some(expr) =>
+            CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now, ZoneId.systemDefault())) match
+              case Some(next) =>
+                t.copy(
+                  triggerSpec = s.copy(triggerAt = next),
+                  lastTriggeredAt = Some(now),
+                  lastFiredAt = Some(now),
+                  lastResultSummary = fireSummary,
+                  nextTriggerAt = Some(next),
+                  idleStreak = nextStreak,
+                  reviewFlag = nextReview,
+                  updatedAt = now,
+                  revision = t.revision + 1
+                )
+              case None =>
+                t.copy(
+                  status = EventTaskStatus.Completed,
+                  lastTriggeredAt = Some(now),
+                  lastFiredAt = Some(now),
+                  lastResultSummary = fireSummary,
+                  nextTriggerAt = None,
+                  idleStreak = nextStreak,
+                  reviewFlag = nextReview,
+                  updatedAt = now,
+                  revision = t.revision + 1
+                )
           case None =>
-            t.copy(
-              status = EventTaskStatus.Completed,
-              lastTriggeredAt = Some(now),
-              lastFiredAt = Some(now),
-              lastResultSummary = fireSummary,
-              nextTriggerAt = None,
-              idleStreak = nextStreak,
-              reviewFlag = nextReview,
-              updatedAt = now,
-              revision = t.revision + 1
-            )
+            s.repeat.filter(nextPeriodMs(_).isDefined) match
+              case Some(r) =>
+                val r2 = if crossed then downfreqStep(r) else r
+                val next = snapNextTrigger(s.triggerAt, r2, now)
+                t.copy(
+                  triggerSpec = s.copy(triggerAt = next, repeat = Some(r2)),
+                  lastTriggeredAt = Some(now),
+                  lastFiredAt = Some(now),
+                  lastResultSummary = fireSummary,
+                  nextTriggerAt = Some(next),
+                  idleStreak = nextStreak,
+                  reviewFlag = nextReview,
+                  updatedAt = now,
+                  revision = t.revision + 1
+                )
+              case None =>
+                t.copy(
+                  status = EventTaskStatus.Completed,
+                  lastTriggeredAt = Some(now),
+                  lastFiredAt = Some(now),
+                  lastResultSummary = fireSummary,
+                  nextTriggerAt = None,
+                  idleStreak = nextStreak,
+                  reviewFlag = nextReview,
+                  updatedAt = now,
+                  revision = t.revision + 1
+                )
       case c: EventTriggerSpec.Conditional =>
         c.repeat.filter(nextPeriodMs(_).isDefined) match
           case Some(r) =>
@@ -318,7 +348,10 @@ class EventTaskService(
         )
 
   private def checkIdleStreak(task: EventTask, now: Long): IO[(Option[Int], Boolean)] =
-    val isRecurring = task.repeatPattern.flatMap(nextPeriodMs).isDefined || task.kind == EventTaskKind.Heartbeat
+    val isRecurring =
+      task.repeatPattern
+        .flatMap(nextPeriodMs)
+        .isDefined || task.cronExpression.nonEmpty || task.kind == EventTaskKind.Heartbeat
     if !isRecurring then IO.pure((None, false))
     else
       task.lastFiredAt match
@@ -442,12 +475,16 @@ class EventTaskService(
   private def catchupNote(task: EventTask, now: Long): String =
     task.triggerSpec match
       case s: EventTriggerSpec.Scheduled =>
-        s.repeat match
-          case Some(r) =>
-            val missed = missedPeriods(s.triggerAt, r, now)
-            if missed >= 1 then s"（补跑：错过 $missed 个完整周期，本次补射一次）" else ""
+        s.cron.map(_.trim).filter(_.nonEmpty) match
+          case Some(_) =>
+            if s.triggerAt < bootAtMs then "（错过后补跑：cron 周期错过，恢复后自动补跑一次）" else ""
           case None =>
-            if s.triggerAt < bootAtMs then "（错过后补跑：引擎停机跨过预定触发时间，恢复后自动补跑一次）" else ""
+            s.repeat match
+              case Some(r) =>
+                val missed = missedPeriods(s.triggerAt, r, now)
+                if missed >= 1 then s"（补跑：错过 $missed 个完整周期，本次补射一次）" else ""
+              case None =>
+                if s.triggerAt < bootAtMs then "（错过后补跑：引擎停机跨过预定触发时间，恢复后自动补跑一次）" else ""
       case c: EventTriggerSpec.Conditional =>
         c.repeat match
           case Some(r) =>

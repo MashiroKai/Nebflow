@@ -287,6 +287,7 @@ export function activateChatChrome() {
     '</button>',
     '<button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>',
+    '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>',
     '<button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',

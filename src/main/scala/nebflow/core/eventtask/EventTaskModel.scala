@@ -97,7 +97,8 @@ object EventTriggerSpec:
   final case class Scheduled(
     triggerAt: Long,
     repeat: Option[String] = None,
-    referencePath: Option[String] = None
+    referencePath: Option[String] = None,
+    cron: Option[String] = None
   ) extends EventTriggerSpec
 
   final case class Conditional(
@@ -118,12 +119,13 @@ object EventTriggerSpec:
   ) extends EventTriggerSpec
 
   given Encoder[EventTriggerSpec] = Encoder.instance {
-    case Scheduled(triggerAt, repeat, referencePath) =>
+    case Scheduled(triggerAt, repeat, referencePath, cron) =>
       Json.obj(
         "type" -> "scheduled".asJson,
         "triggerAt" -> triggerAt.asJson,
         "repeat" -> repeat.asJson,
-        "referencePath" -> referencePath.asJson
+        "referencePath" -> referencePath.asJson,
+        "cron" -> cron.asJson
       )
     case Conditional(
           probeKind,
@@ -162,7 +164,8 @@ object EventTriggerSpec:
           triggerAt <- c.get[Long]("triggerAt")
           repeat <- c.getOrElse[Option[String]]("repeat")(None)
           ref <- c.getOrElse[Option[String]]("referencePath")(None)
-        yield Scheduled(triggerAt, repeat, ref)
+          cron <- c.getOrElse[Option[String]]("cron")(None)
+        yield Scheduled(triggerAt, repeat, ref, cron)
       case "conditional" =>
         for
           pk <- c.get[ConditionalProbeKind]("probeKind")
@@ -214,14 +217,18 @@ final case class EventTask(
   def isRunnable: Boolean = status == EventTaskStatus.Running
 
   def referencePath: Option[String] = triggerSpec match
-    case EventTriggerSpec.Scheduled(_, _, ref) => ref
+    case EventTriggerSpec.Scheduled(_, _, ref, _) => ref
     case EventTriggerSpec.Conditional(_, _, _, _, _, _, ref, _) => ref
     case EventTriggerSpec.Heartbeat(_, _, ref) => ref
 
   def repeatPattern: Option[String] = triggerSpec match
-    case EventTriggerSpec.Scheduled(_, r, _) => r
+    case EventTriggerSpec.Scheduled(_, r, _, _) => r
     case EventTriggerSpec.Conditional(_, _, _, _, r, _, _, _) => r
     case EventTriggerSpec.Heartbeat(_, _, _) => None
+
+  def cronExpression: Option[String] = triggerSpec match
+    case EventTriggerSpec.Scheduled(_, _, _, c) => c.map(_.trim).filter(_.nonEmpty)
+    case _ => None
 end EventTask
 
 object EventTask:
@@ -244,7 +251,7 @@ object EventTask:
     botId: Option[String] = None
   ): EventTask =
     val nextAt = triggerSpec match
-      case EventTriggerSpec.Scheduled(at, _, _) => Some(at)
+      case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
       case EventTriggerSpec.Conditional(_, _, _, next, _, _, _, _) => Some(next)
       case EventTriggerSpec.Heartbeat(_, next, _) => Some(next)
     EventTask(

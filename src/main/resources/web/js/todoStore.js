@@ -9,6 +9,7 @@ const FRAME = {
   toggleEvent: 'toggleEventTask',
   deleteEvent: 'deleteEventTask',
   fireEventNow: 'fireEventTaskNow',
+  previewEvent: 'previewEventTask',
 };
 
 /** @type {Array<any>} */
@@ -17,9 +18,15 @@ let pullStarted = false;
 let wired = false;
 
 const listeners = new Set();
+const previewListeners = new Set();
 function emit() {
   for (const fn of listeners) {
     try { fn(); } catch { /* listener 断链不传染 */ }
+  }
+}
+function emitPreview(msg) {
+  for (const fn of previewListeners) {
+    try { fn(msg); } catch { /* listener 断链不传染 */ }
   }
 }
 
@@ -73,7 +80,25 @@ function wire() {
   onMessage('eventTaskUpdated', eventTaskUpsertHandler);
   onMessage('eventTaskDeleted', eventTaskDeletedHandler);
   onMessage('eventTasksUpdated', () => refreshEventTasks());
+  onMessage('eventTaskPreview', (msg) => emitPreview({ ok: true, ...msg }));
+  onMessage('eventTaskFormFallback', (msg) => emitPreview({ ok: false, ...msg }));
   onReconnect(() => refreshEventTasks());
+}
+
+function subscribePreview(fn) {
+  init();
+  previewListeners.add(fn);
+  return () => previewListeners.delete(fn);
+}
+
+function previewEventTask({ originalInput, cron, timeZone } = {}) {
+  const frame = {
+    type: FRAME.previewEvent,
+    originalInput: String(originalInput || cron || '').trim(),
+  };
+  if (cron) frame.cron = String(cron).trim();
+  if (timeZone) frame.timeZone = timeZone;
+  sendWs(frame);
 }
 
 function init() {
@@ -90,8 +115,8 @@ function subscribe(fn) {
   return () => listeners.delete(fn);
 }
 
-/** @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, probeParam?: string|null, intervalMs?: number|null, targetSessionId?: string|null, botId?: string|null }} [opts] */
-function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, probeParam, intervalMs, targetSessionId, botId } = {}) {
+/** @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, cron?: string|null, probeParam?: string|null, intervalMs?: number|null, targetSessionId?: string|null, botId?: string|null }} [opts] */
+function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, cron, probeParam, intervalMs, targetSessionId, botId } = {}) {
   const cleanContent = String(content || title || '').trim();
   if (!cleanContent) return false;
   const cleanTitle = String(title || '').trim() || cleanContent.split('\n')[0].slice(0, 48);
@@ -103,6 +128,7 @@ function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat
   };
   if (Number.isFinite(triggerAt)) frame.triggerAt = triggerAt;
   if (repeat) frame.repeat = repeat;
+  if (cron) frame.cron = String(cron).trim();
   if (probeParam) frame.probeParam = probeParam;
   if (Number.isFinite(intervalMs)) frame.intervalMs = intervalMs;
   const sid = targetSessionId || currentSessionId();
@@ -121,6 +147,7 @@ function updateEventTask(id, patch = {}) {
   if (typeof patch.kind === 'string') frame.kind = patch.kind;
   if (Number.isFinite(patch.triggerAt)) frame.triggerAt = patch.triggerAt;
   if ('repeat' in patch) frame.repeat = patch.repeat || null;
+  if ('cron' in patch) frame.cron = patch.cron ? String(patch.cron).trim() : null;
   if (typeof patch.probeParam === 'string' && patch.probeParam.trim()) frame.probeParam = patch.probeParam.trim();
   if (Number.isFinite(patch.intervalMs)) frame.intervalMs = patch.intervalMs;
   sendWs(frame);
@@ -157,10 +184,12 @@ function fireEventTaskNow(id) {
 export const todoStore = {
   init,
   subscribe,
+  subscribePreview,
   items: () => [],
   openItems: () => [],
   eventTasks: () => eventTasks.filter(matchesCurrentBotScope),
   refreshEventTasks,
+  previewEventTask,
   createEventTask,
   updateEventTask,
   toggleEventTask,
