@@ -1,7 +1,7 @@
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
 import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
-import { brand, getHomeUrl, HOME_URL } from './brand.js';
+import { brand, getHomeUrl, HOME_URL, standSymbolSvg } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread } from './botUnread.js';
@@ -996,10 +996,9 @@ export function renderSettings() {
       </button>
       <div id="model-chain-disclosure" class="set-disclosure-body"${settingsDisclosure.models ? '' : ' hidden'}>
         <!-- 模型回退链节的状态与保存通道仍单点归 modelPanel.js，/model 同步不变。 -->
-        <div class="set-row-hint" id="model-chain-hint">${t('settings.modelDefaultsSectionHint')}</div>
         <div id="model-chain-section-body"></div>
       </div>` })}
-    ${setCard({ title: t('settings.safetyDefaultLabel'), id: 'safety-default-section', body: `<div id="safety-default-section-body"></div>` })}
+    ${setCard({ id: 'safety-default-section', body: `<div id="safety-default-section-body"></div>` })}
       <!-- 🔴 provider-add-tabs 批（2026-11-06 作者令）：原 Jev 卡（setNavRow
            #jev-advance-toggle + #jev-advance-body）与生图卡（#imagegen-advance-toggle
            + #imagegen-section-wrap）两节随三入口统一整件退役——生图收进上方唯一
@@ -1066,8 +1065,7 @@ export function renderSettings() {
       <div class="about-info">
         <div class="about-version-row">
           <a id="settings-about-brand-home" class="about-brand-logo-link" href="${escapeHtml(getHomeUrl() || HOME_URL)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(`${brand.productName} · ${t('activity.openOfficialSite')}`)}" aria-label="${escapeHtml(`${brand.productName} · ${t('activity.openOfficialSite')}`)}">
-            <img class="about-brand-logo about-brand-logo-light" src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.productName)}">
-            <img class="about-brand-logo about-brand-logo-dark" src="${escapeHtml(brand.logoDarkUrl || brand.logoUrl)}" alt="${escapeHtml(brand.productName)}">
+            ${standSymbolSvg({ className: 'about-brand-logo about-brand-logo-svg', size: 15 })}
           </a>
           <div class="about-version">${brand.productName} ${escapeHtml(cleanVersion(state.serverVersion) || '...')}</div>
         </div>

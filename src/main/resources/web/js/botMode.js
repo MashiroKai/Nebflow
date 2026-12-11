@@ -1429,14 +1429,14 @@ export function openBotProfileModal(bot) {
       }
     };
     const onResize = () => closeBotInfoPopover();
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onResize);
     activeBotInfoPopover = {
       el: pop,
       btn,
       cleanup: () => {
-        document.removeEventListener('pointerdown', onPointerDown);
+        document.removeEventListener('pointerdown', onPointerDown, true);
         document.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('resize', onResize);
       },
@@ -1449,6 +1449,9 @@ export function openBotProfileModal(bot) {
     infoBtn.textContent = 'i';
     infoBtn.setAttribute('aria-label', `${title} 说明`);
     infoBtn.setAttribute('aria-expanded', 'false');
+    infoBtn.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+    });
     infoBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();

@@ -117,19 +117,22 @@ for (const dark of [false, true]) {
     const boxes = await page.evaluate(() => {
       const link = document.getElementById('settings-about-brand-home');
       const r = link?.getBoundingClientRect();
-      const light = link?.querySelector('.about-brand-logo-light');
-      const darkImg = link?.querySelector('.about-brand-logo-dark');
+      const svg = link?.querySelector('svg.about-brand-logo-svg');
+      const sr = svg?.getBoundingClientRect();
+      const path = svg?.querySelector('path');
       return {
         link: r ? { width: r.width, height: r.height } : null,
-        lightVisible: light ? getComputedStyle(light).display !== 'none' : false,
-        darkVisible: darkImg ? getComputedStyle(darkImg).display !== 'none' : false,
+        svg: sr ? { width: sr.width, height: sr.height } : null,
+        hasPath: Boolean(path && path.getAttribute('d')),
       };
     });
     expect(boxes.link).toBeTruthy();
     expect(boxes.link.width).toBeGreaterThanOrEqual(20);
     expect(boxes.link.height).toBeGreaterThanOrEqual(20);
-    expect(boxes.lightVisible).toBe(!dark);
-    expect(boxes.darkVisible).toBe(dark);
+    expect(boxes.svg).toBeTruthy();
+    expect(boxes.svg.width).toBeGreaterThanOrEqual(14);
+    expect(boxes.svg.height).toBeGreaterThanOrEqual(14);
+    expect(boxes.hasPath).toBe(true);
 
     await shot(page, `desktop-settings-brand-${dark ? 'dark' : 'light'}.png`);
   });
