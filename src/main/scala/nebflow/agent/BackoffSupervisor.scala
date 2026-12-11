@@ -512,10 +512,13 @@ object BackoffSupervisor:
                 )
               )
               face <- settlementFace()
+              chainLossOpt <- resources.subAgentTaskStore.readChainLoss(subagentId)
+              chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
+              metaWithLoss = chainLossOpt.fold(face._1)(cl => face._1.add("chainLoss", cl.asJson))
               result <- notifyParentAndStop(
                 "completed",
-                receiptPrefix + payload + diagnostic + note,
-                face._1,
+                receiptPrefix + payload + diagnostic + note + chainLossNote,
+                metaWithLoss,
                 diagnostic = Option(diagnostic).filter(_.nonEmpty),
                 completionMessages = Some(messages),
                 roundCountedOids = face._2,

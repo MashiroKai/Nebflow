@@ -1110,8 +1110,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 summary = nebflow.core.project.TaskLedgerStore.open().passiveReminderSummary()
               )
             }
+            chainLossReminder <- ChainLossReminder.consumeForTurn(
+              isUserTurn = isUserTurn,
+              isCompactTurn = isCompactTurn,
+              isAskTurn = isAskTurn,
+              sessionId = stateForLlm.sessionId,
+              store = resources.subAgentTaskStore
+            )
             loggedReminders <- SystemReminders.logAndReturn(
-              reminders ++ msgTokenReminder.toList ++ passiveTaskReminder.toList
+              reminders ++ msgTokenReminder.toList ++ passiveTaskReminder.toList ++ chainLossReminder.toList
             )
             // Clock is attached once at explicit real-user input conversion; this
             // request/reminder assembly path never creates or injects one.

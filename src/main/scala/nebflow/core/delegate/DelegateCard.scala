@@ -210,7 +210,8 @@ object DelegateCard:
       "model" -> resolvedModel.asJson,
       "diffStats" -> diffJson.asJson,
       "tokenUsage" -> usageJson.asJson,
-      "waitingReason" -> waitingReason.map(_.trim).filter(_.nonEmpty).asJson
+      "waitingReason" -> waitingReason.map(_.trim).filter(_.nonEmpty).asJson,
+      "chainLoss" -> task.flatMap(_.chainLoss).asJson
     )
 
   /** 卡片查询（IO 装配点；路由只做参数校验与 HTTP 语义）。None = 查无记录（404 面）。 */

@@ -370,6 +370,7 @@ function projectRow(entry) {
     ...row,
     settled: src.settled === true,
     taskStatus: String(src.taskStatus || ''),
+    chainLoss: (src.chainLoss && typeof src.chainLoss === 'object') ? src.chainLoss : null,
     // Ownership edge (Record.parentSessionId — spawn-persisted, survives
     // restarts): carried as-is so hierarchy faces can resolve a registered
     // parent without live frames. Absent key → '' (never guessed).
@@ -549,6 +550,7 @@ function projectChild(c) {
     stale: src.stale === true,
     // Parked child reports surface through the existing row diagnostic line.
     diagnostic: String(src.diagnostic || ''),
+    chainLoss: (src.chainLoss && typeof src.chainLoss === 'object') ? src.chainLoss : null,
   };
 }
 
