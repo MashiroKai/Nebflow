@@ -1305,11 +1305,19 @@ function protectDelegateRefs(seg, store) {
 function createCjkEmphasisTokenizer(marked) {
   const tokenizer = new marked.Tokenizer();
   const original = tokenizer.emStrong;
+  const cjkPunct = /[\u00b7\u2013\u2014\u2018-\u201f\u2026\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+  const cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  const cjkPunctBeforeStar = /[\u00b7\u2013\u2014\u2018-\u201f\u2026\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*+)/gu;
   tokenizer.emStrong = function (source, masked, previous) {
-    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2018-\u201f](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
-    const cjkOpening = /([\p{L}\p{N}]\*{1,2})[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2018-\u201f]/gu;
-    const adjusted = masked.replace(cjkClosing, '字').replace(cjkOpening, '$1字');
-    return original.call(this, source, adjusted, previous);
+    let adjustedPrevious = previous;
+    if (previous && !this.rules.inline.punctuation.exec(previous)) {
+      const m = /^\*+(.)/u.exec(source);
+      if (m && (cjkPunct.test(m[1]) || (cjkChar.test(previous) && /[\p{P}\p{S}]/u.test(m[1])))) {
+        adjustedPrevious = ' ';
+      }
+    }
+    const adjusted = masked.replace(cjkPunctBeforeStar, '字');
+    return original.call(this, source, adjusted, adjustedPrevious);
   };
   return tokenizer;
 }
