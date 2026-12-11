@@ -46,6 +46,7 @@ export const BG_STATUS_VISUAL = {
   stuck: { icon: 'timer-off', tone: 'stuck', labelKey: 'subagents.status.stuck' },
   error: { icon: 'circle-x', tone: 'error', labelKey: 'subagents.status.error' },
   done: { icon: 'circle-check', tone: 'done', labelKey: 'subagents.status.done' },
+  'done-tainted': { icon: 'triangle-alert', tone: 'done-tainted', labelKey: 'subagents.status.doneTainted' },
   // 取消/失败可读批（bg-lifecycle 审计 D1，2026-12-01）：终态「已取消」不再借 done 的
   // ✓ 图标（旧呈现链在调用点把 cancelled 折成 done——作者把取消读成完成的直接根源）。
   // 自此三态终局可辨：完成 = circle-check 灰 / 已取消 = ban 中性灰 / 失败 = circle-x 红；

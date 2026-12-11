@@ -346,22 +346,26 @@ private[agent] object AgentFinishTurn:
         trimmed = text.trim
         hasText = trimmed.nonEmpty && trimmed != Defaults.MaxTokensStubText
         diagnostic <- BackoffSupervisor.protectedCompletionDiagnostic(sid, newMessages, hasText)
+        chainLossOpt <- resources.subAgentTaskStore.readChainLoss(sid)
+        chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
         receiptPrefix = DelegateExecutionReceipt.formatPrefix(newMessages, normalizedState.session.sessionDevice)
         payload = receiptPrefix +
           (if hasText then s"\"${task.description}\":\n$trimmed"
-           else s"\"${task.description}\" (no text output)") + diagnostic
+           else s"\"${task.description}\" (no text output)") + diagnostic + chainLossNote
+        baseMeta = Json.obj(
+          "description" -> task.description.asJson,
+          "agentName" -> task.agentName.asJson,
+          "taskRunId" -> handle.admission.executionId.asJson,
+          "parentSessionId" -> task.parentSessionId.asJson,
+          "completionMessages" -> newMessages.asJson,
+          "completionGeneration" -> handle.admission.executionId.asJson
+        )
+        envelopeMeta = chainLossOpt.fold(baseMeta)(cl => baseMeta.mapObject(_.add("chainLoss", cl.asJson)))
         envelope = Json.obj(
           "source" -> "delegate".asJson,
           "eventType" -> "completed".asJson,
           "payload" -> payload.asJson,
-          "metadata" -> Json.obj(
-            "description" -> task.description.asJson,
-            "agentName" -> task.agentName.asJson,
-            "taskRunId" -> handle.admission.executionId.asJson,
-            "parentSessionId" -> task.parentSessionId.asJson,
-            "completionMessages" -> newMessages.asJson,
-            "completionGeneration" -> handle.admission.executionId.asJson
-          ),
+          "metadata" -> envelopeMeta,
           "correlationId" -> Option(sid).asJson,
           "blocks" -> Option.empty[List[ContentBlock]].asJson
         )

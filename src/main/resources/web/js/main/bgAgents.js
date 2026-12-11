@@ -930,6 +930,7 @@ function bgScopeStoreInfo(child, parentSid) {
     // 出既有 .bg-task-executor 槽；缺席 = 键不落（不覆盖快照已有的同名读数，不猜）。
     ...(c.executor ? { executor: String(c.executor) } : {}),
     ...(c.project ? { project: String(c.project) } : {}),
+    ...(c.chainLoss ? { chainLoss: c.chainLoss } : {}),
   };
 }
 
@@ -946,6 +947,18 @@ function bgTaskDiagHtml(raw) {
   return '<span class="bg-task-diag' + (emptyRun ? ' bg-task-diag-warn' : '')
     + '" role="' + (emptyRun ? 'alert' : 'note')
     + '" title="' + escapeHtml(diag) + '">' + escapeHtml(diag) + '</span>';
+}
+
+function bgChainLossTip(chainLoss) {
+  if (!chainLoss || !Number(chainLoss.count)) return '';
+  const members = Array.isArray(chainLoss.members) ? chainLoss.members : [];
+  const lines = members.slice(0, 4).map((m) => {
+    const name = String(m.description || m.taskId || '').trim();
+    const err = String(m.lastErrorFirstLine || '').trim();
+    return err ? (name + ': ' + err) : name;
+  }).filter(Boolean);
+  const header = t('subagents.status.doneTainted') + ' (' + Number(chainLoss.count) + ')';
+  return lines.length ? (header + ' · ' + lines.join(' | ')) : header;
 }
 
 /** flow-step node status → panel row state. One table for the row renderer and the active count (a dirty value
@@ -1136,6 +1149,7 @@ function bgDelegateGroups(entries, bucketSid) {
         startedAt: Number(r.createdAt) || 0,
         task: String(r.title || ''),
         delegateName: String(r.name || ''),
+        ...(r.chainLoss ? { chainLoss: r.chainLoss } : {}),
       },
       sid: d,
       row: r,
@@ -2354,9 +2368,13 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // 英文相位词（作者截图里那一行末尾的「frozen」就是它）。失效行的读数只有
   // 「已失效（重启前会话）」一个，词由状态表单点给（bgRowStatus.js）。
   const execution = rowState === 'stale' ? null : taskExecutionPresentation(info);
+  const chainLoss = (info && info.chainLoss) || (opts.registryRow && opts.registryRow.chainLoss) || null;
+  const taintedDone = !chainContinued && rawState === 'done' && !!(chainLoss && Number(chainLoss.count) > 0);
   // 陈旧面板行批（2026-11-18）：待恢复档的词取自既有单键 `delegate.pendingRecovery`
   // （与 bgStoreChildHtml / bgRowStatus 的 'pending-recovery' 行同一枚词——不新增词表）。
-  const statusLabel = execution ? execution.label : chainContinued
+  const statusLabel = taintedDone
+    ? t('subagents.status.doneTainted')
+    : execution ? execution.label : chainContinued
     ? t('subagents.chainRunning')
     : rowState === 'frozen'
       ? t(freezeBadgeKey(freezeKind))
@@ -2367,11 +2385,11 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
   const chainTip = chainContinued
     ? t('subagents.chainRunningTip', { n: Number(opts.chainCount) || 0 })
-    : '';
+    : (taintedDone ? bgChainLossTip(chainLoss) : '');
   // 状态色调（三行结构批 2026-11-05）：**词表已上收**到 bgRowStatus.js 的
   // BG_STATUS_VISUAL 单表（状态 → 图标/色调/文案键），本行只给「状态键」与可选的
   // 色调覆写——冻结态误报批的「自动恢复族走 waiting 色」覆写在此保留为唯一一处。
-  const statusState = chainContinued ? 'chain' : rowState;
+  const statusState = chainContinued ? 'chain' : (taintedDone ? 'done-tainted' : rowState);
   // 修复批 2026-11-06：可恢复冻结（等待恢复中 / 自动恢复中 / 时段等待）一律走
   // waiting 色，只有真失败（manual）才是 frozen 色。
   const statusTone = (freezeKind && freezeKind !== FREEZE_KIND.manual) ? 'frozen-auto' : '';
@@ -2549,12 +2567,13 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // 有真实 ended 事实而无结局词的行（旧后端脏态）保持「已结束」原词。
   const outcomeKey = (!chainContinued
     && (rawState === 'done' || rawState === 'cancelled' || rawState === 'error'))
-    ? (rawState === 'done' ? 'subagents.status.done'
+    ? (rawState === 'done' ? (taintedDone ? 'subagents.status.doneTainted' : 'subagents.status.done')
       : rawState === 'cancelled' ? 'flowmap.st.cancelled'
       : 'subagents.status.error')
     : '';
   const endedPart = (up.ended || outcomeKey)
-    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+    ? '<span class="bg-task-ended' + (taintedDone ? ' bg-task-ended-tainted' : '') + '" title="'
+      + escapeHtml(taintedDone ? (chainTip || t('subagents.endedTip')) : t('subagents.endedTip')) + '">'
       + escapeHtml(outcomeKey ? t(outcomeKey) : t('subagents.ended')) + '</span>'
     : '';
   const uptimePart = (!longIdle && up.ms != null && (up.ended || (up.live && !notRunning)))
@@ -2854,6 +2873,9 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // 面板残行清理批（2026-12-05）：已失效位由引擎行投影给（`stale`）——它先于 store
   // 状态词（同一行的 status 可能还是重启前那一刻的 'frozen'）。
   const state = c.stale === true ? 'stale' : bgStoreChildState(String(c.status || ''));
+  const taintedDone = state === 'done' && !!(c.chainLoss && Number(c.chainLoss.count) > 0);
+  const visualState = taintedDone ? 'done-tainted' : state;
+  const lossTip = taintedDone ? bgChainLossTip(c.chainLoss) : '';
   // 模型粒度批（作者令 2026-11-06 20:36）：待恢复行 = 「重启中断 · 待恢复」词 +
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
@@ -2864,6 +2886,8 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   const freezeInfo = state === 'frozen' ? storeFreezeInfoOf(c) : null;
   const statusLabel = pendingRecovery
     ? t('delegate.pendingRecovery')
+    : taintedDone
+      ? t('subagents.status.doneTainted')
     : state === 'frozen'
       ? (freezeInfo && freezeInfo.reasonCode === 'model-unavailable'
         ? t('subagents.frozenReasonModel')
@@ -2915,14 +2939,15 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       + freezeHintPart
       + '</div>'
     : '';
-  const outcomeKey = state === 'done' ? 'subagents.status.done'
+  const outcomeKey = state === 'done' ? (taintedDone ? 'subagents.status.doneTainted' : 'subagents.status.done')
     : state === 'cancelled' ? 'flowmap.st.cancelled'
     : state === 'error' ? 'subagents.status.error' : '';
   // 取消/失败可读批（bg-lifecycle 审计 D1）：cancelled 不再折成 done 图标（ban 图标 +
   // 中性灰 + 行尾结局词「已取消」——与完成 ✓ / 失败 ✗ 三态可辨）；结局词 = 行尾既有
   // bg-task-ended 形（bgTaskRowHtml 同款），终态行恒出。
   const outcomePart = outcomeKey
-    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+    ? '<span class="bg-task-ended' + (taintedDone ? ' bg-task-ended-tainted' : '') + '" title="'
+      + escapeHtml(taintedDone ? (lossTip || t('subagents.endedTip')) : t('subagents.endedTip')) + '">'
       + escapeHtml(t(outcomeKey)) + '</span>'
     : '';
   return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-child-session="' + escapeHtml(sid) + '">' +
@@ -2933,7 +2958,7 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       // 三行结构批：members 行同款（L1 名·状态图标·空 time 槽 / L2 kind+重试 / L3 摘要）。
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(state, { label: statusLabel }) +
+        bgStatusHtml(visualState, { label: statusLabel, title: lossTip }) +
         outcomePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +

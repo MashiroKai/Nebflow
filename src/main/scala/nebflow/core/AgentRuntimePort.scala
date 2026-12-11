@@ -286,6 +286,15 @@ trait SubAgentTaskStorePort:
   /** 将项目绑定已失效的运行中/待恢复/冻结任务转为明确可见的 failed 状态。 */
   def markBindingInvalid(observed: SubAgentTask, reason: String): IO[Boolean] = IO.pure(false)
 
+  /** 待达失败账：source ∈ {delegate, subagent} ∧ 终态 ∈ {failed, interrupted} ∧ 未注入消费（lossDeliveredAt 为空）。 */
+  def findPendingLossTasks(parentSessionId: String): IO[List[SubAgentTask]] = IO.pure(Nil)
+
+  /** 标记指定 taskId 列表的失败账已被调用者下回合消费（幂等：仅更新 lossDeliveredAt 为空的行）。 */
+  def markLossDelivered(parentSessionId: String, taskIds: List[String], deliveredAtMs: Long): IO[Int] = IO.pure(0)
+
+  /** 从 delegate 子台账只读实查 failed/interrupted 成员，缺失/不可读/无损耗一律返回 None。 */
+  def readChainLoss(delegateSessionId: String): IO[Option[ChainLossSummary]] = IO.pure(None)
+
   /** Explicit continuation admits a new execution without replacing an undelivered result. */
   def resumeObserved(task: SubAgentTask): IO[Unit] =
     val closePrevious =

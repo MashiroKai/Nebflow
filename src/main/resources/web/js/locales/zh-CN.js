@@ -1130,6 +1130,7 @@ export default {
   'subagents.freezeReasonWaitingNetwork': '等待网络恢复',
   'subagents.freezeReasonSchedule': '工作时段',
   'subagents.status.done': '已完成',
+  'subagents.status.doneTainted': '部分完成',
   // 面板树批（2026-10-29 ①）：孤儿行来源角标（父不可见提升顶层的「来自 …」标注）。
   'subagents.fromDelegate': '来自已结束的委托',
   'subagents.fromFlowNode': '来自 AgentFlow 节点',

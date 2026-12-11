@@ -6,6 +6,42 @@ package nebflow.shared
 
 import io.circe.{Codec, Decoder, Encoder}
 
+case class ChainLossMember(
+  taskId: String,
+  description: String,
+  status: String,
+  lastErrorFirstLine: String,
+  at: Option[Long] = None
+)
+
+object ChainLossMember:
+  given Encoder[ChainLossMember] = Encoder.derived
+
+  given Decoder[ChainLossMember] = Decoder.instance { c =>
+    for
+      taskId <- c.get[String]("taskId")
+      description <- c.get[Option[String]]("description").map(_.getOrElse(""))
+      status <- c.get[Option[String]]("status").map(_.getOrElse("failed"))
+      lastErrorFirstLine <- c.get[Option[String]]("lastErrorFirstLine").map(_.getOrElse(""))
+      at <- c.get[Option[Long]]("at")
+    yield ChainLossMember(taskId, description, status, lastErrorFirstLine, at)
+  }
+
+case class ChainLossSummary(
+  count: Int,
+  members: List[ChainLossMember]
+)
+
+object ChainLossSummary:
+  given Encoder[ChainLossSummary] = Encoder.derived
+
+  given Decoder[ChainLossSummary] = Decoder.instance { c =>
+    for
+      count <- c.get[Int]("count")
+      members <- c.get[Option[List[ChainLossMember]]]("members").map(_.getOrElse(Nil))
+    yield ChainLossSummary(count, members)
+  }
+
 /**
  * Persisted metadata for a sub-agent task (Delegate family — the SubTask *kind*
  *  is retired as of 批次 B3/B4; `source` still distinguishes the tracks).
@@ -82,7 +118,17 @@ case class SubAgentTask(
   notificationId: Option[String] = None,
   notificationPending: Option[Boolean] = None,
   toolCallId: Option[String] = None,
-  suspectedLostTerminal: Option[Boolean] = None
+  suspectedLostTerminal: Option[Boolean] = None,
+  /**
+   * 失败账本注入消费时间戳（epoch millis；监督链下回合随单注入批）：
+   * `None` = 尚未向调用者下一回合注入；写入一次即不再重复注入（幂等）。
+   */
+  lossDeliveredAt: Option[Long] = None,
+  /**
+   * 有损完成判词（tainted done）：delegate 完成收尾时从其子台账实读到的
+   * `failed`/`interrupted` 成员摘要；子台账无丢失或缺失/不可读时为 `None`。
+   */
+  chainLoss: Option[ChainLossSummary] = None
 )
 
 object SubAgentTask:
@@ -127,6 +173,8 @@ object SubAgentTask:
       notificationPending <- c.get[Option[Boolean]]("notificationPending")
       toolCallId <- c.get[Option[String]]("toolCallId")
       suspectedLostTerminal <- c.get[Option[Boolean]]("suspectedLostTerminal")
+      lossDeliveredAt <- c.get[Option[Long]]("lossDeliveredAt")
+      chainLoss <- c.get[Option[ChainLossSummary]]("chainLoss")
     yield SubAgentTask(
       taskId,
       parentSessionId,
@@ -158,7 +206,9 @@ object SubAgentTask:
       notificationId,
       notificationPending,
       toolCallId,
-      suspectedLostTerminal
+      suspectedLostTerminal,
+      lossDeliveredAt,
+      chainLoss
     )
   }
 end SubAgentTask

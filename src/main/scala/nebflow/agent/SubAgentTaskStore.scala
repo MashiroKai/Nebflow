@@ -9,7 +9,7 @@ import nebflow.actor.status
 import nebflow.core.SubAgentTaskStorePort
 import nebflow.core.delegate.{DelegateRegistry, DelegateSessions}
 import nebflow.neblink.sync.*
-import nebflow.shared.{NebflowLogger, PathUtil, SubAgentTask}
+import nebflow.shared.{ChainLossMember, ChainLossSummary, NebflowLogger, PathUtil, SubAgentTask}
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-G/M4):SubAgentTask 模型与伴生 codec 已剪出
 // 下沉 nebflow.shared(新文件 shared/SubAgentTaskModels.scala,整块逐字);本文件 import 改指。
@@ -185,7 +185,9 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             terminalReason = None,
             incomplete = None,
             notificationId = None,
-            notificationPending = None
+            notificationPending = None,
+            lossDeliveredAt = None,
+            chainLoss = None
           )
           writeTasksSync(task.parentSessionId, rows.filterNot(_.taskId == task.taskId) :+ row)
           upgradeParentOrchestrationMode(task.parentSessionId)
@@ -371,6 +373,9 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
       else if row.executionStatus.exists(terminalExecutions.contains) then Left("terminal-run")
       else
         val now = System.currentTimeMillis()
+        val computedChainLoss =
+          if executionStatus == "finished" then readChainLossSync(taskId)
+          else None
         Right(
           row.copy(
             status = projectedStatus(executionStatus),
@@ -386,7 +391,9 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             notificationId =
               if executionStatus == "interrupted" || !notifyParent then None
               else Some(notificationId.getOrElse(s"$taskId#$runId")),
-            notificationPending = Some(executionStatus != "interrupted" && notifyParent)
+            notificationPending = Some(executionStatus != "interrupted" && notifyParent),
+            lossDeliveredAt = None,
+            chainLoss = computedChainLoss
           )
         )
     }
@@ -426,6 +433,7 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             val updated =
               if compatible then row
               else
+                val computedChainLoss = readChainLossSync(taskId)
                 row.copy(
                   status = "completed",
                   executionStatus = Some("finished"),
@@ -437,7 +445,9 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
                   incomplete = Some(false),
                   notificationId = Some(notification),
                   notificationPending = Some(true),
-                  committedRevision = Some(nextRevision(row))
+                  committedRevision = Some(nextRevision(row)),
+                  lossDeliveredAt = None,
+                  chainLoss = computedChainLoss
                 )
             if !compatible then writeTasksSync(parent, rows.map(t => if t.taskId == taskId then updated else t))
             // File contents are already forced by writeTasksSync; directory fsync is
@@ -968,6 +978,57 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
     }
       .handleErrorWith(e => logger.warn(s"findByTaskId failed: ${e.getMessage}").as(None))
 
+  override def findPendingLossTasks(parentSessionId: String): IO[List[SubAgentTask]] =
+    if parentSessionId == null || parentSessionId.trim.isEmpty then IO.pure(Nil)
+    else
+      withLock {
+        readTasksSync(parentSessionId).filter(SubAgentTaskStore.isPendingLossRow)
+      }.handleErrorWith(e => logger.warn(s"findPendingLossTasks failed for $parentSessionId: ${e.getMessage}").as(Nil))
+
+  override def markLossDelivered(parentSessionId: String, taskIds: List[String], deliveredAtMs: Long): IO[Int] =
+    if parentSessionId == null || parentSessionId.trim.isEmpty || taskIds.isEmpty then IO.pure(0)
+    else
+      val targetIds = taskIds.toSet
+      withLock {
+        val rows = readTasksSync(parentSessionId)
+        var updatedCount = 0
+        val nextRows = rows.map { row =>
+          if targetIds.contains(row.taskId) && SubAgentTaskStore.isPendingLossRow(row) then
+            updatedCount += 1
+            row.copy(lossDeliveredAt = Some(deliveredAtMs))
+          else row
+        }
+        if updatedCount > 0 then writeTasksSync(parentSessionId, nextRows)
+        updatedCount
+      }.handleErrorWith(e => logger.warn(s"markLossDelivered failed for $parentSessionId: ${e.getMessage}").as(0))
+
+  override def readChainLoss(delegateSessionId: String): IO[Option[ChainLossSummary]] =
+    if delegateSessionId == null || delegateSessionId.trim.isEmpty then IO.pure(None)
+    else
+      withLock {
+        readChainLossSync(delegateSessionId)
+      }.handleErrorWith(e => logger.warn(s"readChainLoss failed for $delegateSessionId: ${e.getMessage}").as(None))
+
+  private def readChainLossSync(delegateSessionId: String): Option[ChainLossSummary] =
+    if delegateSessionId == null || delegateSessionId.trim.isEmpty then None
+    else
+      val children =
+        try readTasksSync(delegateSessionId)
+        catch case _: Throwable => Nil
+      val lost = children.filter(SubAgentTaskStore.isLossTerminalRow)
+      if lost.isEmpty then None
+      else
+        val members = lost.map { c =>
+          ChainLossMember(
+            taskId = c.taskId,
+            description = c.description,
+            status = c.executionStatus.getOrElse(c.status),
+            lastErrorFirstLine = SubAgentTaskStore.firstErrorLine(c.lastError.orElse(c.terminalReason)),
+            at = c.completedAt.orElse(c.statusAt)
+          )
+        }
+        Some(ChainLossSummary(count = members.size, members = members))
+
 end SubAgentTaskStore
 
 object SubAgentTaskStore:
@@ -996,6 +1057,27 @@ object SubAgentTaskStore:
 
   /** 剪行墓碑状态（#929：removeTask 外推专用值——对端退役行判据；不落盘）。 */
   val StatusRemoved: String = "removed"
+
+  private val LossSources: Set[String] = Set("delegate", "subagent")
+  private val LossStatuses: Set[String] = Set("failed", "interrupted")
+
+  def isLossTerminalRow(task: SubAgentTask): Boolean =
+    task.executionStatus.exists(LossStatuses.contains) || LossStatuses.contains(task.status)
+
+  def isPendingLossRow(task: SubAgentTask): Boolean =
+    LossSources.contains(task.source) && isLossTerminalRow(task) && task.lossDeliveredAt.isEmpty
+
+  def firstErrorLine(raw: Option[String]): String =
+    raw.flatMap(_.linesIterator.map(_.trim).find(_.nonEmpty)).getOrElse("")
+
+  def formatChainLossReceipt(summary: ChainLossSummary): String =
+    val header = s"\n[delegate-chain-loss] Completed with ${summary.count} lost child task(s) (部分完成):"
+    val lines = summary.members.map { m =>
+      val desc = if m.description.trim.nonEmpty then m.description.trim else m.taskId
+      val err = if m.lastErrorFirstLine.nonEmpty then s" | reason: ${m.lastErrorFirstLine}" else ""
+      s"- ${m.taskId} (${m.status}): $desc$err"
+    }
+    (header :: lines).mkString("\n")
 
   private val moveRetryDelaysMs: List[Long] = List(50L, 150L, 450L)
 

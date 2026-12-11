@@ -96,9 +96,13 @@ object ChainsReadFace:
         "resultRef",
         "terminalReason",
         "suspectedLostTerminal",
-        "incomplete"
+        "incomplete",
+        "chainLoss"
       ).contains(key)
-    }).mapObject(obj => if stale then obj.add("stale", Json.True) else obj)
+    }).mapObject(obj =>
+      val filtered = obj.filter { case (k, v) => k != "chainLoss" || !v.isNull }
+      if stale then filtered.add("stale", Json.True) else filtered
+    )
 
   /**
    * 任务行投影（rows 臂）。`registry` = agentRegistry 快照（活性提示单源）。
@@ -161,9 +165,19 @@ object ChainsReadFace:
       val windowed: IO[List[DelegateRegistry.Record]] =
         if archived then IO.pure(scoped) // 历史窗：全量（零删除展示纪律）
         else activeWorldSeatFilter(scoped)
+      val chainLosses: Map[String, nebflow.shared.ChainLossSummary] =
+        taskRows.flatMap(t => t.chainLoss.map(t.taskId -> _)).toMap
       windowed
         .flatMap(_.traverse { rec =>
-          rowJson(registry, taskStatuses, continuations, readings, adoptedIds, stale = staleIds.contains(rec.id))(rec)
+          rowJson(
+            registry,
+            taskStatuses,
+            continuations,
+            readings,
+            adoptedIds,
+            stale = staleIds.contains(rec.id),
+            chainLoss = chainLosses.get(rec.id)
+          )(rec)
         })
         .map(rows => Json.obj("rows" -> rows.asJson))
     }
@@ -274,7 +288,8 @@ object ChainsReadFace:
     continuations: Map[String, String] = Map.empty,
     readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] = Map.empty,
     adoptedIds: Set[String] = Set.empty,
-    stale: Boolean = false
+    stale: Boolean = false,
+    chainLoss: Option[nebflow.shared.ChainLossSummary] = None
   )(rec: DelegateRegistry.Record): IO[Json] =
     IO.blocking {
       val key = ChainStore.keyFor(rec.taskId, rec.id)
@@ -304,7 +319,8 @@ object ChainsReadFace:
           // 面板残行清理批（2026-12-05）：已失效位随行透出（键缺席 = 不失效——条件键
           // 缺省纪律，前端按缺席走既有呈现，零行为变化）。
           val withStale = if stale then withVisibility.add("stale", Json.True) else withVisibility
-          Json.fromJsonObject(withStale)
+          val withChainLoss = chainLoss.fold(withStale)(cl => withStale.add("chainLoss", cl.asJson))
+          Json.fromJsonObject(withChainLoss)
         case None => rec.asJson
       end match
     }.handleErrorWith(e =>
