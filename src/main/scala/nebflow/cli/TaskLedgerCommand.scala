@@ -36,6 +36,7 @@ object TaskLedgerCommand extends CliCommand:
   private object Dredge extends CliSubcommand:
     def name = "dredge"
     def description = "扫描 open 且无推进证据的淤积条目；--apply 时逐条 close（actor=dredge）"
+
     def params = List(
       CliParam("older-than-days", description = "截止线：updatedAt 与 lastEvidenceAt 都早于 N 天前才算淤积", default = Some("30")),
       CliParam("limit", description = "本次最多处理条数（按 updatedAt 最旧优先）", default = Some("2000")),
