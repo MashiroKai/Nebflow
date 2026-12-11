@@ -686,11 +686,11 @@ export function attachQuoteMenu(rowEl, d) {
   }, { passive: false });
   rowEl.addEventListener('touchcancel', () => { cancelTouch(); suppressTouchClick = false; }, { passive: true });
   rowEl.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
     // 手机端长按退役批（2026-10-31 作者令）：触屏长按不再弹引用/复制菜单——
     // Android/iOS 长按会原生补发 contextmenu，这里按**事件时**判手机层直接放行
     // （视口跨档重排也零误伤）；桌面视口逐字不动（含 preventDefault 抑制原生菜单）。
     if (document.body.classList.contains('mobile-layer')) return;
+    e.preventDefault();
     openQuoteMenuForRow(rowEl, e.clientX, e.clientY, e.target);
   });
 }

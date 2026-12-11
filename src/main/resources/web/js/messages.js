@@ -5167,6 +5167,9 @@ export function bubbleEl(m, conv) {
   const cancelLp = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
   wrap.addEventListener('touchstart', (e) => {
     cancelLp();
+    // 移动端长按让位给系统原生选字与 callout，避免 600ms 菜单与 iOS 选区冲突
+    // （ios-selection-freeze-20261211；与主会话 msgQuote.js 口径一致）
+    if (document.body.classList.contains('mobile-layer')) return;
     if (!e.touches || e.touches.length !== 1) return;
     const t0 = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
     if (t0 && t0.closest('button, a, input, textarea, [role="button"], .fm-quote-block[data-quote-jump="ready"]')) return;
@@ -5176,6 +5179,8 @@ export function bubbleEl(m, conv) {
     lpY = e.touches[0].clientY;
     lpTimer = setTimeout(() => {
       lpTimer = 0;
+      const selNow = window.getSelection();
+      if (selNow && !selNow.isCollapsed) return;
       suppressCtxUntil = Date.now() + 500;
       openBubbleMenu(lpX, lpY);
     }, 600);
@@ -5187,6 +5192,8 @@ export function bubbleEl(m, conv) {
   wrap.addEventListener('touchend', () => cancelLp(), { passive: true });
   wrap.addEventListener('touchcancel', () => cancelLp(), { passive: true });
   wrap.addEventListener('contextmenu', (e) => {
+    // 移动端放行原生 contextmenu/callout，仅桌面右键弹自建菜单
+    if (document.body.classList.contains('mobile-layer')) return;
     e.preventDefault();
     if (Date.now() < suppressCtxUntil) return;
     openBubbleMenu(e.clientX, e.clientY);
@@ -7878,6 +7885,35 @@ export function ensureDeviceChatWiring() {
 export function initMessages() {
   if (initialized) return;
   initialized = true;
+
+  // ios-selection-freeze-20261211: 有效非空选区落在消息视图时挂 nf-selecting，
+  // 移动端 glass.css 临时摘除 backdrop-filter；选区清空后防抖释放，防止拖拽闪烁。
+  let selReleaseTimer = 0;
+  const isMsgSelectionNode = (node) => {
+    const el = node && (node.nodeType === 1 ? /** @type {Element} */ (node) : node.parentElement);
+    return !!(el && el.closest('.fm-flow, #chat, .fm-msg, .msg, .bubble'));
+  };
+  const syncMsgSelecting = () => {
+    const sel = window.getSelection();
+    let active = false;
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const r = sel.getRangeAt(0);
+      active = isMsgSelectionNode(r.startContainer) || isMsgSelectionNode(r.endContainer);
+    }
+    if (active) {
+      if (selReleaseTimer) { clearTimeout(selReleaseTimer); selReleaseTimer = 0; }
+      document.body.classList.add('nf-selecting');
+    } else if (document.body.classList.contains('nf-selecting')) {
+      if (!selReleaseTimer) {
+        selReleaseTimer = setTimeout(() => {
+          selReleaseTimer = 0;
+          const s2 = window.getSelection();
+          if (!s2 || s2.isCollapsed) document.body.classList.remove('nf-selecting');
+        }, 100);
+      }
+    }
+  };
+  document.addEventListener('selectionchange', syncMsgSelecting);
 
   onMessage('friend_event', onFriendEvent);
   onMessage('sessionList', () => {
