@@ -278,6 +278,7 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
   for (const file of currentFiles) mergeSpecs(current, parseSpec(root, file), file);
   const coverage = new Map();
   const associations = new Map();
+  const archivedRequirements = new Map();
   const archivePaths = new Set();
   const activeScenarios = new Set();
   let active = 0;
@@ -373,6 +374,19 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
         associations.set(id, { ...definition, accepted, folder, netAdded });
         if (accepted) archivePaths.add(`openspec/specs/${definition.capability}/spec.md`);
       }
+    } else {
+      const tasksPath = `${folder}/tasks.md`;
+      if (oid && baselineFiles.includes(tasksPath)) {
+        const beforeTasks = baseRead(root, oid, tasksPath);
+        const afterTasks = read(root, tasksPath);
+        if (beforeTasks.replace(/\[[ xX]\]/g, '[]') === afterTasks.replace(/\[[ xX]\]/g, '[]')) {
+          archivePaths.add(tasksPath);
+        }
+      }
+      for (const [id, definition] of specs.requirements) {
+        if (definition.section === 'REMOVED') archivedRequirements.delete(id);
+        else archivedRequirements.set(id, definition);
+      }
     }
   };
   for (const entry of folders) {
@@ -403,7 +417,16 @@ export function checkSdd({ root = process.cwd(), base } = {}) {
       const before = baseline.requirements.get(id);
       const after = current.requirements.get(id);
       if (before?.content === after?.content && before?.capability === after?.capability) continue;
+      const archivedDef = archivedRequirements.get(id);
       const delta = associations.get(id);
+      if (!before && after && archivedDef && archivedDef.capability === after.capability && (!delta || (!delta.accepted && delta.section === 'MODIFIED'))) {
+        archivePaths.add(`openspec/specs/${after.capability}/spec.md`);
+        continue;
+      }
+      if (before && after && archivedDef && before.content === archivedDef.content && before.capability === after.capability && delta && !delta.accepted && delta.section === 'MODIFIED') {
+        archivePaths.add(`openspec/specs/${after.capability}/spec.md`);
+        continue;
+      }
       if (!delta) fail(`Current requirement changed without associated delta: ${id}`);
       if (!after) {
         if (delta.section !== 'REMOVED') fail(`Current removal requires REMOVED delta: ${id}`);

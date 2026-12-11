@@ -1,7 +1,7 @@
 [
   {"file":"index.html","line":205,"reason":"Legacy hidden/initial selector in HTML pending migration."},
   {"file":"js/botMode.js","line":1107,"reason":"Legacy bot-mode selector pending migration."},
-  {"file":"js/chat.js","line":5453,"reason":"Legacy chat selector pending migration."},
+  {"file":"js/chat.js","line":5462,"reason":"Legacy chat selector pending migration."},
   {"file":"js/daemonPanel.js","line":168,"reason":"Legacy daemon setting selector pending migration."},
   {"file":"js/dropdown.js","line":281,"reason":"Shared dropdown.js native select shim/adapter."},
   {"file":"js/fleetUpdate.js","line":306,"reason":"Legacy fleet update selector pending migration."},
