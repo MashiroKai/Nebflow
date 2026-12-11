@@ -7,7 +7,7 @@ import { createIconsIn } from '../utils.js';
 
 const VALID_CORNERS = ['tl', 'tr', 'bl', 'br'];
 const BOTTOM_CORNERS = new Set(['bl', 'br']);
-const MOBILE_MAX_BOTTOM_PER_CORNER = 2;
+const MOBILE_MAX_BOTTOM_PER_CORNER = 3;
 
 function isMobileViewport() {
   if (typeof document !== 'undefined' && document.body?.classList.contains('mobile-layer')) return true;

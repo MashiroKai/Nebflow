@@ -4,7 +4,9 @@
 import { authHeaders } from './flowHelpers.js';
 import { activeCanvasEntry } from './canvas.js';
 import { showToast } from './modal.js';
-import { mountCornerFabs } from './components/viewportFabs.js';
+import { copyToClipboard } from './clipboard.js';
+import { createIconsIn } from './utils.js';
+import { setCanvasBrExtraFab, syncBrFabGroup } from './askDock.js';
 import {
   setSelectionToolbarHandler,
   explainSelection,
@@ -272,8 +274,8 @@ function ensureToolbar() {
       await createTermFromSelection(sel);
     } else if (act === 'copy') {
       if (pendingSel?.text) {
-        try { await navigator.clipboard.writeText(pendingSel.text); } catch { /* noop */ }
-        showToast('已复制选中文字');
+        const ok = await copyToClipboard(pendingSel.text);
+        showToast(ok ? '已复制选中文字' : '复制失败', ok ? 'success' : 'error');
       }
       hideToolbar();
     } else if (act === 'remove') {
@@ -387,7 +389,7 @@ function openComposer() {
 async function handleColorPick(color) {
   const docPath = pendingSel?.absPath || currentDocPath;
   if (!docPath) {
-    showToast('当前文档路径未就绪，无法保存笔记');
+    showToast('当前文档路径未就绪，无法保存笔记', 'error');
     hideToolbar();
     return;
   }
@@ -397,7 +399,7 @@ async function handleColorPick(color) {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已更换高亮颜色');
+      showToast('已更换高亮颜色', 'success');
     } else if (pendingSel?.text) {
       const { notes } = await apiCreateNote(docPath, {
         color,
@@ -415,10 +417,10 @@ async function handleColorPick(color) {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已添加荧光高亮');
+      showToast('已添加荧光高亮', 'success');
     }
   } catch {
-    showToast('保存高亮失败');
+    showToast('保存高亮失败', 'error');
   }
   hideToolbar();
 }
@@ -436,7 +438,7 @@ async function saveComposerNote() {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已更新批注');
+      showToast('已更新批注', 'success');
     } else if (pendingSel?.text) {
       const { notes } = await apiCreateNote(docPath, {
         color: 'yellow',
@@ -455,10 +457,10 @@ async function saveComposerNote() {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast(text ? '已高亮并保存批注' : '已添加荧光高亮');
+      showToast(text ? '已高亮并保存批注' : '已添加荧光高亮', 'success');
     }
   } catch {
-    showToast('保存批注失败');
+    showToast('保存批注失败', 'error');
   }
   hideComposer();
 }
@@ -474,9 +476,9 @@ async function handleRemoveHighlight() {
     hydratePane(currentPane, notes);
     renderPopoverList();
     updateFabBadge(notes.length);
-    showToast('已移除高亮与批注');
+    showToast('已移除高亮与批注', 'success');
   } catch {
-    showToast('移除失败');
+    showToast('移除失败', 'error');
   }
   hideToolbar();
 }
@@ -605,7 +607,7 @@ function scrollToHighlight(id) {
 async function exportAnnotatedMarkdown() {
   const all = notesCache.get(currentDocPath) || [];
   if (!all.length) {
-    showToast('当前文档暂无可导出的高亮与批注');
+    showToast('当前文档暂无可导出的高亮与批注', 'info');
     return;
   }
   const { title } = getActiveDocInfo();
@@ -629,7 +631,7 @@ async function exportAnnotatedMarkdown() {
     lines.push('');
   });
   const mdText = lines.join('\n');
-  try { await navigator.clipboard.writeText(mdText); } catch { /* noop */ }
+  await copyToClipboard(mdText);
   try {
     const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -641,19 +643,12 @@ async function exportAnnotatedMarkdown() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch { /* noop */ }
-  showToast('已导出带批注 Markdown 并复制到剪贴板');
+  showToast('已导出带批注 Markdown 并复制到剪贴板', 'success');
 }
 
 // ── Viewport FAB Mounting ─────────────────────────────────────────────────────
 
-function resolveFabHost() {
-  if (document.body.classList.contains('mobile-layer')) {
-    return document.querySelector('.mobile-page[data-page="canvas"] .mf-canvas-page') || null;
-  }
-  const slide = document.getElementById('canvas-slide');
-  if (slide && getComputedStyle(slide).display !== 'none') return slide;
-  return document.getElementById('canvas-panel');
-}
+let notesFabBtn = null;
 
 function updateFabBadge(count) {
   if (!fabBadgeEl) return;
@@ -662,47 +657,44 @@ function updateFabBadge(count) {
 }
 
 function ensureFabMounted() {
-  const host = resolveFabHost();
-  if (!host) return;
-  if (fabHostEl === host && fabHandle) return;
-  if (fabHandle) {
-    try { fabHandle.destroy(); } catch { /* noop */ }
-    fabHandle = null;
-  }
-  fabHostEl = host;
-  fabHandle = mountCornerFabs(host, {
-    br: [
-      {
-        id: 'canvas-notes-fab',
-        icon: 'sticky-note',
-        label: '文档笔记',
-        title: '文档笔记（高亮与批注）',
-        className: 'cn-notes-fab',
-        onClick: (e) => {
-          e.stopPropagation();
-          const pop = ensurePopover();
-          const willOpen = pop.hidden;
-          pop.hidden = !willOpen;
-          if (willOpen) renderPopoverList();
-        },
-      },
-    ],
-  });
-  const btn = host.querySelector('#canvas-notes-fab');
-  if (btn) {
+  if (!notesFabBtn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'canvas-notes-fab';
+    btn.className = 'canvas-button g2-fab cn-notes-fab';
+    btn.title = '文档笔记（高亮与批注）';
+    btn.setAttribute('aria-label', '文档笔记');
+    const ic = document.createElement('i');
+    ic.setAttribute('data-lucide', 'sticky-note');
+    ic.setAttribute('aria-hidden', 'true');
+    btn.appendChild(ic);
     fabBadgeEl = document.createElement('span');
     fabBadgeEl.className = 'cn-fab-badge';
     fabBadgeEl.hidden = true;
     btn.appendChild(fabBadgeEl);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = ensurePopover();
+      const willOpen = pop.hidden;
+      pop.hidden = !willOpen;
+      if (willOpen) renderPopoverList();
+    });
+    if (typeof lucide !== 'undefined') createIconsIn(btn);
+    notesFabBtn = btn;
   }
+  setCanvasBrExtraFab(notesFabBtn);
 }
 
 async function syncActiveDocument() {
+  const entry = activeCanvasEntry();
   const { docPath, pane } = getActiveDocInfo();
   currentDocPath = docPath;
   currentPane = pane;
   ensureFabMounted();
-  if (!docPath) {
+  const notesSupported = Boolean(docPath && (!entry?.itemType || ['markdown', 'html', 'pdf'].includes(entry.itemType)));
+  if (notesFabBtn) notesFabBtn.hidden = !notesSupported;
+  syncBrFabGroup();
+  if (!notesSupported) {
     updateFabBadge(0);
     return;
   }

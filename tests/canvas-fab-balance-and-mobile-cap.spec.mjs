@@ -99,7 +99,7 @@ try {
       const br = [...host.querySelectorAll('.stand-fab-group--br button, .stand-fab--br')].filter(vis).length;
       return { bl, br };
     });
-    check('mountCornerFabs mobile cap <=2 per side + balanced', mobileCounts.bl <= 2 && mobileCounts.br <= 2 && mobileCounts.bl >= 1 && mobileCounts.br >= 1, `bl=${mobileCounts.bl} br=${mobileCounts.br}`);
+    check('mountCornerFabs mobile cap <=3 per side + balanced', mobileCounts.bl <= 3 && mobileCounts.br <= 3 && mobileCounts.bl >= 1 && mobileCounts.br >= 1, `bl=${mobileCounts.bl} br=${mobileCounts.br}`);
     await ctx.close();
   }
 
@@ -186,11 +186,13 @@ try {
         const pr = pane.getBoundingClientRect();
         const midX = pr.left + pr.width / 2;
         const paneBtns = [...pane.querySelectorAll('.canvas-source-toggle, .canvas-ref-select, .canvas-find-toggle, .canvas-zoom-btn')].filter(vis);
-        const askBtns = [...document.querySelectorAll('.ask-fab:not(.gate-off)')].filter(vis);
+        const askBtns = [...document.querySelectorAll('.ask-fab:not(.gate-off), #canvas-notes-fab')].filter(vis);
         const all = [...paneBtns, ...askBtns];
         const describe = (b) => b.className.split(/\s+/).filter(Boolean).slice(0, 2).join('.');
         const left = all.filter(b => (b.getBoundingClientRect().left + b.getBoundingClientRect().width / 2) < midX);
         const right = all.filter(b => (b.getBoundingClientRect().left + b.getBoundingClientRect().width / 2) >= midX);
+        const leftGroupOk = left.length <= 1 || new Set(left.map(b => b.closest('.stand-fab-group.is-pill, .canvas-zoom-bar'))).size === 1 && !left.some(b => !b.closest('.stand-fab-group.is-pill, .canvas-zoom-bar'));
+        const rightGroupOk = right.length <= 1 || new Set(right.map(b => b.closest('.stand-fab-group.is-pill'))).size === 1 && !right.some(b => !b.closest('.stand-fab-group.is-pill'));
 
         let dotsOverlap = false;
         let dockOverlap = false;
@@ -210,6 +212,8 @@ try {
         return {
           leftCount: left.length,
           rightCount: right.length,
+          leftGroupOk,
+          rightGroupOk,
           leftNames: left.map(describe),
           rightNames: right.map(describe),
           dotsOverlap,
@@ -222,9 +226,10 @@ try {
 
       check(`${vp.name} ${doc.key}: balanced left & right`, !res.error && res.leftCount >= 1 && res.rightCount >= 1,
         `L=${res.leftCount} [${res.leftNames.join(', ')}] | R=${res.rightCount} [${res.rightNames.join(', ')}]`);
+      check(`${vp.name} ${doc.key}: >1 buttons combined into pill group`, res.leftGroupOk && res.rightGroupOk);
 
       if (vp.mobile) {
-        check(`${vp.name} ${doc.key}: mobile left <= 2 & right <= 2`, res.leftCount <= 2 && res.rightCount <= 2, `L=${res.leftCount}, R=${res.rightCount}`);
+        check(`${vp.name} ${doc.key}: mobile left <= 3 & right <= 3`, res.leftCount <= 3 && res.rightCount <= 3, `L=${res.leftCount}, R=${res.rightCount}`);
         check(`${vp.name} ${doc.key}: zero .mf-dots overlap`, !res.dotsOverlap);
         check(`${vp.name} ${doc.key}: zero #mobile-dock overlap`, !res.dockOverlap);
         check(`${vp.name} ${doc.key}: zero horizontal overflow`, !res.overflowX, `${res.scrollW}/${res.innerW}`);

@@ -25,7 +25,7 @@
    - **列表/表格行内单行操作**：如 `.bg-row-actions`、`.ds-btn-row--icon`、`.daemon-actions`、`.reminder-row` 等随每行数据重复的操作组。
    - **输入区/编辑区功能键**：如主会话 `#input-bar`、`.dropbox-input-bar`、`.ask-send` / `.ask-stop`、富文本格式化条 `.mail-toolbar`。
    - **内联查找/导航步进器**：配对输入框或页码计数器的步进控制（`.nf-findbar`、`.lt-toolbar`、`.nf-dv-subbar-nav`、`.epub-reader-nav`、`.epub-anno-bar`）。
-   - **遗留独立 `canvas-button-unify` 锁定的画布左下角三钮**：`js/viewers/shared.js`（`.canvas-source-toggle` / `.canvas-ref-select` / `.canvas-find-toggle`），受 `check-canvas-buttons.mjs` 与 `canvas-button-unify-geom.spec.mjs` 独立几何门禁锁定，仍登记在 `check-ui-kit.mjs` 遗留台账。
+   - **Canvas 底角多钮全面收编（2026-12-11 升级）**：Canvas 任意视图（Markdown / HTML / PDF / Office 等）底角同侧出现 `> 1` 颗按钮时（含左下 `.canvas-bl-group` 的源码/引用/查找，与右下 `.stand-fab-group--br` 的批注列表/Note/Ask），**必须**收编为统一圆角胶囊组（`.stand-fab-group.is-pill.action-pill-group`，无内圆边），严禁散落独立圆形按钮；手机端底角单侧上限 `<= 3` 颗，保持左右平衡，且与居中 `.mf-dots` 严格零碰撞、零重叠。
 
 ## 2. 全站已落地胶囊组与迁移台账
 

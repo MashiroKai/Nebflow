@@ -198,32 +198,46 @@ nf-ask-dock { display: contents; }
 .ask-fab.gate-off,
 .ask-dock.gate-off,
 .note-dock.gate-off,
+.stand-fab-group--br.gate-off,
 .canvas-diff-entry.gate-off { display: none; }
-/* 末位成员（canvas-diff-p0 批 2026-12-01）：文件页签 Diff 视角入口钮
- * （.canvas-diff-entry，js/askEditReview syncDiffEntryGate 同一闸语义）——
- * 同一条可见性闸单源，不另立第二条 display:none。 */
 
-/* ═══ 记事本（note）批（作者令 2026-11-05 11:38「放 ask 按钮旁边，同样风格的
- *     一个 note 按钮…点击出来一个窗口，左上角可以调整窗口大小」）══════════
- * 本批**零第二套样式**：钮挂 `.ask-fab`（材质/尺寸/圆/图标档/hover/active/
- * focus-visible/手机档全部来自既有单源），窗以**成员身份**进 `.ask-dock` 那一族
- * 规则（座位/开合曲线/宽档 `.closed`/`.is-resizing`/`.gate-off`/手机档，见下方各
- * 规则的成员名单），拖柄挂 design-system.css `.ds-resize-handle` 原件。这里新增
- * 的只有两条落位/几何：
- *   ① 钮的**落位**：ask 钮左邻一格（同一行同一中线，间距 = 4px 栅格一档
- *      --ds-space-2；bottom 完全继承 --ask-fab-bottom 单源，含 JS 让位腿）；
- *   ② 窗内**内容盒** .note-body 的几何（材质 = glass.css 面级浮件档成员）。
- * ⚠ 让位用 **margin-right** 而不是重算 `right`：ask 钮的 right 在三处各不相同
- * （桌面 --ask-fab-gap 14 / 手机 body.mobile-layer .ask-fab 12 / JS 让位腿只动
- * bottom），重算任何一个值都会在另一档漂 —— margin 只是把这颗钮再往左推
- * 「一格钮宽 + 一档 8px」，ask 钮的 right 是几都自动跟住（桌面与手机同一条规则，
- * 零分叉、零特异性战争）。
- * ⚠ 窗**刻意不挂** `.ask-dock` 身份类：`.ask-dock.closed` 是既有 spec
- * （tests/ask-input-composer.spec.mjs 的 dockClosed 判据）的选择器，身份类叠加会
- * 让那条判据失真。复用一律走「选择器成员」，不叠身份 —— 本条由新 spec N1z
- * （全页 .ask-dock 恰 1 个）钉住。 */
+nf-ask-dock > .stand-fab-group--br {
+  position: absolute;
+  right: var(--ask-fab-gap, 14px);
+  bottom: var(--ask-fab-bottom, 24px);
+  left: auto;
+  top: auto;
+}
+.stand-fab-group--br > .cn-notes-fab { order: 1; }
+.stand-fab-group--br > .note-fab { order: 2; }
+.stand-fab-group--br > .ask-fab:not(.note-fab) { order: 3; }
+
+.stand-fab-group--br > .stand-fab-pill-btn,
+.stand-fab-group--br.is-single > .ask-fab,
+.stand-fab-group--br.is-single > .cn-notes-fab {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  top: auto;
+  margin: 0;
+}
+.stand-fab-group--br.is-pill > .stand-fab-pill-btn.ask-fab {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
 .ask-fab.note-fab {
-  margin-right: calc(var(--ask-fab-size) + var(--ds-space-2));
+  margin-right: 0;
 }
 
 /* ═══ 选区 Ask（2026-11-18 作者令「选区操作重做」③ + 抽取批④）═══════════

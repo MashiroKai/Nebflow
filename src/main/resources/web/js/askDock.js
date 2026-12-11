@@ -731,6 +731,11 @@ function ensureInner() {
   if (el) return;
   const fab = buildFab();
   const noteFab = buildNoteFab();
+  const fabGroup = h('div', {
+    class: 'stand-fab-group stand-fab-group--br',
+    role: 'group',
+    'aria-label': tt('画布操作', 'Canvas actions'),
+  }, [fab, noteFab]);
   const dock = buildDialog();
   const noteDock = buildNoteDock();
   // 尺寸面（两个面板 = 同一段状态机的两个入参，见头注「记事本批」）：
@@ -764,6 +769,7 @@ function ensureInner() {
     lastSize: null,
   };
   el = {
+    fabGroup,
     fab,
     noteFab,
     dock,
@@ -802,7 +808,10 @@ function ensureInner() {
 /** 组件模板：返回**同一批节点**（frag 只是把它们搬进 fragment，不复制）。 */
 function template() {
   ensureInner();
-  return frag(el.fab, el.noteFab, el.dock, el.noteDock);
+  if (extraBrFab && extraBrFab.parentElement !== el.fabGroup) {
+    el.fabGroup.appendChild(extraBrFab);
+  }
+  return frag(el.fabGroup, el.dock, el.noteDock);
 }
 
 /**
@@ -1060,6 +1069,46 @@ function isCanvasVisible() {
 // md/html 类型硬约束闸（设计稿 §2；作者 2026-10-29 11:46 自裁）：currentFile
 // 赋值处即过滤非白名单扩展名——非 md/html 文件 tab 与插件面板同待遇（入口
 // 不挂/隐藏，双层防呆之后端 isAskable 拒答）；白名单单点 = mdHtmlGate.js。
+let extraBrFab = null;
+
+export function syncBrFabGroup() {
+  if (!el || !el.fabGroup) return;
+  const mobile = document.body.classList.contains('mobile-layer');
+  const mobilePageOk = !mobile ||
+    !!(typeof window !== 'undefined' && (/** @type {any} */ (window)).__nfMobileNav
+      && (/** @type {any} */ (window)).__nfMobileNav.top === 'canvas');
+  if (extraBrFab && extraBrFab.parentElement !== el.fabGroup) {
+    el.fabGroup.appendChild(extraBrFab);
+  }
+  const allBtns = [el.fab, el.noteFab, extraBrFab].filter(Boolean);
+  const visibleBtns = allBtns.filter((btn) => {
+    if (btn === extraBrFab && !mobilePageOk) return false;
+    return !btn.hidden && !btn.classList.contains('gate-off');
+  });
+  const count = visibleBtns.length;
+  el.fabGroup.classList.toggle('gate-off', count === 0);
+  el.fabGroup.classList.toggle('is-single', count === 1);
+  el.fabGroup.classList.toggle('is-pill', count >= 2);
+  el.fabGroup.classList.toggle('action-pill-group', count >= 2);
+  for (const btn of allBtns) {
+    btn.classList.toggle('stand-fab-pill-btn', count >= 2);
+    if (btn === extraBrFab) {
+      btn.classList.toggle('g2-fab', count === 1);
+    }
+  }
+}
+
+export function setCanvasBrExtraFab(btn) {
+  if (extraBrFab && extraBrFab !== btn && extraBrFab.parentElement === el?.fabGroup) {
+    extraBrFab.remove();
+  }
+  extraBrFab = btn || null;
+  if (el?.fabGroup && extraBrFab && extraBrFab.parentElement !== el.fabGroup) {
+    el.fabGroup.appendChild(extraBrFab);
+  }
+  syncBrFabGroup();
+}
+
 function syncGate() {
   if (!el) return;
   const mobile = document.body.classList.contains('mobile-layer');
@@ -1075,6 +1124,7 @@ function syncGate() {
   // 零残留；`.ask-fab.gate-off` / `.ask-dock|.note-dock.gate-off` 三条既有规则覆盖）。
   el.noteFab.classList.toggle('gate-off', off);
   el.noteDock.classList.toggle('gate-off', off);
+  syncBrFabGroup();
   if (!off) syncNoteSeed(); // P2 续批④：入场可见拍重测种子落点（gate 摘后 rect 才有效）
 }
 
@@ -1180,11 +1230,10 @@ function syncSeat() {
       const nr = nav.getBoundingClientRect();
       if (nr.width > 0 && nr.height > 0) {
         const fabBottom = Math.max(10, window.innerHeight - nr.top + 8);
-        el.fab.style.bottom = fabBottom + 'px';
+        if (el.fabGroup) el.fabGroup.style.bottom = fabBottom + 'px';
         el.dock.style.bottom = (fabBottom + 48 + 10) + 'px';
         // 记事本批：两个入口钮同一行同一中线、两个窗同一条「fab 上一行」——
         // 让位值一份，跟着 fab/dock 一起抬（不是第二套座位计算）。
-        el.noteFab.style.bottom = fabBottom + 'px';
         el.noteDock.style.bottom = (fabBottom + 48 + 10) + 'px';
         syncNoteSeed(); // P2 续批④：座位抬了，种子落点跟着重测
         return;
@@ -1192,9 +1241,8 @@ function syncSeat() {
     }
     // 单行排布批（2026-11-01）：文档工具簇（查找/源码/引用）左锚化后与 body 级
     // fab（右缘钉位）异侧分行零交叠——簇实测让位腿退役；fab 回 css 钉位。
-    el.fab.style.bottom = '';
+    if (el.fabGroup) el.fabGroup.style.bottom = '';
     el.dock.style.bottom = '';
-    el.noteFab.style.bottom = '';
     el.noteDock.style.bottom = '';
     syncNoteSeed(); // P2 续批④：座位回 CSS 钉位，种子落点重测
     return;

@@ -5646,24 +5646,44 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
   display: none;
 }
 /* Mobile PDF keeps its single Fit-Width zoom control on bottom-left to balance
-   Ask/Note on bottom-right (1 left + 2 right, <= 2 per side). */
+   Ask/Note/Notes on bottom-right (<= 3 per side). */
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="pdf"] .canvas-zoom-bar {
   display: flex;
   bottom: var(--mf-row-bottom);
   left: var(--ds-space-4);
   height: var(--mtap-lg);
 }
-/* Mobile bottom corner FABs: hard cap <= 2 visible buttons per side */
-body.mobile-layer .stand-fab-group--bl > .stand-fab-pill-btn:nth-child(n+3),
-body.mobile-layer .stand-fab-group--br > .stand-fab-pill-btn:nth-child(n+3) {
+/* Mobile bottom corner FABs: hard cap <= 3 visible buttons per side */
+body.mobile-layer .stand-fab-group--bl > .stand-fab-pill-btn:nth-child(n+4),
+body.mobile-layer .stand-fab-group--br > .stand-fab-pill-btn:nth-child(n+4) {
   display: none;
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
-  /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块） */
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-bl-group {
   bottom: var(--mf-row-bottom);
+  left: var(--ds-space-4);
+  right: auto;
+  top: auto;
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-bl-group.is-single > button {
+  position: relative;
+  left: auto;
+  bottom: auto;
   width: var(--mtap-lg);
   height: var(--mtap-lg);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-bl-group.is-pill > .stand-fab-pill-btn {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .live-viewer-pills {
   bottom: var(--mf-row-bottom);
@@ -5779,14 +5799,37 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-dv-allbar {
      不抬则与「全部接受/全部拒绝」药丸同一水平带互相压住（作者截图 2026-11-22）。 */
   margin-bottom: calc(var(--mf-row-bottom, 0px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
-  left: var(--ds-space-4);
+body.mobile-layer nf-ask-dock > .stand-fab-group--br {
+  position: fixed;
+  right: var(--ds-space-4);
+  bottom: calc(var(--dock-h, 54px) + var(--dock-inset-b, 0px) + env(safe-area-inset-bottom, 0px) + var(--ds-space-4));
+  left: auto;
+  top: auto;
+  z-index: 620;
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select {
-  left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+body.mobile-layer .stand-fab-group--br.is-pill > .stand-fab-pill-btn.ask-fab,
+body.mobile-layer .stand-fab-group--br.is-single > .ask-fab {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  top: auto;
+  margin: 0;
+}
+body.mobile-layer .stand-fab-group--br.is-pill > .stand-fab-pill-btn.ask-fab {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
 }
 body.mobile-layer:has(.mobile-page[data-page="canvas"].live) .ask-fab.note-fab {
-  margin-right: calc(var(--ask-fab-size) + var(--ds-space-2));
+  margin-right: 0;
   translate: none;
 }
 

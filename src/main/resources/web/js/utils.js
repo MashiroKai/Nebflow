@@ -3492,14 +3492,42 @@ window.copyTable = function(btn) {
   const table = /** @type {HTMLTableElement | null} */ (block && block.querySelector('.md-table-wrap > table'));
   const data = extractTableClipboardData(table);
   if (!data || !data.mdTable) return;
-  copyRichToClipboard(data.mdTable, data.htmlTable).then((ok) => {
+  const inCanvas = Boolean(btn.closest('.canvas-tab-pane, #canvas-panel, .mf-cv-host, .mf-canvas-page'));
+  const writePromise = inCanvas
+    ? copyToClipboard(data.mdTable)
+    : copyRichToClipboard(data.mdTable, data.htmlTable);
+  writePromise.then((ok) => {
     if (!ok) {
       console.error('[chat] Table copy failed: clipboard API 与 execCommand 回退均未成功');
-      markCopyFailed(btn);
-      _selectElementContents(table);
+      if (inCanvas) {
+        import('./canvasNotify.js').then(({ ensureHost, publish }) => {
+          ensureHost();
+          publish({
+            kind: 'table-copy-error',
+            tone: 'error',
+            slot: 'bottom',
+            title: t('chat.copyFailed') || '复制失败',
+            autoHideMs: 4000,
+          });
+        }).catch(() => {});
+      } else {
+        markCopyFailed(btn);
+      }
       return;
     }
     _flashBlockCopySuccess(btn);
+    if (inCanvas) {
+      import('./canvasNotify.js').then(({ ensureHost, publish }) => {
+        ensureHost();
+        publish({
+          kind: 'table-copy-ok',
+          tone: 'success',
+          slot: 'bottom',
+          title: t('chat.copied') || '已复制',
+          autoHideMs: 2500,
+        });
+      }).catch(() => {});
+    }
   });
 };
 
