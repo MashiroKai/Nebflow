@@ -565,7 +565,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 .mp-info-popover {
   position: fixed;
   z-index: 12000;
-  max-width: min(320px, calc(100vw - 24px));
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 32px));
   padding: 12px 14px;
   border-radius: var(--ds-radius-card, 12px);
   border: 1px solid var(--border-strong, var(--border));
@@ -574,6 +575,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
   font-size: var(--ds-fs-sm, 13px);
   line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 [data-theme="light"] .mp-info-popover {
   background: #ffffff;

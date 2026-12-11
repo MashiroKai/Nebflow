@@ -172,13 +172,13 @@ test.describe('canvas-document-terms dual-viewport', () => {
     expect(metrics.codePaths[0].role).toBe('link');
     expect(metrics.codePaths[0].tabIndex).toBe(0);
 
-    // Click guide.md#overview -> opens card with Open + Reveal + Close
+    // Click guide.md#overview -> opens card with Open + Reveal (no close button)
     await page.locator('a.nf-term', { hasText: 'guide.md#overview' }).click();
     const card = page.locator('.document-term-card');
     await expect(card).toBeVisible();
     await expect(card.locator('.document-term-open').first()).toContainText('打开原文');
     await expect(card.locator('.document-term-reveal')).toBeVisible();
-    await expect(card.locator('.document-term-close')).toBeVisible();
+    await expect(card.locator('.document-term-close')).toHaveCount(0);
 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-light-card.png') });
 
@@ -227,8 +227,8 @@ test.describe('canvas-document-terms dual-viewport', () => {
 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-390-light-card.png') });
 
-    // Close card, switch to dark theme, verify zero overflow & plain code paths
-    await card.locator('.document-term-close').click();
+    // Close card by clicking blank space, switch to dark theme, verify zero overflow & plain code paths
+    await page.mouse.click(10, 10);
     await expect(card).toBeHidden();
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     const darkOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

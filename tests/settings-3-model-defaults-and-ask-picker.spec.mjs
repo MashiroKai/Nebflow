@@ -179,8 +179,23 @@ async function run() {
       if (i === 0) assert.ok(text.includes('Temp'), 'Bot default info must mention Temp sessions');
       if (i === 1) assert.ok(text.includes('Delegate') || text.includes('Subagent'), 'Subagent default info must mention Delegate/Subagent');
       if (i === 2) assert.ok(text.includes('小 LLM') || text.includes('轻量'), 'Small LLM default info must explain purpose');
-      const box = await p1.locator('.mp-info-popover').boundingBox();
-      assert.ok(box && box.x >= 0 && box.x + box.width <= 1440, 'info popover must stay inside viewport');
+      const metrics = await p1.evaluate(() => {
+        const pop = document.querySelector('.mp-info-popover');
+        if (!pop) return null;
+        const r = pop.getBoundingClientRect();
+        return {
+          left: r.left,
+          right: r.right,
+          scrollWidth: pop.scrollWidth,
+          clientWidth: pop.clientWidth,
+          viewportWidth: window.innerWidth,
+        };
+      });
+      assert.ok(metrics, 'info popover metrics must exist');
+      assert.ok(metrics.left >= 8 && metrics.right <= metrics.viewportWidth - 8, 'info popover must stay inside viewport with >=8px margin');
+      assert.ok(metrics.scrollWidth <= metrics.clientWidth + 1, 'info popover text must not overflow horizontally');
+      const centerDiff = Math.abs((metrics.left + metrics.right) / 2 - metrics.viewportWidth / 2);
+      assert.ok(centerDiff <= 2, `info popover must be horizontally centered (diff=${centerDiff})`);
     }
     // Keep the first `i` popover open for the screenshot
     await infoBtns.nth(0).click();
@@ -374,8 +389,23 @@ async function run() {
     await p3.waitForSelector('#model-chain-section-body [data-role="Nebula"]', { state: 'visible' });
     await p3.locator('#model-chain-section-body .mp-info-btn').first().click();
     await p3.waitForSelector('.mp-info-popover', { state: 'visible' });
-    const mobBox = await p3.locator('.mp-info-popover').boundingBox();
-    assert.ok(mobBox && mobBox.x >= 0 && mobBox.x + mobBox.width <= 390, 'mobile info popover must not overflow 390px');
+    const mobMetrics = await p3.evaluate(() => {
+      const pop = document.querySelector('.mp-info-popover');
+      if (!pop) return null;
+      const r = pop.getBoundingClientRect();
+      return {
+        left: r.left,
+        right: r.right,
+        scrollWidth: pop.scrollWidth,
+        clientWidth: pop.clientWidth,
+        viewportWidth: window.innerWidth,
+      };
+    });
+    assert.ok(mobMetrics, 'mobile info popover metrics must exist');
+    assert.ok(mobMetrics.left >= 8 && mobMetrics.right <= mobMetrics.viewportWidth - 8, 'mobile info popover must stay inside 390px viewport with >=8px margin');
+    assert.ok(mobMetrics.scrollWidth <= mobMetrics.clientWidth + 1, 'mobile info popover text must not overflow horizontally');
+    const mobCenterDiff = Math.abs((mobMetrics.left + mobMetrics.right) / 2 - mobMetrics.viewportWidth / 2);
+    assert.ok(mobCenterDiff <= 2, `mobile info popover must be horizontally centered (diff=${mobCenterDiff})`);
     await settle(p3);
     await p3.screenshot({ path: join(EVIDENCE_DIR, 'mobile-settings-3-defaults.png') });
 
