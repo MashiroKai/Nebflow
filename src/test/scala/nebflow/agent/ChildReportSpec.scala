@@ -36,9 +36,25 @@ class ChildReportSpec extends FunSuite:
     assertEquals(ChildReport.body("<report>final</report>", continues = false), None)
   }
 
-  test("text without a complete report block produces no progress event") {
-    assertEquals(ChildReport.body("process only", continues = true), None)
-    assertEquals(ChildReport.body("streaming <report>half closed", continues = true), None)
+  test("text without a report block ships its FULL text (background output is plain text, 2026-12-11)"):
+    // 等级泄露修复批（作者裁定③「delegate 过程全部显示」）：后台三处注入回收后后台
+    // 产出纯文本——过程腿必须全文显示，不得因为「没有 report 块」整段消失。
+    assertEquals(ChildReport.body("process only", continues = true), Some("process only"))
+    assertEquals(
+      ChildReport.body("# 计划\n1. 读代码\n2. 改一行", continues = true),
+      Some("# 计划\n1. 读代码\n2. 改一行"),
+      "the whole intermediate message is the progress body"
+    )
+    // 未闭合（下个 delta 才配平）：摘掉标记后的全文，既不让整段消失，也不送裸标记。
+    assertEquals(
+      ChildReport.body("streaming <report>half closed", continues = true),
+      Some("streaming half closed")
+    )
+    // 空块（块完整、确实无正文）：仍不投——作者裁定「空块允许」。
     assertEquals(ChildReport.body("<report>   </report>", continues = true), None)
-  }
+    // 空白文本：无正文可投。
+    assertEquals(ChildReport.body("   \n  ", continues = true), None)
+
+  test("a balanced block still wins over the surrounding narration (self-wrapped background keeps block semantics)"):
+    assertEquals(ChildReport.body("过程叙述 <report>结论</report> 尾述", continues = true), Some("结论"))
 end ChildReportSpec

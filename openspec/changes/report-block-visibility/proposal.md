@@ -17,3 +17,7 @@ Coverage still to implement and verify: blocking Subagent reports queue until th
 ## Parsing and acceptance
 
 Trim each block and join multiple blocks in order with a blank line. Empty blocks produce no channel message. Ignore tag-looking text in fenced code, inline code, and Markdown blockquotes. Unclosed, stray or nested tags fail closed: do not expose any content; streaming channels hold malformed or partial segments until completion. Test parser parity, both channel seams, streaming and history console display, badge reuse, and prompt assembly. Capture light/dark GUI evidence for report and zero-report turns; compile and run the static gates.
+
+## Tier repair: prompt census by visibility (2026-12-11)
+
+The discipline text is injected exactly on the sessions a user reads — root, temp and the ask prompts, each quoting the single catalog constant — and is reclaimed from the three background faces (delegate brief, node footnote, subagent wrappers): a background agent's output is a handoff, so an instruction aimed at it was a prompt-level leak. Reclaiming it makes the child progress leg display what the child actually produced: block-less progress text ships in full (markers never reaching the user), empty pairs stay silent, and a self-wrapped block keeps block semantics. The rendered faces follow the same tier: temp sessions render block bodies only in the main chat, and the ask dialog strips markers at its single markdown landing point.

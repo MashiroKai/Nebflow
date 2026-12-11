@@ -116,7 +116,15 @@ function startWebServer() {
   });
 }
 
-export async function bootChat(page, { history = historyFixture(), onWsRoute } = {}) {
+/**
+ * Boot the real web app against a stubbed WS.
+ *
+ * `sessionKind`（等级泄露修复批 2026-12-11 · temp 面回归）：带给会话列表与
+ * `#main[data-session-kind]`，让可见面判据（`isConversationalSession` 一族 +
+ * botMode.css 的 `#main[data-session-kind="temp"]` 显隐规则）按真实临时会话形态
+ * 生效。缺省 undefined ⇒ 与改前逐字一致（存量 spec 零影响）。
+ */
+export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
@@ -137,8 +145,11 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute } =
     const sendConfig = () => ws.send(JSON.stringify({
       type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
     }));
+    const sessions = sessionKind
+      ? [{ id: SID, name: 'root', agentName: 'Nebula', sessionKind }]
+      : [{ id: SID, name: 'root', agentName: 'Nebula' }];
     const sendSessions = () => ws.send(JSON.stringify({
-      type: 'sessionList', sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], folders: [], activeId: SID,
+      type: 'sessionList', sessions, folders: [], activeId: SID,
     }));
     sendConfig();
     sendSessions();
@@ -161,6 +172,15 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute } =
   await page.waitForSelector('#chat .row', { timeout: 20000 });
   await page.waitForSelector('#input-bar', { state: 'visible', timeout: 20000 });
   await page.waitForTimeout(600); // 让位反算（chat padding-bottom）落地
+  // botMode 只在 botEnabled() 时写这枚 dataset；harness 的 feature 面为空，故按需
+  // 手工补上与真实临时/bot 会话相同的显隐判据（缺省不补 ⇒ 存量 spec 逐字不变）。
+  if (sessionKind) {
+    await page.evaluate((kind) => {
+      const main = document.getElementById('main');
+      if (main) main.dataset.sessionKind = kind;
+    }, sessionKind);
+    await page.waitForTimeout(120);
+  }
 }
 
 /** 主会话面几何读数（输入区链 + 邻列底缘 + 末条气泡圆角）。 */

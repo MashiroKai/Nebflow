@@ -532,18 +532,24 @@ private[project] object NodeEngineContract:
    * full-text leak）——纪律行**恒注入**，`includeOutputRule` 参数与它代表的两态
    * 一并删除（生产侧从无 `false` 调用点）。
    *
+   * 等级泄露修复批（2026-12-11，作者裁定①移交修复 + 原令「后台智能体不需要有这个
+   * 提示词」）：report 块纪律行的**脚注注入整体回收**——节点是后台智能体，节点终稿
+   * 是**交接**（agent-to-agent 全程不过滤），不再只显 `<report>` 包裹内容；纪律只
+   * 服务用户可见会话（root 面 PromptSections order-375 / temp order-374 / ask 装配
+   * 腿）。回收后节点产出纯文本 ⇒ 过程腿全文显示（[[nebflow.agent.ChildReport.body]]
+   * 的全文 fallback）。位形不变（铁律 → 插件查询行 → 交付落点行 → 基线）。
+   *
    * 交付落点纪律行（worktree/tmp 落点批 2026-11-19，作者 2026-11-16 令）：查询行
-   * 之后、output 纪律行之前同缝注入（[[Defaults.DeliveryLandingLine]]），使**节点
-   * brief 文本**与 delegate brief 逐字同源——`endsWith` 身份断言零波及。
+   * 之后同缝注入（[[Defaults.DeliveryLandingLine]]），使**节点 brief 文本**与
+   * delegate brief 逐字同源——`endsWith` 身份断言零波及。
    */
   def protocolFootnoteFor(role: Option[String]): String =
     val base =
       if NodeRoles.normalize(role.getOrElse("")) == NodeRoles.Verifier then
         ProtocolFootnote + "\n" + VerifierVerdictFootnote
       else ProtocolFootnote
-    val outputRuleBlock = "\n\n" + Defaults.OutputBlockRule
     Defaults.NoSleepPollRule + "\n\n" + Defaults.PluginDiscoveryLine + "\n\n" + Defaults.DeliveryLandingLine +
-      outputRuleBlock + "\n\n" + base
+      "\n\n" + base
 
   // ── 链级抽象 P2：链上下文透传（过程文档溯源 §9.2）──
 

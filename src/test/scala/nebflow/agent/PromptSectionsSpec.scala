@@ -447,13 +447,59 @@ class PromptSectionsSpec extends munit.FunSuite:
       val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
       assert(
         !dispatcher.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "dispatcher/node sessions carry the rule via brief/footnote faces, not the systemStable section"
+        "dispatcher/node sessions carry no rule: they are background faces (reclaimed 2026-12-11)"
       )
       val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
       val node = buildConditionalBlocks(nodeCtx)
       assert(
         !node.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "flow-node sessions must not receive the root-only section"
+        "flow-node sessions must not receive the section"
+      )
+    }
+
+  // ============================================================
+  // 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：
+  // report 块纪律只服务**用户可见会话**——root（order-375）之外，temp 临时会话是
+  // 用户与 agent 直接对话的第二张可见面（显示面按 sessionKind=temp 认领），此前
+  // 只有 root 被注入 ⇒ 等级不对称。order-374 与 order-375 **同源同文本**（同一
+  // Defaults.OutputBlockRule 单点），且两段条件互斥：任一会话至多命中一段。
+  // ============================================================
+
+  test("Report discipline section injected for temp sessions (order 374, verbatim OutputBlockRule)"):
+    withIsolatedDataRoot {
+      val blocks = buildConditionalBlocks(PromptContext(isTempSession = true))
+      assert(
+        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
+        "temp session systemStable must carry the report rule as its own section"
+      )
+      assert(blocks.contains("── Report discipline ──"), "temp face gets the same header text (single source)")
+      // 单次注入：temp 段与 root 段互斥（condition 已排除 isRootAgent），不重复。
+      val once = blocks
+        .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
+        .count(_ == nebflow.shared.Defaults.OutputBlockRule)
+      assertEquals(once, 1, "the constant appears exactly once (no duplicate injection path)")
+      // 反面：temp 面拿不到 root 专属段（路由纪律），可见等级注入不是把 root 面
+      // 整段抄给 temp ——只有 report 纪律这一段按可见性下发。
+      assert(!blocks.contains("## Routing discipline (root agent)"), "root-only routing discipline stays root-only")
+    }
+
+  test("temp sessions and root sessions never both receive the rule (mutually exclusive conditions)"):
+    withIsolatedDataRoot {
+      // root 会话（isRootAgent=true 且 isTempSession=false）只有 root 段。
+      val rootOnly = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      assertEquals(
+        rootOnly
+          .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
+          .count(_ == nebflow.shared.Defaults.OutputBlockRule),
+        1,
+        "root sessions carry the constant once"
+      )
+      // bot 会话（isBotSession 且非 temp/root）：后台/历史面不注入，行为逐字不变。
+      val bot = buildConditionalBlocks(PromptContext(isBotSession = true))
+      assertEquals(
+        bot.sliding(nebflow.shared.Defaults.OutputBlockRule.length).count(_ == nebflow.shared.Defaults.OutputBlockRule),
+        0,
+        "bot-only contexts stay byte-identical (bot injection is out of this batch's scope)"
       )
     }
 
