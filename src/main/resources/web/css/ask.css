@@ -315,6 +315,31 @@ body.mobile-layer .ask-dock.selection-dock {
 .ask-dock {
   border-radius: var(--ds-radius-card-lg);
   padding: var(--ask-dock-pad);
+  /* ── 横向锁定批（2026-12-12，作者令逐字：「我们的 ask 会话也要做这种横向滚动
+   *    的限制，让它的尺寸只能根据窗口背景调整时而变化，要完全锁定横向滚动」）──
+   * 病根与主会话同一族：浮窗是定宽（--ask-dock-w）+ 竖向 flex 列，**没有任何一条
+   * 规则锁住横轴**——列（.ask-col）写着 `overflow-y: auto`，按 CSS Overflow 的
+   * 「一轴非 visible/clip ⇒ 另一轴 visible 计算成 auto」规范规则，它的 overflow-x
+   * 计算值就是 **auto**（改前实测 computed overflow-x: auto，见批报告），于是宽内容
+   * （宽表 / 超长无空格串 / 宽代码块所属的块级祖先只要有一处不自己滚动）就把列
+   * 撑成横向滚动容器：scrollWidth ≫ clientWidth，手指一划整块消息流横移，正文从
+   * 面板左缘被裁出去。主会话 #chat 早已有同一条锁（chat.css #chat 的
+   * `overflow-x: clip` + 「宽代码与表格各自持有滚动口」），ask 面缺的正是它。
+   * 本批按**同一调用面**补齐，锁点三层（列 / 列壳 / 气泡），任何一层单独失效都
+   * 不会让外层会话被拖动；宽内容仍在自己的局部容器里独立横滚（表格 = .md-table-
+   * wrap、代码 = pre、图 = .nf-mermaid-body/.nf-svg-body、公式 = .nf-math
+   * .katex-display、卡内 = uicard 自己的 overflow-x），可读性不靠外层滚动换取。
+   * 本节不给 .ask-dock 本体挂 overflow：`.ds-resize-handle` 钉在 left/top:-14px
+   * （形变拖柄），壳级裁剪会把拖柄一起裁掉 —— 壳只锁**子件宽度**，裁剪由列壳承担。 */
+  min-width: 0;
+  max-width: 100%;
+}
+/* 子件一律不得撑宽壳：宽度上限 = 壳内缘；收缩下限归零（flex 子项的 min-width
+   auto 会让内容宽成为硬下限，那是「锁了 overflow 仍然被撑宽」的经典成因）。 */
+.ask-dock > *,
+.note-dock > * {
+  min-width: 0;
+  max-width: 100%;
 }
 /* ── 液态形变开合（作者令 2026-11-07 12:22 逐字：「我们canvas的按钮 note 和 ask
  *    展开的面板要使用液态形变的效果 自然展开 而且原生就是毛玻璃效果 现在会有个先
@@ -781,6 +806,15 @@ body.mobile-layer .note-dock .ds-resize-handle {
   position: relative; width: 100%;
   max-height: var(--ask-col-maxh);
   display: flex; flex-direction: column; justify-content: flex-end;
+  /* ── 横向锁定批（2026-12-12）：列壳是**裁剪层**，不是滚动容器 ─────────────
+   * `overflow-x: clip` + `overflow-y: visible` 是唯一不触发 CSS Overflow 规范
+   * 强制翻转（clip↔hidden / visible↔auto）的组合 —— 它只沿横轴裁切，纵轴照旧
+   * visible，`getComputedStyle().overflowX` 实测 `clip`，元素**不进滚动容器
+   * 集合**（scrollWidth 恒 = clientWidth，scrollLeft 恒 0，touchpad 横滑/触屏
+   * 横拖都无从下手）。宽内容不靠这一层裁剪来读：它们各自持有滚动口（见上方
+   * .ask-dock 块注），这一层只兜「后来者带进来的未知宽块」。 */
+  overflow-x: clip;
+  min-width: 0; max-width: 100%;
   /* ── 气泡穿入输入条批（作者令 2026-11-05 16:50 逐字：「我要求气泡消息要能从
    *    输入框底下穿过，截止位置为输入框中间部分」）────────────────────────
    * 几何：气泡列的盒底 = 输入条的**垂直中线**。
@@ -796,6 +830,18 @@ body.mobile-layer .note-dock .ds-resize-handle {
 .ask-col {
   /* 列可视高 = 总档（衰减区净空在滚动容器之内，见上 —— 不再从列高里扣）。 */
   width: 100%; max-height: var(--ask-col-maxh); overflow-y: auto;
+  /* ── 横向锁定批（2026-12-12）：本元素只承担**纵滚**（作者 2026-10-29 的
+   * 「列内纵滚原生、手势零劫持」，#988）。横轴 `clip`（写 auto/visible 都会被
+   * 规范规则或被撑宽的内容翻成可滚）；`clip`+`auto` 这一对在规范里会被**降级
+   * 成 hidden**，所以真正「不可滚」的兜底在列壳 .ask-colwrap（见该块注），本行
+   * 与它同批落下、同批判据（tests/ask-dock-no-horizontal-overflow.spec.mjs）：
+   *   ① scrollWidth ≤ clientWidth（无横溢）；
+   *   ② 把 scrollLeft 赋任意值后仍必须为 0；
+   *   ③ 375 触屏横拖 / 桌面 touchpad 横滑都不带动整块消息流。
+   * `overscroll-behavior-x: none`：横轴到头不把滚动链传给画布/页面。 */
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  min-width: 0; max-width: 100%;
   display: flex; flex-direction: column; gap: var(--ds-space-1h); align-items: flex-end;
   /* ── 毛玻璃批（作者令 2026-11-06 09:57「ask 的聊天气泡使用我们的毛玻璃效果
    *    显然它使用错了 现在是半透明的效果」）──
@@ -822,6 +868,19 @@ body.mobile-layer .note-dock .ds-resize-handle {
   scrollbar-width: none; touch-action: pan-y; /* #988：列内纵滚原生，手势零劫持 */
 }
 .ask-col::-webkit-scrollbar { display: none; }
+
+/* ── 宽内容自持滚动口的触屏口径（横向锁定批 2026-12-12）───────────────────
+ * `.ask-col` 的 `touch-action: pan-y`（#988：列内纵滚原生、手势零劫持）按 touch-action
+ * 的交集规则会沿祖先链把**横轴**手势一起禁掉 ⇒ 子树里的横滚口收不到横向 pan：
+ * 改前实测（375 触屏横拖表体）`.md-table-wrap` 与 `pre` 的 scrollLeft 恒 0 =
+ * 「宽表看得见、拖不动」。于是在**滚动口本体**上恢复 `auto`：横拖它们自己滚，
+ * 纵拖（它们没有纵向溢出）照旧落到列。外层不会被带偏——列的横轴是 `clip`（不是
+ * 滚动容器，收不到横向 pan），列壳同律。防复活钉：
+ * tests/ask-dock-no-horizontal-overflow.spec.mjs 的 L3/L5（触屏/滚轮手势只在局部
+ * 滚动口生效，外层三容器 scrollLeft 恒 0）。 */
+.ask-bub :is(.md-table-wrap, pre, .nf-mermaid-body, .nf-svg-body, .nf-math .katex-display, .nf-uicard-flow-h) {
+  touch-action: auto;
+}
 
 /* ── Card 卡行（card-tool-revive 批 2026-11-18 作者裁定②）──────────────────
  * ask 会话里 Card 工具返回的 HTML 卡在对话列里显形的行几何。
@@ -919,6 +978,15 @@ body.mobile-layer .note-dock .ds-resize-handle {
  * 不变，只是不再被 306px 帽压窄）。 */
 .ask-bub {
   max-width: 100%;
+  /* ── 横向锁定批（2026-12-12）：气泡是**最后一道**横轴锁 ────────────────────
+   * 气泡本体横轴 `clip`（纵轴保持 visible ⇒ 规范不翻转，见 .ask-colwrap 块注），
+   * `.ask-bub` 因此不进滚动容器集合、也不把宽度传给任何祖先：任何后来者塞进来
+   * 的未知宽块（大于列宽的行内 nowrap 串 / 定宽 div / 未登记的图）只在本泡内被
+   * 裁掉，绝不撑宽列、列壳与面板。已知宽内容族各自持有滚动口、因此不受影响：
+   * 表格 = .md-table-wrap、代码 = pre、图 = .nf-mermaid-body/.nf-svg-body、
+   * 公式 = .nf-math .katex-display、卡内 = .nf-uicard（清单见 .ask-dock 块注）。 */
+  overflow-x: clip;
+  min-width: 0;
   /* 圆角档：15px 不在 --ds-radius 阶梯（4/6/8/10/12/14/16/18/20/999）⇒ 落最接近的
      聊天浮层卡档 --ds-radius-card-lg 16px（缺档按最近档，见批报告清单）。
      字档 13.5px = --ds-fs-row（会话行主文案既有档，逐值相等，零漂移）。 */
@@ -1079,10 +1147,15 @@ body.mobile-layer .note-dock .ds-resize-handle {
    = --ask-under + --ds-space-1h**（mask 随批退役，成因见 .ask-col 块与上方
    大注释）——「输入条顶边 − 最新气泡底边」恒 = 列缝 6px，拉动尽头最新气泡
    完全在聊天框之上（作者同日令②）。
-   唯一保留 = colwrap 的 overflow:visible（12:52 令「穿过底缘」的可见性前提；
+   唯一保留 = colwrap 的纵轴 overflow:visible（12:52 令「穿过底缘」的可见性前提；
    滚动途中气泡仍从输入条玻璃底下穿过，保留它可让列内溢出不被上级
-   硬裁——两道保险，且 tests/console-ask-grow C4 的 overflow 判据照旧成立）。 */
-.ask-colwrap { overflow: visible; }
+   硬裁——两道保险，且 tests/console-ask-grow C4 的 overflow 判据照旧成立）。
+   横向锁定批（2026-12-12）在此只动**横轴**：`overflow-y: visible` 逐字保留（纵轴
+   判据不变），横轴由 `visible` 改 `clip` —— 见 .ask-colwrap 首块注（这是全套锁里
+   唯一不触发规范强制翻转的裁剪组合，也是「整块消息流被横拖」的终结层）。
+   C4 的读法随之精确到两轴（`overflow` 简写的计算值在两面不等值时是两值串，
+   不再用简写冒充单值判据）。 */
+.ask-colwrap { overflow-y: visible; overflow-x: clip; }
 
 /* ═══ 移动档（body.mobile-layer；E-2 移动列 + #988 命中盒纪律）═══
    Canvas 改造批⑨（2026-10-31 作者令「修 bug：标签页对话按钮消失」）：手机层

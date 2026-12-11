@@ -47,6 +47,11 @@ export const CHECKS = [
     argv: [process.execPath, 'tests/appearance-baseline/panel.mjs', 'compare', 'all'] },
   { name: 'ask-option-highlight', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/ask-option-highlight.spec.mjs'] },
+  // Ask 会话横轴锁定（作者令 2026-12-12「我们的 ask 会话也要做这种横向滚动的限制…
+  // 要完全锁定横向滚动」）：与主会话 main-chat-overflow-matrix 同族判据的 Ask 面腿。
+  // 需真 Chromium（触屏横拖/滚轮横滑 + 真实布局读数）⇒ frontend 闸，不随 static 跑。
+  { name: 'ask-dock-no-horizontal-overflow', profiles: ['frontend'], timeoutMs: 420_000,
+    argv: [process.execPath, 'tests/ask-dock-no-horizontal-overflow.spec.mjs'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
