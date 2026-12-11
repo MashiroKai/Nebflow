@@ -1001,10 +1001,16 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
 .nf-dv-allbar {
   flex: 0 0 auto;
   display: flex;
-  justify-content: flex-end;
+  /* 座位（2026-12-11 主会话过目打回 ②③）：审阅页签面与 Diff 视角**同一安全位**
+     —— 左下角。修前右对齐 ⇒ 与 Canvas 右下角浮动工具胶囊（⇅/文件/清单/笔记）
+     同格抢座，✓✓ 被整颗压住、✕ 只露下半边（桌机 1440 实拍）；手机 375 同样漂到
+     右侧、与底栏重影。浮动簇只吃右下角，左段恒空 ⇒ 左对齐 = 零争座。
+     仍为**流内**带（占自己的布局行）：绝对定位的浮动簇怎么换位都压不到它。 */
+  justify-content: flex-start;
   align-items: center;
   gap: var(--ds-space-2, 8px);
   padding: var(--nf-dv-band-pad);
+  padding-left: var(--ds-space-3, 12px);
   min-width: 0;
 }
 /* 带内圆钮：座位仍归流内（不继承页签级 chrome 的 abs 座位），尺寸走同族 token
@@ -1155,6 +1161,21 @@ body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
    N 块待审 + ‹i/N›）/'nav'（文件页签 Diff 视角面：计数 + ‹i/N›）。两态共用同一
    容器/座位/字族/圆点，状态只多一段「待审」读数（有账必有导航 ⇒ 待审态同样带
    逐处导航，审计阅页签此前无导航的缺口即此处补齐）。 */
+/* 胶囊内部布局（2026-12-11 打回 ①）：此前胶囊容器零规则 ⇒ 子段按 inline 顺排，
+   `−4` 与 `4 块待审` 直接粘成「−44」（桌机实拍 +4 −44 块待审 / 手机 +3 −33）。
+   现给容器显式 flex + 段距，并给待审段前置 `·` 分隔（数字连写歧义一律消除，
+   与计数段之间至少一档呼吸）。 */
+.nf-dv-subbar-capsule {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  white-space: nowrap;
+}
+.nf-dv-subbar-sep {
+  flex: 0 0 auto;
+  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  opacity: 0.75;
+}
 .nf-dv-subbar-pending {
   flex: 0 0 auto;
   color: var(--color-text-muted, var(--nf-review-muted-fallback));

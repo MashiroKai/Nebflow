@@ -288,6 +288,47 @@ async function shot(page, name, cred, probe) {
   return { image: name, sha256: sha, ...cred, probe };
 }
 
+/** 动作带命中硬断言（2026-12-11 主会话过目打回 ②③）：审阅页签面（askreview）
+ *  的 `✓✓`/`✕` 必须**落在无遮挡的左下安全位** —— 逐颗取中心 elementFromPoint，
+ *  命中必须是自己或其后代（被 Canvas 浮动工具胶囊压盖 ⇒ 命中他人 ⇒ 抛错作废本轮）。
+ *  作用域限定在**可见**面板（后台 askreview 面板的隐藏带 rect 全零，见上注）。 */
+async function assertBand(page, tag) {
+  const read = await page.evaluate(() => {
+    const panes = [...document.querySelectorAll('.canvas-tab-pane')].filter((p) => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const pane = panes.find((p) => p.querySelector('.nf-dv-allbar .nf-dv-actionbtn'));
+    if (!pane) return null;
+    const bar = pane.querySelector('.nf-dv-allbar');
+    const pr = pane.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const btns = [...bar.querySelectorAll('.nf-dv-actionbtn')].map((b) => {
+      const bb = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
+      return {
+        action: b.getAttribute('data-chunk-action'),
+        self: !!hit && (hit === b || b.contains(hit)),
+        hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
+        x: Math.round(bb.left), y: Math.round(bb.top), w: Math.round(bb.width), h: Math.round(bb.height),
+      };
+    });
+    return {
+      count: btns.length,
+      leftGap: Math.round(br.left - pr.left),
+      bottomGap: Math.round(pr.bottom - br.bottom),
+      btns,
+    };
+  });
+  log(`band[${tag}]`, JSON.stringify(read));
+  if (!read) throw new Error(`band assert FAIL ${tag}: no visible .nf-dv-allbar`);
+  if (read.count !== 2) throw new Error(`band assert FAIL ${tag}: buttons=${read.count}`);
+  const bad = read.btns.filter((b) => !b.self);
+  if (bad.length) throw new Error(`band assert FAIL ${tag}: covered ${JSON.stringify(bad)}`);
+  if (Math.abs(read.leftGap) > 2) throw new Error(`band assert FAIL ${tag}: leftGap=${read.leftGap}`);
+  return read;
+}
+
 /** 座位硬断言（作者退回令①）：胶囊 boundingBox.top ≥ 锚（header/条带）底边、
  *  elementFromPoint(胶囊中心) 命中胶囊自身。任一不满足 ⇒ 抛错（本轮取证作废）。 */
 async function assertSeat(page, tag) {
@@ -653,6 +694,7 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(1400);
+      await assertBand(page, `${name}-askreview-light`);
       layerShots.push(await shot(page, `${name}-askreview-light.png`,
         await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
     }
@@ -724,6 +766,7 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(900);
+      await assertBand(page, `${name}-askreview-dark`);
       layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
     }
     if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('switch back to file tab failed (dark)');

@@ -194,6 +194,16 @@ export function buildDiffCapsule(o) {
   }
   let pendingEl = null;
   if (state === 'pending' && o.pending) {
+    // 分隔符（2026-12-11 打回 ①）：计数尾数与「N 块待审」的块数此前连写成
+    // 「−44 块待审」/「−33 块待审」（桌机、手机实拍均现）。段间恒插一枚 `·`
+    // （纯装饰，读屏不念）+ CSS 段距 ⇒ 任何数字相邻都无歧义。
+    if (o.counts) {
+      const sep = document.createElement('span');
+      sep.className = 'nf-dv-subbar-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '·';
+      capsule.append(sep);
+    }
     pendingEl = document.createElement('span');
     pendingEl.className = 'nf-dv-subbar-pending';
     pendingEl.textContent = o.pending;

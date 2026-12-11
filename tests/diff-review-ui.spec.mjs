@@ -451,8 +451,24 @@ try {
       barPosition: bcs ? bcs.position : '',
       bandBtnPosition: acs ? acs.position : '',
       bandRightGap: br && dvr ? +(dvr.right - br.right).toFixed(2) : null,
+      bandLeftGap: br && dvr ? +(br.left - dvr.left).toFixed(2) : null,
       bandBottomGap: br && dvr ? +(dvr.bottom - br.bottom).toFixed(2) : null,
       bandOverlapsEditor: !!(br && er) ? !(br.right <= er.left || br.left >= er.right || br.bottom <= er.top || br.top >= er.bottom) : null,
+      // 命中硬断言（2026-12-11 打回 ②③）：带内每颗圆钮中心的 elementFromPoint
+      // 必须命中**它自己或其后代**（被任何浮动胶囊压盖 ⇒ 命中他人 ⇒ 判红）。
+      bandHits: [...root.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn')].map((b) => {
+        const bb = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
+        return {
+          action: b.getAttribute('data-chunk-action'),
+          self: !!hit && (hit === b || b.contains(hit)),
+          hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
+        };
+      }),
+      // 计数段与待审段的**分隔**（打回 ①：此前 `−4` + `4 块待审` 连写）。
+      capSep: !!root.querySelector('.nf-dv-subbar-sep'),
+      capCountsRight: capCounts ? +capCounts.getBoundingClientRect().right.toFixed(2) : null,
+      capPendingLeft: capPending ? +capPending.getBoundingClientRect().left.toFixed(2) : null,
       chunkH: ccs ? ccs.minHeight : '', allH: acs ? acs.minHeight : '',
       allRadius: acs ? acs.borderRadius : '',
       chunkHoverScale: ccs ? ccs.getPropertyValue('--nf-dv-ctl-hover-scale').trim() : '',
@@ -481,11 +497,24 @@ try {
       && chrome.bandKeyhint === 0,
     JSON.stringify({ bar: chrome.barPresent, group: chrome.bandGroup, cls: chrome.bandBtnClass, text: chrome.bandBtnText, icon: chrome.bandBtnIcon, k: chrome.bandKeyhint }));
 
-  ok('G8c 控件带落位 = 容器右下角（右缘/底缘贴齐）且与编辑面零交叠',
-    chrome.bandRightGap !== null && Math.abs(chrome.bandRightGap) <= 1
+  // G8c 重钉（2026-12-11 主会话过目打回 ②③）：座位从「右下角」改「**左下角**安全位」
+  // —— 右下角是 Canvas 浮动工具簇（⇅/文件/清单/笔记）的地盘，同格抢座把 ✓✓ 整颗压住；
+  // 浮动簇不吃左段。判据 = 左缘/底缘贴齐 + 与编辑面零交叠 + **每颗钮中心命中自己**
+  // （elementFromPoint 穿透证明：不再靠「谁先谁后」的 z-index 侥幸）。
+  ok('G8c 控件带落位 = 容器左下角安全位（左缘/底缘贴齐、与编辑面零交叠）+ 带内圆钮命中穿透',
+    chrome.bandLeftGap !== null && Math.abs(chrome.bandLeftGap) <= 1
       && chrome.bandBottomGap !== null && Math.abs(chrome.bandBottomGap) <= 1
-      && chrome.bandOverlapsEditor === false,
-    JSON.stringify({ rightGap: chrome.bandRightGap, bottomGap: chrome.bandBottomGap, overlaps: chrome.bandOverlapsEditor }));
+      && chrome.bandOverlapsEditor === false
+      && chrome.bandHits.length === 2 && chrome.bandHits.every((h) => h.self),
+    JSON.stringify({ leftGap: chrome.bandLeftGap, bottomGap: chrome.bandBottomGap, overlaps: chrome.bandOverlapsEditor, hits: chrome.bandHits }));
+
+  // G8h（打回 ① 判据）：待审态胶囊的计数段与「N 块待审」之间**必须有分隔**且至少一档
+  // 呼吸 —— 防 `−4` 与 `4 块待审` 粘成「−44」这类数字连写歧义（桌机/手机实拍均现）。
+  ok('G8h 待审胶囊：计数段与「N 块待审」之间有 `·` 分隔 + 间距 ≥ 4px（禁数字连写）',
+    chrome.capSep === true
+      && chrome.capCountsRight !== null && chrome.capPendingLeft !== null
+      && (chrome.capPendingLeft - chrome.capCountsRight) >= 4,
+    JSON.stringify({ sep: chrome.capSep, gapPx: chrome.capCountsRight !== null && chrome.capPendingLeft !== null ? +(chrome.capPendingLeft - chrome.capCountsRight).toFixed(2) : null, text: chrome.capPendingText }));
 
   ok('G8d 与既有 canvas 右下角控件的共存规则：本带与成员均为流内（零第二定位层）',
     chrome.barPosition === 'static' && chrome.bandBtnPosition === 'static',
