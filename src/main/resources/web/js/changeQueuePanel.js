@@ -663,16 +663,7 @@ export function mountProjectDeliveryPanel(pane, opts = {}) {
             }))
           )
           : (store.projectName ? el('span', { className: 'cq-proj-name cq-mono', textContent: store.projectName }) : null)
-      ),
-      el('button', {
-        type: 'button',
-        className: 'cq-icon-btn',
-        'data-cq-refresh': '1',
-        title: '刷新',
-        'aria-label': '刷新',
-        textContent: '↻',
-        onClick: () => loadData(),
-      })
+      )
     );
     wrap.appendChild(topbar);
 

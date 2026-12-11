@@ -1173,12 +1173,6 @@ export function openSecretsPanel() {
   const fabHost = isMobileLayer() ? ov : (modal() || ov);
   const mobile = isMobileLayer();
   secretsCornerFabs = mountCornerFabs(fabHost, {
-    tr: [{
-      id: mobile ? 'mobile-secrets-refresh-fab' : 'secrets-refresh-fab',
-      icon: 'refresh-cw',
-      label: t('secrets.refresh') || '刷新',
-      onClick: () => loadAll(),
-    }],
     br: [{
       id: mobile ? 'mobile-secrets-add-fab' : 'secrets-add-fab',
       icon: 'plus',

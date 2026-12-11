@@ -1,13 +1,13 @@
 /* projectPanel.css — Project 标签页卡片样式（#27 方向调整：参考 team 面板设计）。
    复用 .team-card 视觉基座（flowCss.js 注入），此处只定义项目专属字段。 */
 
-/* Stand 极简黑白灰实底不透明项目卡（与交付面板视觉统一） */
+/* Stand 极简黑白灰实底不透明项目卡（与交付面板视觉统一，复用主题令牌） */
 .team-card.project-card {
-  --proj-bg: #ffffff;
-  --proj-subtle: #f4f4f5;
-  --proj-border: #e4e4e7;
-  --proj-fg: #18181b;
-  --proj-muted: #71717a;
+  --proj-bg: var(--ds-surface);
+  --proj-subtle: var(--ds-surface-sunken);
+  --proj-border: var(--ds-border);
+  --proj-fg: var(--color-text);
+  --proj-muted: var(--color-text-secondary, var(--color-text-dim));
   flex: 1 0 100%;
   width: 100%;
   max-width: none;
@@ -18,14 +18,6 @@
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-}
-
-html[data-theme="dark"] .team-card.project-card {
-  --proj-bg: #16181c;
-  --proj-subtle: #1f2228;
-  --proj-border: #2c3038;
-  --proj-fg: #f4f4f5;
-  --proj-muted: #9ca3af;
 }
 
 .team-card.project-card .team-card-header {
@@ -100,7 +92,7 @@ html[data-theme="dark"] .team-card.project-card {
 }
 
 .project-link-btn:focus-visible {
-  outline: 2px solid var(--proj-fg, #18181b);
+  outline: 2px solid var(--proj-fg, var(--color-text));
   outline-offset: 2px;
 }
 
@@ -110,9 +102,9 @@ html[data-theme="dark"] .team-card.project-card {
   display: inline-flex;
   align-items: stretch;
   margin-left: auto;
-  border: 1px solid var(--proj-border, var(--color-border));
+  border: 1px solid var(--proj-border, var(--ds-border));
   border-radius: 8px;
-  background: var(--proj-bg, #ffffff);
+  background: var(--proj-bg, var(--ds-surface));
   overflow: hidden;
 }
 
@@ -169,14 +161,14 @@ html[data-theme="dark"] .team-card.project-card {
 @media (hover: hover) {
   .project-open-primary:hover,
   .project-open-caret:hover {
-    background: var(--proj-subtle, #f4f4f5);
-    color: var(--proj-fg, #18181b);
+    background: var(--proj-subtle, var(--ds-surface-sunken));
+    color: var(--proj-fg, var(--color-text));
   }
 }
 
 .project-open-primary:focus-visible,
 .project-open-caret:focus-visible {
-  outline: 2px solid var(--proj-fg, #18181b);
+  outline: 2px solid var(--proj-fg, var(--color-text));
   outline-offset: -2px;
 }
 
@@ -196,11 +188,11 @@ html[data-theme="dark"] .team-card.project-card {
 
 /* 实底不透明下拉菜单 */
 .project-open-menu {
-  --menu-bg: #ffffff;
-  --menu-subtle: #f4f4f5;
-  --menu-border: #e4e4e7;
-  --menu-fg: #18181b;
-  --menu-muted: #71717a;
+  --menu-bg: var(--ds-surface);
+  --menu-subtle: var(--ds-surface-sunken);
+  --menu-border: var(--ds-border);
+  --menu-fg: var(--color-text);
+  --menu-muted: var(--color-text-secondary, var(--color-text-dim));
   --dropdown-min-width: 220px;
   --dropdown-item-height: 34px;
   --dropdown-icon-column: 22px;
@@ -220,14 +212,6 @@ html[data-theme="dark"] .team-card.project-card {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-}
-
-html[data-theme="dark"] .project-open-menu {
-  --menu-bg: #16181c;
-  --menu-subtle: #1f2228;
-  --menu-border: #2c3038;
-  --menu-fg: #f4f4f5;
-  --menu-muted: #9ca3af;
 }
 
 .project-open-menu button[role="menuitemradio"],
@@ -318,7 +302,7 @@ html[data-theme="dark"] .project-open-menu {
 
 .project-custom-editor-error {
   font-size: 11px;
-  color: #dc2626;
+  color: var(--color-danger);
   line-height: 1.35;
 }
 
@@ -483,11 +467,7 @@ html[data-theme="dark"] .project-open-menu {
    （flowCss.js:31）与滚动容器的裁剪边缘（§F-3④ 焦点环同款判据）。 */
 .project-card.is-new {
   border-radius: 12px;
-  box-shadow: inset 0 0 0 1px #d4d4d8;
-}
-html[data-theme="dark"] .project-card.is-new {
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px #3f3f46;
+  box-shadow: inset 0 0 0 1px var(--ds-border);
 }
 
 /* 退场（归档）：淡出 + 6px 右滑 280ms；`pointer-events: none` 关掉整卡交互面
@@ -976,17 +956,12 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-v
   gap: var(--ds-space-1);
   padding: 2px 7px;
   border-radius: 6px;
-  border: 1px solid #e4e4e7;
-  background: #f4f4f5;
-  color: #18181b;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  color: var(--color-text);
   font: 500 var(--ds-fs-meta)/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
   flex: 0 0 auto;
   min-width: 0;
-}
-html[data-theme="dark"] .dev-badge {
-  border-color: #2c3038;
-  background: #1f2228;
-  color: #f4f4f5;
 }
 .dev-badge svg { width: 10px; height: 10px; flex: 0 0 auto; }
 .dev-badge .dev-badge-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
