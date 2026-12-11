@@ -5,7 +5,7 @@ import path from 'node:path';
 import { installTicketMock } from './nf-ticket-mock.mjs';
 
 const WEB_ROOT = path.resolve(import.meta.dirname, '../src/main/resources/web');
-const EVIDENCE_DIR = 'D:\\stand\\stand\\.stand\\tmp\\task-canvas-notes-impl-20261211\\evidence';
+const EVIDENCE_DIR = 'D:\\stand\\stand\\.stand\\tmp\\task-minimal-note-card-20261211\\evidence';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -287,6 +287,8 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     await toolbar.locator('[data-act="note"]').click();
     const composer = page.locator('.cn-note-composer');
     await expect(composer).toBeVisible();
+    await expect(composer).not.toContainText('侧车 JSON');
+    await expect(composer.locator('.cn-note-composer-input')).toHaveAttribute('placeholder', '添加批注…');
     await composer.locator('.cn-note-composer-input').fill('核心架构原则：不修改用户原始 Markdown 文件');
     await composer.locator('[data-act="save"]').click();
     await expect(composer).toBeHidden();
@@ -299,11 +301,15 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     await toolbar.locator('.cn-color-dot[data-color="green"]').click();
     await expect(page.locator('.canvas-tab-pane.active mark.nf-cn-hl[data-cn-color="green"]')).toHaveText('Context Budget');
 
-    // 4. Open Notes Popover -> verify no close X -> test filter & export
+    // 4. Open Notes Popover -> verify minimalist copy (no explanatory text) & export
     await page.locator('#canvas-notes-fab').click();
     const popover = page.locator('.cn-notes-popover');
     await expect(popover).toBeVisible();
     await expect(popover.locator('.cn-note-item')).toHaveCount(2);
+    await expect(popover).not.toContainText('点击空白即关');
+    await expect(popover).not.toContainText('侧车 JSON');
+    await expect(popover).not.toContainText('导出带批注 Markdown');
+    await expect(popover.locator('[data-act="export-md"]')).toHaveText('导出');
 
     // Verify export triggers download
     const downloadPromise = page.waitForEvent('download');
@@ -385,7 +391,11 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
 
     // Open notes popover in dark mode and capture screenshot
     await page.locator('#canvas-notes-fab').click();
-    await expect(page.locator('.cn-notes-popover')).toBeVisible();
+    const darkPopover = page.locator('.cn-notes-popover');
+    await expect(darkPopover).toBeVisible();
+    await expect(darkPopover).not.toContainText('点击空白即关');
+    await expect(darkPopover).not.toContainText('侧车 JSON');
+    await expect(darkPopover).not.toContainText('导出带批注 Markdown');
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-dark-canvas-notes.png') });
 
     await context.close();
@@ -441,14 +451,14 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     await context.close();
   });
 
-  test('Mobile (390x844, real index.html + .mf-canvas-page): zero overflow for toolbar & popover', async ({ browser }) => {
+  test('Mobile (390x844 dark, real index.html + .mf-canvas-page): empty & populated minimalist popover, zero overflow', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
-      colorScheme: 'light',
+      colorScheme: 'dark',
       hasTouch: true,
     });
     const page = await context.newPage();
-    await setupRealConsole(page, { theme: 'light' });
+    await setupRealConsole(page, { theme: 'dark' });
 
     const mobilePath = 'D:\\stand\\stand\\mobile-notes.md';
     await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
@@ -470,6 +480,39 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     }, mobilePath);
 
     await page.waitForSelector('.mf-canvas-page .canvas-tab-pane.active .canvas-md-viewer p');
+
+    // Empty state first
+    await page.locator('#canvas-notes-fab').click();
+    const popover = page.locator('.cn-notes-popover');
+    await expect(popover).toBeVisible();
+    await expect(popover.locator('.cn-notes-empty')).toHaveText('暂无笔记');
+    await expect(popover).not.toContainText('点击空白即关');
+    await expect(popover).not.toContainText('侧车 JSON');
+    await expect(popover).not.toContainText('导出带批注 Markdown');
+    await expect(popover).not.toContainText('在正文中划选文字即可添加');
+    await expect(popover.locator('[data-act="export-md"]')).toHaveText('导出');
+
+    const emptyOverflow = await page.evaluate(() => {
+      const pop = document.querySelector('.cn-notes-popover');
+      const r = pop.getBoundingClientRect();
+      return {
+        docScrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        popLeft: r.left,
+        popRight: r.right,
+        popHeight: r.height,
+      };
+    });
+    expect(emptyOverflow.docScrollW).toBeLessThanOrEqual(emptyOverflow.innerW);
+    expect(emptyOverflow.popLeft).toBeGreaterThanOrEqual(0);
+    expect(emptyOverflow.popRight).toBeLessThanOrEqual(390);
+    expect(emptyOverflow.popHeight).toBeLessThan(200);
+
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-dark-canvas-notes-empty.png') });
+
+    // Dismiss popover via Escape
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
 
     await page.evaluate(() => {
       const p = document.querySelector('.mf-canvas-page .canvas-tab-pane.active .canvas-md-viewer p');
@@ -501,8 +544,8 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     await expect(page.locator('.mf-canvas-page mark.nf-cn-hl[data-cn-color="purple"]')).toHaveText('Context Budget');
 
     await page.locator('#canvas-notes-fab').click();
-    const popover = page.locator('.cn-notes-popover');
     await expect(popover).toBeVisible();
+    await expect(popover.locator('.cn-note-item')).toHaveCount(1);
 
     const overflow = await page.evaluate(() => {
       const pop = document.querySelector('.cn-notes-popover');
@@ -518,7 +561,7 @@ test.describe('Canvas Notes Highlight & Annotations E2E', () => {
     expect(overflow.popLeft).toBeGreaterThanOrEqual(0);
     expect(overflow.popRight).toBeLessThanOrEqual(390);
 
-    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-canvas-notes.png') });
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-dark-canvas-notes.png') });
 
     await context.close();
   });
