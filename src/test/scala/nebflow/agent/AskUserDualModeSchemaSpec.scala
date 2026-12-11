@@ -159,6 +159,9 @@ class AskUserDualModeSchemaSpec extends FunSuite:
         "AskMode",
         "restoreRegistryAfterAnswer",
         "rootWindowReachable",
+        "askUserNonBlocking",
+        "askUserBlocking",
+        "blockingDescription",
         "isRootAgent"
       )
     do assert(!src.contains(retired), s"已退役符号 `$retired` 又出现在工具源文件里（变体面残留）")
@@ -166,24 +169,23 @@ class AskUserDualModeSchemaSpec extends FunSuite:
   }
 
   // ============================================================
-  // ② 按 Temp 会话身份分化描述（schema 零漂移）+ 判据单点仍在
+  // ② 机制退场：AgentCore 分支删除 + Temp/Bot/Nebula 统一非阻塞描述
   // ============================================================
 
-  test("② Temp 阻塞描述分化: schemaVariantFor 仅对 Temp 替换阻塞 description，inputSchema 保持零漂移") {
+  test("② 机制退场: AgentCore.schemaVariantFor 不再有 AskUser 分支，Temp 与 Bot 均使用非阻塞 description") {
     val src = os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "agent" / "AgentCore.scala")
     val iVariant = src.indexOf("def schemaVariantFor(")
     assert(iVariant > 0, "schemaVariantFor 定义未找到")
     val body = src.substring(iVariant, math.min(src.length, iVariant + 1200))
-    assert(body.contains("AskUserQuestionTool.Name"), "schemaVariantFor 未按 Temp 身份分化 AskUserQuestion 描述")
-    assert(body.contains("identity.isTempSession"), "AskUserQuestion 描述分化必须门控在 identity.isTempSession")
+    assert(!body.contains("AskUserQuestionTool"), "schemaVariantFor 仍在特判 AskUserQuestion")
     assert(!body.contains("roleVariant"), "schemaVariantFor 仍特判按角色分叉（申报工具退役批未落地）")
     assert(body.contains("MailTool.addressFaceVariant"), "Mail 变体面被误删")
 
     val tempTd = askOf(CoreProbe.face(defNamed("temp"), depth = 0, tempSession = true))
     val botTd = askOf(CoreProbe.face(defNamed("custom-bot"), depth = 0, tempSession = false))
-    assertEquals(tempTd.description, AskUserQuestionTool.blockingDescription)
-    assert(tempTd.description.contains("Blocking:"), tempTd.description)
-    assert(!tempTd.description.contains("Non-blocking:"), tempTd.description)
+    assertEquals(tempTd.description, AskUserQuestionTool.description)
+    assert(tempTd.description.contains("Non-blocking:"), tempTd.description)
+    assert(!tempTd.description.contains("Blocking:"), tempTd.description)
     assertEquals(tempTd.inputSchema, baseline.inputSchema)
     assertEquals(botTd.description, AskUserQuestionTool.description)
     assert(botTd.description.contains("Non-blocking:"), botTd.description)
@@ -324,21 +326,14 @@ class AskUserDualModeSchemaSpec extends FunSuite:
       src.substring(iCond, iRequest).contains("else IO.unit"),
       "`awaitsAnswer` 条件缺 else 分支 —— 非阻塞路径仍会落到标记"
     )
-    // 非阻塞工具侧（askUserNonBlocking）绝不设 awaitsAnswer=true；
-    // 阻塞侧仅限 Temp 会话（askUserBlocking）与 ProjectTool.pathPanel，且均配对 answerLanded(ctx)。
+    // 工具侧派发恒 awaitsAnswer=false ⇒ 该 else 分支即非阻塞派发的实际路径（涵盖 Temp / Bot / Nebula）
     val toolSrc =
       os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "core" / "tools" / "AskUserQuestionTool.scala")
-    val iNb = toolSrc.indexOf("private def askUserNonBlocking(")
-    val iBk = toolSrc.indexOf("private def askUserBlocking(")
-    assert(iNb > 0 && iBk > iNb, "askUserNonBlocking / askUserBlocking 定义顺序异常")
-    val nbBody = toolSrc.substring(iNb, iBk)
     assert(
-      !nbBody.contains("awaitsAnswer = true"),
-      "非阻塞工具侧（Bot / Nebula）出现了 awaitsAnswer=true（造出永不解除的等待）"
+      !toolSrc.contains("awaitsAnswer = true"),
+      "非阻塞工具侧（Temp / Bot / Nebula）出现了 awaitsAnswer=true（造出永不解除的等待）"
     )
-    val bkBody = toolSrc.substring(iBk, math.min(toolSrc.length, iBk + 600))
-    assert(bkBody.contains("awaitsAnswer = true"), "Temp 阻塞侧未标注 awaitsAnswer = true")
-    assert(bkBody.contains("answerLanded(ctx)"), "Temp 阻塞侧未配对调用 answerLanded(ctx)")
+    // 唯一的 awaitsAnswer=true 调用方 = ProjectTool.pathPanel（阻塞等答复的面板）
     val panelSrc = os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "core" / "tools" / "ProjectTool.scala")
     assert(panelSrc.contains("awaitsAnswer = true"), "ProjectTool.pathPanel 的等待面未被标注（会永不解除等待）")
   }
