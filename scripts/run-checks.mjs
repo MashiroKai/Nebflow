@@ -42,6 +42,7 @@ if (!weixinTests.length) throw new Error('No weixin-sidecar unit tests found; re
 export const CHECKS = [
   nodeCheck('test-hermetic', 'check-test-hermetic', ['static']),
   nodeCheck('css-structure', 'check-css-structure'),
+  nodeCheck('no-hover-radius-morph', 'check-no-hover-radius-morph'),
   { name: 'appearance-baseline', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/appearance-baseline/panel.mjs', 'compare', 'all'] },
   { name: 'ask-option-highlight', profiles: ['frontend'], timeoutMs: 120_000,

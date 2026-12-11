@@ -386,10 +386,7 @@ html[data-theme="light"] {
   border-radius: var(--ds-radius-chip);
     background: rgba(255,255,255,0.08);
   }
-  ::-webkit-scrollbar-thumb:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    background: rgba(255,255,255,0.14);
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.14);
   }
 }
 
@@ -527,10 +524,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   background: rgba(0,0,0,0.15);
   border-radius: var(--ds-radius-badge);
 }
-::-webkit-scrollbar-thumb:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  background: rgba(0,0,0,0.25);
+::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.25);
 }
 
 /* Nav scroller: hide scrollbar entirely */

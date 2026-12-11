@@ -787,7 +787,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
 
 @media (hover: hover) {
   .fm-nf-add-btn:hover {
-    border-radius: var(--ds-radius-pill);
     filter: brightness(0.92);
     color: #fff;
   }
@@ -811,7 +810,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
 }
 
 .fm-row-action-btn:hover {
-  border-radius: var(--ds-radius-pill);
   color: var(--color-text);
   border-color: var(--ds-accent);
   background: color-mix(in srgb, var(--ds-accent) 8%, transparent);

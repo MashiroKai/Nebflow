@@ -53,8 +53,7 @@ html[data-theme="dark"] #perception-panel {
   text-align: left; transition: background .15s;
 }
 .pp-entry-head:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--st-control-bg-hover); }
+  background: var(--st-control-bg-hover); }
 .pp-e-ic {
   width: var(--st-icon-chip); height: var(--st-icon-chip); flex-shrink: 0; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;

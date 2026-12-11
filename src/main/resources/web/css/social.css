@@ -466,8 +466,6 @@
       sheet: it wins at :hover only, so the resting ghost face is unchanged. */
 .social-item-row-bound { cursor: default; }
 .social-card .social-item-line .social-item-unbind:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
   background: color-mix(in srgb, var(--status-error-icon) 10%, transparent);
   border-color: color-mix(in srgb, var(--status-error-icon) 25%, transparent);
 }

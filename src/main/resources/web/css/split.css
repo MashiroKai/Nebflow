@@ -611,8 +611,6 @@
   .explorer-context-menu button.danger:hover,
   .fm-context-menu button.danger:hover,
   .canvas-tab-context-menu button.danger:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
     background: var(--btn-danger-tint);
     color: var(--btn-danger-ink);
   }
@@ -1457,8 +1455,7 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
 /* Hover — same rounded shape as active, gray distinguishable from track (0.08) */
 .canvas-tab:not(.active):hover {
   background: var(--ds-tab-hover);
-  border-radius: var(--ds-radius-chip);
-}
+  }
 .canvas-tab:not(.active):hover::after {
   opacity: 0;
 }
@@ -4273,8 +4270,6 @@ html.ui-init #canvas-panel {
 }
 .col-resizer:hover::before,
 .col-resizer.dragging::before {
-  /* Keep the grip's pill shape when its dimensions grow on hover/drag. */
-  border-radius: var(--ds-radius-badge);
   opacity: 0.9;
   background: var(--color-primary);
   height: 48px;

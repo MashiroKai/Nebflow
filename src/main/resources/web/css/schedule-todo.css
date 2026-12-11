@@ -299,9 +299,7 @@ body.mobile-layer .reminder-form-actions { display: none; }
 @media (hover: hover) {
   .reminder-form-btn:hover { color: color-mix(in srgb, var(--color-text) 80%, transparent); }
   .reminder-form-btn-primary:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-    color: var(--color-primary);
+  color: var(--color-primary);
     background: color-mix(in srgb, var(--color-primary) 16%, transparent);
   }
 }

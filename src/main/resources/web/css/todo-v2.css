@@ -116,7 +116,6 @@
 
 .td-hdr-btn:hover,
 .td-hdr-btn.is-active {
-  border-radius: var(--ds-radius-pill);
   background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 10%, transparent));
   color: var(--color-text);
   box-shadow: none;
