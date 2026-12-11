@@ -945,6 +945,12 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   box-sizing: border-box;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
+.nf-link-chip {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  vertical-align: middle;
+}
 .nf-link-chip:hover,
 .nf-internal-chip:hover {
   border-color: var(--accent);
@@ -982,11 +988,22 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   vertical-align: -2px;
   margin-right: 5px;
   overflow: hidden;
-  flex: 0 0 auto;
+  flex: none;
 }
-.nf-link-fav-img {
+.nf-link-chip .nf-link-chip-fav {
+  vertical-align: 0;
+}
+.nf-link-fav-img,
+.bubble.ai .nf-link-fav-img,
+.bubble.peer .nf-link-fav-img,
+.bubble.injected .nf-link-fav-img,
+.ask-bub.ai .nf-link-fav-img {
   width: 100%;
   height: 100%;
+  max-width: none;
+  max-height: none;
+  margin-top: 0;
+  border-radius: 0;
   object-fit: cover;
   display: block;
 }
@@ -994,7 +1011,14 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   line-height: 1;
 }
 
-.nf-link-chip-text,
+.nf-link-chip-text {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .nf-internal-chip-text {
   display: inline-block;
   max-width: 100%;
@@ -1063,16 +1087,26 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   text-decoration: none;
 }
 .nf-link-card-thumb {
-  width: 64px;
-  height: 64px;
+  width: 96px;
+  height: 72px;
+  aspect-ratio: 4 / 3;
+  align-self: center;
   border-radius: 9px;
-  flex: 0 0 auto;
+  flex: none;
   overflow: hidden;
   background: var(--box);
 }
-.nf-link-card-thumb img {
+.nf-link-card-thumb img,
+.bubble.ai .nf-link-card-thumb img,
+.bubble.peer .nf-link-card-thumb img,
+.bubble.injected .nf-link-card-thumb img,
+.ask-bub.ai .nf-link-card-thumb img {
   width: 100%;
   height: 100%;
+  max-width: none;
+  max-height: none;
+  margin-top: 0;
+  border-radius: 0;
   object-fit: cover;
   display: block;
 }
@@ -1089,9 +1123,14 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   gap: 6px;
   min-width: 0;
 }
-.nf-link-card-head .nf-link-card-fav {
+.nf-link-card-meta .nf-link-card-fav {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 8.5px;
   margin-right: 0;
   vertical-align: middle;
+  flex: none;
 }
 .nf-link-card-title {
   flex: 1 1 auto;
@@ -1309,7 +1348,8 @@ html[data-theme="dark"] .nf-source-status {
     gap: var(--s2);
   }
   .nf-link-card-thumb {
-    width: 48px;
-    min-height: 48px;
+    width: 72px;
+    height: 54px;
+    min-height: 0;
   }
 }

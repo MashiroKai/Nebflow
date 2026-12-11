@@ -47,6 +47,10 @@ const INTERNAL_DOC_CONTENT = [
 const BOT_MD = [
   '刚看了这篇 https://xiaohu.ai/article/chatgpt-intelligent-ui ，拆解得很细，核心是模型用 DIL 描述界面，编译器和客户端把它运行起来。',
   '',
+  '官网是 https://mystand.space。然后是独立成段的链接',
+  '',
+  '参考仓库 https://github.com 与超长域名 https://very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk/docs/reference 。',
+  '',
   'https://xiaohu.ai/article/chatgpt-intelligent-ui',
   '',
   '失效链接测试：',
@@ -103,6 +107,35 @@ const UNFURL_MAP = {
     status: 'ok',
     title: 'Xiaohu Search',
     description: 'Search results',
+    favicon: '/__e2e_fav.png',
+    fetchedAt: Date.now(),
+  },
+  'https://mystand.space': {
+    url: 'https://mystand.space',
+    finalUrl: 'https://mystand.space',
+    domain: 'mystand.space',
+    status: 'ok',
+    title: 'STAND — Be You, Be More',
+    description: 'Stand workspace',
+    favicon: '/__e2e_fav.png',
+    fetchedAt: Date.now(),
+  },
+  'https://github.com': {
+    url: 'https://github.com',
+    finalUrl: 'https://github.com',
+    domain: 'github.com',
+    status: 'ok',
+    title: 'GitHub · Change is constant',
+    description: 'GitHub developer platform',
+    favicon: '/__e2e_fav.png',
+    fetchedAt: Date.now(),
+  },
+  'https://very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk/docs/reference': {
+    url: 'https://very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk/docs/reference',
+    finalUrl: 'https://very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk/docs/reference',
+    domain: 'very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk',
+    status: 'ok',
+    title: 'Enterprise Reference Docs',
     favicon: '/__e2e_fav.png',
     fetchedAt: Date.now(),
   },
@@ -235,10 +268,19 @@ async function setupContext(browser, { width, height, theme }) {
     ws.onMessage((raw) => {
       let m;
       try { m = JSON.parse(raw); } catch { return; }
+      if (m.type === 'ping') {
+        ws.send(JSON.stringify({ type: 'pong' }));
+        return;
+      }
+      if (m.type === 'listAgents') {
+        ws.send(JSON.stringify({ type: 'agentList', agents: [{ name: 'Nebula', displayName: 'Nebula' }] }));
+        return;
+      }
       if (m.type === 'getHistory') {
         ws.send(JSON.stringify({
           type: 'historyPage',
           sessionId: m.sessionId,
+          ...(m.requestId ? { requestId: m.requestId } : {}),
           hasMore: false,
           offset: 0,
           total: 2,
@@ -260,12 +302,12 @@ async function setupContext(browser, { width, height, theme }) {
         }));
       }
     });
-    ws.send(JSON.stringify({ type: 'configData', configured: true, onboarding: 'done', models: [], defaults: {} }));
+    ws.send(JSON.stringify({ type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {} }));
     ws.send(JSON.stringify({
       type: 'sessionList',
       sessions: [
-        { id: 's-bot', agentName: 'Nebula', title: 'Bot 会话 · Link Layer', sessionKind: 'bot', updatedAt: Date.now() },
-        { id: 's-temp', agentName: 'Temp', title: '临时会话 · Link Layer', sessionKind: 'temp', temporary: true, updatedAt: Date.now() - 5000 },
+        { id: 's-bot', name: 'Bot 会话 · Link Layer', agentName: 'Nebula', title: 'Bot 会话 · Link Layer', sessionKind: 'bot', updatedAt: Date.now() },
+        { id: 's-temp', name: '临时会话 · Link Layer', agentName: 'Temp', title: '临时会话 · Link Layer', sessionKind: 'temp', temporary: true, updatedAt: Date.now() - 5000 },
       ],
       activeId: 's-bot',
       folders: [],
@@ -312,12 +354,51 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
 
     // 1. Bot session: Scene A (chip + LinkCard + pending_verify), Scene B (sources), Scene C (internal chip)
     const chat = page.locator('#chat');
-    await expect(chat.locator('.nf-link-chip')).toBeVisible({ timeout: 10000 });
-    await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
-    const favImg = chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img');
+    await expect(chat.locator('.nf-link-chip').first()).toBeVisible({ timeout: 10000 });
+    await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]').first()).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    const favImg = chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img').first();
     await expect(favImg).toBeVisible({ timeout: 10000 });
     await expect(favImg).toHaveAttribute('src', /\/api\/link\/img\?u=/);
     await expect(chat.locator('.nf-link-card')).toHaveCount(2);
+
+    // Alignment batch checks in live Bot chat:
+    // (1) Bare URL + full-width period + CJK sentence does NOT swallow CJK into IDNA
+    const mystandChip = chat.locator('.nf-link-chip[data-link-domain="mystand.space"]');
+    await expect(mystandChip).toHaveCount(1);
+    await expect(mystandChip).toHaveAttribute('data-link-url', 'https://mystand.space');
+    await expect(mystandChip).not.toContainText('xn--');
+    await expect(chat.locator('.nf-link-chip[data-link-domain*="xn--"]')).toHaveCount(0);
+    await expect(chat).toContainText('。然后是独立成段的链接');
+
+    // (2) github.com chip hydrated ok
+    await expect(chat.locator('.nf-link-chip[data-link-domain="github.com"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+
+    // (3) Long-domain .nf-link-chip single-line ellipsis + icon flex:none
+    const longChip = chat.locator('.nf-link-chip[data-link-domain="very-long-subdomain-for-chip-overflow-check.example-enterprise-platform-cdn.co.uk"]');
+    await expect(longChip).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    const longChipGeom = await longChip.evaluate((el) => {
+      const text = el.querySelector('.nf-link-chip-text');
+      const fav = el.querySelector('.nf-link-chip-fav');
+      const cs = text ? getComputedStyle(text) : null;
+      const favCs = fav ? getComputedStyle(fav) : null;
+      const rect = el.getBoundingClientRect();
+      return {
+        height: rect.height,
+        whiteSpace: cs?.whiteSpace,
+        overflow: cs?.overflow,
+        textOverflow: cs?.textOverflow,
+        minWidth: cs?.minWidth,
+        favFlex: favCs ? `${favCs.flexGrow} ${favCs.flexShrink} ${favCs.flexBasis}` : '',
+        favWidth: fav?.getBoundingClientRect().width || 0,
+      };
+    });
+    expect(longChipGeom.height).toBeLessThanOrEqual(30);
+    expect(longChipGeom.whiteSpace).toBe('nowrap');
+    expect(longChipGeom.overflow).toBe('hidden');
+    expect(longChipGeom.textOverflow).toBe('ellipsis');
+    expect(longChipGeom.minWidth).toBe('0px');
+    expect(longChipGeom.favFlex).toBe('0 0 auto');
+    expect(longChipGeom.favWidth).toBeGreaterThanOrEqual(14);
 
     const okCard = chat.locator('.nf-link-card[data-link-domain="xiaohu.ai"]');
     await expect(okCard).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
@@ -326,6 +407,40 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
     const thumbImg = okCard.locator('.nf-link-card-thumb img');
     await expect(thumbImg).toBeVisible({ timeout: 10000 });
     await expect(thumbImg).toHaveAttribute('src', /\/api\/link\/img\?u=/);
+
+    // (4) LinkCard head has NO favicon; meta row has 14px aligned favicon; thumb is 4:3 with object-fit: cover
+    await expect(okCard.locator('.nf-link-card-head .nf-link-card-fav')).toHaveCount(0);
+    const metaFav = okCard.locator('.nf-link-card-meta .nf-link-card-fav');
+    await expect(metaFav).toHaveCount(1);
+    const cardGeom = await okCard.evaluate((card) => {
+      const fav = card.querySelector('.nf-link-card-meta .nf-link-card-fav');
+      const dom = card.querySelector('.nf-link-card-meta .nf-link-card-domain');
+      const thumb = card.querySelector('.nf-link-card-thumb');
+      const img = card.querySelector('.nf-link-card-thumb img');
+      const favRect = fav?.getBoundingClientRect();
+      const domRect = dom?.getBoundingClientRect();
+      const thumbRect = thumb?.getBoundingClientRect();
+      const imgRect = img?.getBoundingClientRect();
+      const imgCs = img ? getComputedStyle(img) : null;
+      return {
+        favW: favRect?.width || 0,
+        favH: favRect?.height || 0,
+        favCenterY: favRect ? favRect.top + favRect.height / 2 : 0,
+        domCenterY: domRect ? domRect.top + domRect.height / 2 : 0,
+        thumbW: thumbRect?.width || 0,
+        thumbH: thumbRect?.height || 0,
+        imgW: imgRect?.width || 0,
+        imgH: imgRect?.height || 0,
+        objectFit: imgCs?.objectFit || '',
+      };
+    });
+    expect(Math.round(cardGeom.favW)).toBe(14);
+    expect(Math.round(cardGeom.favH)).toBe(14);
+    expect(Math.abs(cardGeom.favCenterY - cardGeom.domCenterY)).toBeLessThanOrEqual(3);
+    expect(Math.abs(cardGeom.thumbW / cardGeom.thumbH - 4 / 3)).toBeLessThan(0.05);
+    expect(Math.abs(cardGeom.imgW - cardGeom.thumbW)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cardGeom.imgH - cardGeom.thumbH)).toBeLessThanOrEqual(1);
+    expect(cardGeom.objectFit).toBe('cover');
 
     const pendingCard = chat.locator('.nf-link-card[data-link-domain="broken.example.test"]');
     await expect(pendingCard).toHaveAttribute('data-link-state', 'pending_verify', { timeout: 10000 });

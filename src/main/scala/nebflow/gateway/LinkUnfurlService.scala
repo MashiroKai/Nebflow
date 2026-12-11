@@ -41,6 +41,10 @@ object LinkUnfurlService:
   val TotalDeadlineMs: Long = 10000L
   val PositiveCacheTtlMs: Long = 15L * 60 * 1000
   val NegativeCacheTtlMs: Long = 2L * 60 * 1000
+  val TransientNegativeCacheTtlMs: Long = 30L * 1000
+
+  val TransientFailureReasons: Set[String] =
+    Set("timeout", "fetch-failed", "http-429", "http-502", "http-503", "http-504")
   val MaxCacheEntries: Int = 1024
 
   final case class UnfurlResult(
@@ -91,10 +95,13 @@ object LinkUnfurlService:
 
     def clearCache(): Unit = cache.clear()
 
-    def unfurl(rawUrl: String): IO[UnfurlResult] =
+    def unfurl(rawUrl: String): IO[UnfurlResult] = unfurl(rawUrl, refresh = false)
+
+    def unfurl(rawUrl: String, refresh: Boolean): IO[UnfurlResult] =
       val normalized = Option(rawUrl).getOrElse("").trim
       val ts = now()
-      Option(cache.get(normalized)) match
+      val cachedOpt = if refresh then None else Option(cache.get(normalized))
+      cachedOpt match
         case Some(entry) if entry.expiresAt > ts =>
           IO.pure(entry.result)
         case _ =>
@@ -128,7 +135,10 @@ object LinkUnfurlService:
           if e.getValue.expiresAt <= t || removed < 32 then
             it.remove()
             removed += 1
-      val ttl = if res.status == StatusOk then PositiveCacheTtlMs else NegativeCacheTtlMs
+      val ttl =
+        if res.status == StatusOk then PositiveCacheTtlMs
+        else if res.reason.exists(TransientFailureReasons.contains) then TransientNegativeCacheTtlMs
+        else NegativeCacheTtlMs
       cache.put(key, CacheEntry(res, now() + ttl))
 
     private def fetchAndParse(rawUrl: String): IO[UnfurlResult] =
@@ -150,7 +160,7 @@ object LinkUnfurlService:
                 val reason = if refusal.reason.startsWith("url-") then s"ssrf-${refusal.reason}" else refusal.reason
                 IO.pure(pendingResult(rawUrl, reason, now()))
               case Right((judged, host, addrs)) =>
-                IO.blocking(fetchOnce(judged, host, addrs.head, deadline)).attempt.flatMap {
+                IO.blocking(fetchWithAddressFallback(judged, host, addrs.take(3), deadline)).attempt.flatMap {
                   case Left(err) =>
                     val reason = err match
                       case _: SocketTimeoutException => "timeout"
@@ -262,6 +272,26 @@ object LinkUnfurlService:
         try socket.close()
         catch case _: Throwable => ()
 
+    private def fetchWithAddressFallback(
+      uri: URI,
+      host: String,
+      addrs: List[InetAddress],
+      deadline: Long
+    ): Hop =
+      val candidates = if addrs.size == 1 then addrs ++ addrs else addrs
+      var lastErr: Throwable = null
+      val it = candidates.iterator
+      while it.hasNext do
+        val addr = it.next()
+        if lastErr == null || deadline - now() > 1500L then
+          try return fetchOnce(uri, host, addr, deadline)
+          catch
+            case e: Throwable =>
+              lastErr = e
+              if !it.hasNext then throw e
+        else throw lastErr
+      throw (if lastErr != null then lastErr else new RuntimeException("no resolved address"))
+
     private def fetchOnce(
       uri: URI,
       host: String,
@@ -301,6 +331,8 @@ object LinkUnfurlService:
   val defaultInstance: Instance = new Instance()
 
   def unfurl(rawUrl: String): IO[UnfurlResult] = defaultInstance.unfurl(rawUrl)
+
+  def unfurl(rawUrl: String, refresh: Boolean): IO[UnfurlResult] = defaultInstance.unfurl(rawUrl, refresh)
 
   private def pendingResult(rawUrl: String, reason: String, ts: Long): UnfurlResult =
     UnfurlResult(
@@ -570,12 +602,13 @@ object LinkUnfurlService:
     val query = Option(uri.getRawQuery).map(q => if q.isEmpty then "" else "?" + q).getOrElse("")
     val hostLiteral = if host.contains(":") then s"[$host]" else host
     val hostHeader = if port == defaultPort then hostLiteral else s"$hostLiteral:$port"
-    val agent = s"${nebflow.shared.Branding.lowerName}-link-unfurl"
+    val agent = s"Mozilla/5.0 (compatible; ${nebflow.shared.Branding.lowerName.capitalize}LinkUnfurl/1.0)"
     val text =
       s"GET $path$query HTTP/1.1\r\n" +
         s"Host: $hostHeader\r\n" +
         s"User-Agent: $agent\r\n" +
         "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8\r\n" +
+        "Accept-Language: en-US,en;q=0.9,zh-CN;q=0.8\r\n" +
         "Accept-Encoding: identity\r\n" +
         "Connection: close\r\n\r\n"
     text.getBytes(StandardCharsets.ISO_8859_1)

@@ -16,9 +16,10 @@ const FILE_ICON_SVG =
 
 const RE_CODE_SPLIT = /(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
 
-// Bare HTTP(S) URLs left as plain text by marked.parse (host must contain a dot; stop before CJK text)
-const RE_BARE_URL = /https?:\/\/[^\s<>"'`./\u4e00-\u9fff]+\.[^\s<>"'`./\u4e00-\u9fff][^\s<>"'`\u4e00-\u9fff]*/g;
+// Bare HTTP(S) URLs left as plain text by marked.parse (host must contain a dot; stop before CJK text or full-width punctuation)
+const RE_BARE_URL = /https?:\/\/[^\s<>"'`./\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]+\.[^\s<>"'`./\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef][^\s<>"'`\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]*/g;
 const RE_BARE_URL_TRAIL = /(?:[.,;:!?'"\)\]}）］｝】。，；：！？、》」』”’]+|&(?:quot|#39|apos|rdquo|rsquo);)+$/;
+const RE_URL_CJK_STOP = /[\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/;
 
 // Internal path patterns (Windows & POSIX/.stand/cards/openspec/docs)
 const RE_INTERNAL_PATH =
@@ -74,6 +75,17 @@ function isUrlLikeLabel(label, rawUrl) {
   if (cleanLabel === rawUrl) return true;
   if (/^https?:\/\//i.test(cleanLabel)) return true;
   return false;
+}
+
+function splitAutolinkCjkSuffix(rawUrl, label) {
+  if (!isUrlLikeLabel(label, rawUrl)) return { url: rawUrl, trail: '' };
+  const source = /^https?:\/\//i.test(label) ? label : rawUrl;
+  const idx = source.search(RE_URL_CJK_STOP);
+  if (idx <= 0) return { url: rawUrl, trail: '' };
+  const prefix = source.slice(0, idx);
+  const cleanUrl = prefix.replace(RE_BARE_URL_TRAIL, '');
+  const trail = source.slice(cleanUrl.length);
+  return { url: cleanUrl, trail };
 }
 
 function favLetterForDomain(domain) {
@@ -166,11 +178,25 @@ function transformSegment(seg, opts, clusterStore) {
 
   // 2. Standalone LinkCard (Scene A)
   const cardStore = [];
+  const chipStore = [];
+  function chipStoreFallback(chipHtml, trailHtml) {
+    const idx = chipStore.length;
+    chipStore.push(chipHtml + (trailHtml || ''));
+    return `NF_LINK_CHIP_${idx}_END`;
+  }
   out = out.replace(RE_STANDALONE_LINK_P, (full, attrs, rawHref, innerHtml) => {
-    const url = unescHtml(rawHref);
+    const rawUrl = unescHtml(rawHref);
+    const label = stripTags(innerHtml);
+    const split = splitAutolinkCjkSuffix(rawUrl, label);
+    const url = split.url;
     const domain = extractDomain(url);
     if (!domain) return full;
-    const label = stripTags(innerHtml);
+    if (split.trail) {
+      const chip = buildChipHtml(url, '');
+      if (!chip) return full;
+      const idx = chipStoreFallback(chip, `${esc(split.trail)}`);
+      return `<p>${idx}</p>`;
+    }
     const initialTitle = !isUrlLikeLabel(label, url) ? label : domain;
     const letter = favLetterForDomain(domain);
     const urlEsc = esc(url);
@@ -181,12 +207,12 @@ function transformSegment(seg, opts, clusterStore) {
         `<div class="nf-link-card-thumb nf-hidden"></div>` +
         `<div class="nf-link-card-body">` +
           `<div class="nf-link-card-head">` +
-            `<span class="nf-link-card-fav" aria-hidden="true"><span class="nf-link-fav-letter">${esc(letter)}</span></span>` +
             `<span class="nf-link-card-title">${esc(initialTitle)}</span>` +
             `<span class="nf-link-card-badge nf-hidden">待验证</span>` +
           `</div>` +
           `<div class="nf-link-card-desc nf-hidden"></div>` +
           `<div class="nf-link-card-meta">` +
+            `<span class="nf-link-card-fav" aria-hidden="true"><span class="nf-link-fav-letter">${esc(letter)}</span></span>` +
             `<span class="nf-link-card-domain">${domainEsc}</span>` +
             `<span class="nf-link-card-url nf-hidden">${urlEsc}</span>` +
           `</div>` +
@@ -198,16 +224,15 @@ function transformSegment(seg, opts, clusterStore) {
   });
 
   // 3. Inline URL chips (Scene A)
-  const chipStore = [];
   out = out.replace(RE_INLINE_LINK_A, (full, attrs, rawHref, innerHtml) => {
-    const url = unescHtml(rawHref);
+    const rawUrl = unescHtml(rawHref);
     const label = stripTags(innerHtml);
-    const customTitle = !isUrlLikeLabel(label, url) ? label : '';
+    const split = splitAutolinkCjkSuffix(rawUrl, label);
+    const url = split.url;
+    const customTitle = !isUrlLikeLabel(label, rawUrl) ? label : '';
     const html = buildChipHtml(url, customTitle);
     if (!html) return full;
-    const idx = chipStore.length;
-    chipStore.push(html);
-    return `NF_LINK_CHIP_${idx}_END`;
+    return chipStoreFallback(html, split.trail ? esc(split.trail) : '');
   });
 
   // 4. Text-node-only transforms (outside HTML tags): cite superscripts [1][2], bare URL chips & internal path chips
@@ -294,13 +319,20 @@ export function transformLinksAndPaths(html, opts) {
 
 // ── Async OG Unfurl Hydration ────────────────────────────────────────────
 
-/** @type {Map<string, any>} */
+/** @type {Map<string, { data: any, expiresAt: number }>} */
 const unfurlCache = new Map();
 /** @type {Map<string, Promise<any>>} */
 const inFlightUnfurl = new Map();
 
+const UNFURL_POS_TTL_MS = 15 * 60 * 1000;
+const UNFURL_NEG_TRANSIENT_TTL_MS = 30 * 1000;
+const UNFURL_NEG_TTL_MS = 2 * 60 * 1000;
+const TRANSIENT_REASONS = new Set(['timeout', 'network-error', 'fetch-failed', 'http-429', 'http-502', 'http-503', 'http-504']);
+
 function fetchUnfurl(url) {
-  if (unfurlCache.has(url)) return Promise.resolve(unfurlCache.get(url));
+  const cached = unfurlCache.get(url);
+  if (cached && Date.now() < cached.expiresAt) return Promise.resolve(cached.data);
+  if (cached) unfurlCache.delete(url);
   if (inFlightUnfurl.has(url)) return inFlightUnfurl.get(url);
 
   const p = fetch('/api/link/unfurl?url=' + encodeURIComponent(url), {
@@ -311,7 +343,10 @@ function fetchUnfurl(url) {
     .catch(() => ({ url, status: 'pending_verify', reason: 'network-error' }))
     .then((data) => {
       const normalized = data && typeof data === 'object' ? data : { url, status: 'pending_verify' };
-      unfurlCache.set(url, normalized);
+      const ttl = normalized.status === 'ok'
+        ? UNFURL_POS_TTL_MS
+        : (TRANSIENT_REASONS.has(normalized.reason) ? UNFURL_NEG_TRANSIENT_TTL_MS : UNFURL_NEG_TTL_MS);
+      unfurlCache.set(url, { data: normalized, expiresAt: Date.now() + ttl });
       inFlightUnfurl.delete(url);
       return normalized;
     });
