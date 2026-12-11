@@ -436,7 +436,7 @@ async function handleColorPick(color) {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已高亮', 'success');
+      showToast('已添加荧光高亮', 'success');
     }
   } catch {
     showToast('保存失败', 'error');
@@ -705,8 +705,11 @@ function ensureFabMounted() {
 
 let readerPanelOpen = false;
 
-function isMobilePageOk() {
+function isMobilePageOk(e) {
   if (!document.body.classList.contains('mobile-layer')) return true;
+  if (e?.type === 'nf:mobile-nav' && e.detail && 'top' in e.detail) {
+    return e.detail.top === 'canvas';
+  }
   const nav = /** @type {any} */ (window).__nfMobileNav;
   return !!(nav && nav.top === 'canvas');
 }
@@ -720,16 +723,19 @@ function isNoteableEntry(entry, pane) {
 }
 
 function unmountFab() {
-  if (notesFabBtn) notesFabBtn.hidden = true;
+  if (notesFabBtn) {
+    notesFabBtn.hidden = true;
+    notesFabBtn.remove();
+  }
   setCanvasBrExtraFab(null);
   syncBrFabGroup();
   if (popoverEl) popoverEl.hidden = true;
 }
 
-async function syncActiveDocument() {
+async function syncActiveDocument(e) {
   const entry = activeCanvasEntry();
   const { docPath, pane } = getActiveDocInfo();
-  if (!isNoteableEntry(entry, pane) || readerPanelOpen || !isMobilePageOk()) {
+  if (!isNoteableEntry(entry, pane) || readerPanelOpen || !isMobilePageOk(e)) {
     currentDocPath = '';
     currentPane = null;
     updateFabBadge(0);
@@ -840,11 +846,11 @@ export function initCanvasNotes() {
   });
 
   // Re-hydrate on tab switch/close, mobile nav, reader panel toggle, PDF page render/zoom, Markdown render, HTML iframe ready
-  const onTabOrViewChange = () => {
+  const onTabOrViewChange = (e) => {
     hideToolbar();
     hideComposer();
     if (popoverEl) popoverEl.hidden = true;
-    syncActiveDocument();
+    syncActiveDocument(e);
   };
   document.addEventListener('canvas-tab-switched', onTabOrViewChange);
   document.addEventListener('canvas-tab-closed', onTabOrViewChange);
@@ -853,11 +859,6 @@ export function initCanvasNotes() {
     const d = (/** @type {CustomEvent<{open?: boolean}>} */ (e)).detail;
     readerPanelOpen = !!(d && d.open);
     syncActiveDocument();
-  });
-  document.addEventListener('nf:mobile-nav', (e) => {
-    if (e.detail?.top === 'canvas') {
-      ensureFabMounted();
-    }
   });
   document.addEventListener('nf-pdf-textlayer-rendered', (e) => {
     const pane = e.detail?.pane;
