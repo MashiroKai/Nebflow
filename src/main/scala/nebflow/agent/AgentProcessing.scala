@@ -102,6 +102,11 @@ private[agent] object AgentProcessing:
                 val idx = modelRef.indexOf('/')
                 val (provider, model) =
                   if idx > 0 then (modelRef.take(idx), modelRef.drop(idx + 1)) else ("unknown", modelRef)
+                val isBotSession = state.sessionId.exists(id => id.startsWith("bot-sess-") || id.startsWith("bot:"))
+                val usageClass =
+                  if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
+                  else if isBotSession then Some("bot")
+                  else Some(nebflow.core.ModelRoles.MainWire)
                 resources.usageRecordStore
                   .record(
                     nebflow.core.LlmUsageRecord(
@@ -114,7 +119,9 @@ private[agent] object AgentProcessing:
                       outputTokens = u.outputTokens,
                       cacheReadTokens = u.cacheReadTokens.getOrElse(0),
                       cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
-                      requestId = result.requestId
+                      requestId = result.requestId,
+                      usageClass = usageClass,
+                      siteId = Some(nebflow.llm.kernel.KernelCallSites.MainAgent.id)
                     )
                   )
                   .handleErrorWith(e =>

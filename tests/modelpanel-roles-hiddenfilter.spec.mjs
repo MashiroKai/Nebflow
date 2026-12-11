@@ -1,4 +1,4 @@
-// 模型配置五类角色枚举与本地化键的静态回归。
+// 模型配置收敛后的会话角色枚举与本地化键的静态回归。
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, '..', 'src', 'main', 'resources', 'web');
 
-test('模型配置枚举四类会话角色并从主角色派生 follower', async () => {
+test('模型配置枚举两类会话角色（主会话 + 子智能体）并从主角色派生 follower', async () => {
   const src = readFileSync(join(WEB, 'js', 'modelPanel.js'), 'utf8');
-  expect(src).toContain("const ALL_ROLES = ['Nebula', 'kernel', 'node', 'subagent'];");
+  expect(src).toContain("const ALL_ROLES = ['Nebula', 'subagent'];");
   expect(src).toContain('const ROLES = ALL_ROLES.filter((r) => !PANEL_HIDDEN_ROLES.includes(r));');
   expect(src).toContain("const FOLLOWER_ROLES = ROLES.filter((r) => r !== 'Nebula');");
 });

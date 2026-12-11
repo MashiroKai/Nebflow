@@ -316,17 +316,24 @@ object LlmKernel:
     val storeRow = usage match
       case None => IO.unit
       case Some(u) =>
+        val isAuxSite = call.site != KernelCallSites.MainAgent
+        val usageClassOpt =
+          if isAuxSite || call.source == CandidateSource.SmallLlmModel then Some(nebflow.core.ModelRoles.SmallLlmWire)
+          else None
+        val siteIdOpt = if isAuxSite then Some(call.site.id) else None
         UsageSink.emit(
           LlmUsageRecord(
             timestamp = System.currentTimeMillis(),
             provider = providerId,
             model = model,
-            agent = sessionId,
+            agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId),
             sessionId = call.sessionId.orElse(Some(call.purpose)),
             inputTokens = u.inputTokens,
             outputTokens = u.outputTokens,
             cacheReadTokens = u.cacheReadTokens.getOrElse(0),
-            cacheWriteTokens = u.cacheWriteTokens.getOrElse(0)
+            cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
+            usageClass = usageClassOpt,
+            siteId = siteIdOpt
           )
         )
     accounts *> storeRow

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WEB = join(ROOT, 'src', 'main', 'resources', 'web');
-const EVIDENCE_DIR = join(ROOT, '..', '..', 'tmp', 'task-4603-cb5caf47', 'evidence');
+const EVIDENCE_DIR = join(ROOT, '..', '..', 'tmp', 'task-4612-482e9380', 'evidence');
 mkdirSync(EVIDENCE_DIR, { recursive: true });
 
 const MIME = {
@@ -53,6 +53,27 @@ function agentBuckets() {
       cacheWriteTokens: 0,
       costEquivalent: 30_000,
     },
+    // 辅助小模型站点（kernel 侧 delegate-card:* / delegate-judge）：桶键落在
+    // delegate- 前缀族里，若显示名表缺项就会回落「子智能体」——本 spec 钉死它们
+    // 各自有专属标签（委派摘要 / 委派评审），绝不回落 subagent 或裸键。
+    {
+      key: 'delegate-card-digest',
+      count: 8,
+      inputTokens: 120_000,
+      outputTokens: 12_000,
+      cacheReadTokens: 60_000,
+      cacheWriteTokens: 4_000,
+      costEquivalent: 36_000,
+    },
+    {
+      key: 'delegate-judge',
+      count: 6,
+      inputTokens: 90_000,
+      outputTokens: 9_000,
+      cacheReadTokens: 45_000,
+      cacheWriteTokens: 3_000,
+      costEquivalent: 27_000,
+    },
   ];
 }
 
@@ -75,7 +96,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            totalInput: 3_130_000,
+            totalInput: 3_340_000,
             totalOutput: 563_000,
             totalCacheRead: 2_450_000,
             totalCacheWrite: 175_000,
@@ -90,7 +111,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            totalInput: 3_130_000,
+            totalInput: 3_340_000,
             totalOutput: 563_000,
             totalCacheRead: 2_450_000,
             totalCacheWrite: 175_000,
@@ -100,7 +121,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
               {
                 key: todayKey,
                 count: 92,
-                inputTokens: 3_130_000,
+                inputTokens: 3_340_000,
                 outputTokens: 563_000,
                 cacheReadTokens: 2_450_000,
                 cacheWriteTokens: 175_000,
@@ -114,7 +135,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            totalInput: 3_130_000,
+            totalInput: 3_340_000,
             totalOutput: 563_000,
             totalCacheRead: 2_450_000,
             totalCacheWrite: 175_000,
@@ -124,7 +145,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
               {
                 key: `${todayKey}T12`,
                 count: 92,
-                inputTokens: 3_130_000,
+                inputTokens: 3_340_000,
                 outputTokens: 563_000,
                 cacheReadTokens: 2_450_000,
                 cacheWriteTokens: 175_000,
@@ -138,7 +159,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            totalInput: 3_130_000,
+            totalInput: 3_340_000,
             totalOutput: 563_000,
             totalCacheRead: 2_450_000,
             totalCacheWrite: 175_000,
@@ -148,7 +169,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
               {
                 key: 'gemini-4-hydrogen',
                 count: 92,
-                inputTokens: 3_130_000,
+                inputTokens: 3_340_000,
                 outputTokens: 563_000,
                 cacheReadTokens: 2_450_000,
                 cacheWriteTokens: 175_000,
@@ -162,7 +183,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          totalInput: 3_130_000,
+          totalInput: 3_340_000,
           totalOutput: 563_000,
           totalCacheRead: 2_450_000,
           totalCacheWrite: 175_000,
@@ -235,6 +256,8 @@ for (const theme of ['dark', 'light']) {
       { value: 'Nebula', text: '主会话（Nebula）' },
       { value: 'bot:bot-alpha', text: 'Bot（StandBot）' },
       { value: 'session-auto-title', text: '会话自动标题' },
+      { value: 'delegate-card-digest', text: '委派摘要' },
+      { value: 'delegate-judge', text: '委派评审' },
     ]);
 
     // Click today cell in heatmap to open curve + drilldown
@@ -269,5 +292,7 @@ test('usage panel displays 3-class agent labels in English (en)', async ({ page 
     { value: 'Nebula', text: 'Main (Nebula)' },
     { value: 'bot:bot-alpha', text: 'Bot (StandBot)' },
     { value: 'session-auto-title', text: 'Auto title' },
+    { value: 'delegate-card-digest', text: 'Delegate digest' },
+    { value: 'delegate-judge', text: 'Delegate judge' },
   ]);
 });

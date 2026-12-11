@@ -410,4 +410,108 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(byAgent, s.aggregateFull(Some("agent"), None, None).unsafeRunSync())
   }
 
+  // ── three-class usage convergence (2026-12-11): auxiliary small-LLM call sites ──
+  //
+  // The auxiliary kernel legs (`delegate-card-digest` / `delegate-judge` /
+  // `cold-pre-compact` / `session-auto-title` / `plugin-alloc` / `loop-judge` /
+  // `rule-judge` / `selection-explain` / `health-check`) are small-llm calls, NOT
+  // subagents — even when their attribution token starts with `delegate-`. The
+  // auxiliary-site rules must run before `delegate-` → subagent, on both the
+  // historical (no usageClass/siteId) and the explicit (usageClass/siteId) row
+  // shape, and the cached (aggregate) and full-recompute paths must agree.
+  test(
+    "auxiliary small-LLM sites (delegate-card:*, delegate-judge, cold-pre-compact, etc.) never classify as subagent"
+  ) {
+    // The cache schema version is part of the contract: a canonical-agent change
+    // invalidates every persisted cell table, so rows written under v2 would keep
+    // the old (subagent-folded) keys.
+    assertEquals(UsageAggCache.SchemaVersion, 3)
+
+    val dir = os.temp.dir()
+    val s = store(dir)
+
+    // (1) Historical rows — no usageClass/siteId, so only the agent/session token is
+    // available. Each auxiliary site must resolve to its OWN id, never "subagent".
+    val historical: List[(String, String)] = List(
+      "delegate-card:xyz" -> "delegate-card-digest",
+      "delegate-judge" -> "delegate-judge",
+      "session-auto-title" -> "session-auto-title",
+      "plugin-alloc" -> "plugin-alloc",
+      "loop-judge" -> "loop-judge",
+      "rule-judge" -> "rule-judge",
+      "selection-explain" -> "selection-explain",
+      "health-check" -> "health-check"
+    )
+    historical.foreach { case (agent, expected) =>
+      assertEquals(UsageAggCache.canonicalAgent(agent, Some(agent)), expected, s"historical '$agent'")
+      assertNotEquals(
+        UsageAggCache.canonicalAgent(agent, Some(agent)),
+        ModelRoles.SubagentWire,
+        s"historical '$agent' must not fold into subagent"
+      )
+    }
+    historical.zipWithIndex.foreach { case ((agent, _), i) =>
+      s.record(record(1000L + i * 1000L, agent = agent, sessionId = Some(agent), input = 10, cacheRead = 0))
+        .unsafeRunSync()
+    }
+
+    // (2) Explicit rows — usageClass = small-llm + siteId. The session id is a
+    // delegate-* id (or a delegate-card:* pseudo id) and must NOT win over the site.
+    val preCompact = LlmUsageRecord(
+      timestamp = 90_000L,
+      provider = "deepseek",
+      model = "deepseek-v4-flash",
+      agent = "nebflow",
+      sessionId = Some("delegate-nebflow-1234"),
+      inputTokens = 20,
+      outputTokens = 2,
+      cacheReadTokens = 0,
+      cacheWriteTokens = 0,
+      usageClass = Some(ModelRoles.SmallLlmWire),
+      siteId = Some("cold-pre-compact")
+    )
+    assertEquals(UsageAggCache.canonicalAgent(preCompact), "cold-pre-compact")
+    assertNotEquals(UsageAggCache.canonicalAgent(preCompact), ModelRoles.SubagentWire)
+    s.record(preCompact).unsafeRunSync()
+
+    val digest = LlmUsageRecord(
+      timestamp = 91_000L,
+      provider = "deepseek",
+      model = "deepseek-v4-flash",
+      agent = "delegate-card-digest",
+      sessionId = Some("delegate-card:999"),
+      inputTokens = 30,
+      outputTokens = 3,
+      cacheReadTokens = 0,
+      cacheWriteTokens = 0,
+      usageClass = Some(ModelRoles.SmallLlmWire),
+      siteId = Some("delegate-card-digest")
+    )
+    assertEquals(UsageAggCache.canonicalAgent(digest), "delegate-card-digest")
+    assertNotEquals(UsageAggCache.canonicalAgent(digest), ModelRoles.SubagentWire)
+    s.record(digest).unsafeRunSync()
+
+    // (3) End to end: the bucket table carries exactly the auxiliary site ids.
+    val expectedKeys = (historical.map(_._2) :+ "cold-pre-compact").distinct.sorted
+    val byAgent = s.aggregate(Some("agent"), None, None).unsafeRunSync()
+    assertEquals(byAgent.buckets.map(_.key).sorted, expectedKeys, "auxiliary sites keep their own buckets")
+    assert(!byAgent.buckets.exists(_.key == ModelRoles.SubagentWire), s"no subagent bucket: ${byAgent.buckets}")
+    val inputsByKey = byAgent.buckets.map(b => b.key -> b.inputTokens).toMap
+    val countsByKey = byAgent.buckets.map(b => b.key -> b.count).toMap
+    assertEquals(countsByKey("delegate-card-digest"), 2)
+    assertEquals(inputsByKey("delegate-card-digest"), 40L)
+    assertEquals(byAgent.count, historical.size + 2)
+    assertEquals(byAgent.totalInput, historical.size * 10L + 20L + 30L)
+    assertEquals(inputsByKey("cold-pre-compact"), 20L)
+
+    // The agent filter uses the same canonicalization: the small-llm rows are
+    // reachable under their site id and empty under "subagent".
+    assertEquals(s.aggregate(None, None, None, agent = Some("cold-pre-compact")).unsafeRunSync().count, 1)
+    assertEquals(s.aggregate(None, None, None, agent = Some("delegate-card-digest")).unsafeRunSync().count, 2)
+    assertEquals(s.aggregate(None, None, None, agent = Some(ModelRoles.SubagentWire)).unsafeRunSync().count, 0)
+
+    // (4) Cache path and full recompute must agree.
+    assertEquals(byAgent, s.aggregateFull(Some("agent"), None, None).unsafeRunSync())
+  }
+
 end UsageRecordStoreSpec

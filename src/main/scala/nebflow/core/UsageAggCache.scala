@@ -107,12 +107,18 @@ object UsageAggCacheFile:
  */
 object UsageAggCache:
 
-  val SchemaVersion: Int = 2
+  val SchemaVersion: Int = 3
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
   val Dims: Set[String] = Set("provider", "model", "agent", "hour", "day")
 
   private val UuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$".r
+
+  private val AuxiliarySiteIds: Set[String] =
+    nebflow.llm.kernel.KernelCallSites.all
+      .filter(_ != nebflow.llm.kernel.KernelCallSites.MainAgent)
+      .map(_.id.toLowerCase)
+      .toSet
 
   private val SubagentLegacyAgents: Set[String] = Set(
     "nebflow",
@@ -124,6 +130,16 @@ object UsageAggCache:
     "subagent",
     "executor"
   )
+
+  private def classifyAuxiliarySite(raw: String): Option[String] =
+    val s = raw.trim
+    if s.isEmpty then None
+    else
+      val lower = s.toLowerCase
+      if AuxiliarySiteIds.contains(lower) then Some(lower)
+      else if lower.startsWith("delegate-card:") then
+        Some(nebflow.llm.kernel.KernelCallSites.DelegateCardDigest.id)
+      else None
 
   private def classifyAgentOrSessionToken(raw: String): Option[String] =
     val s = raw.trim
@@ -149,18 +165,51 @@ object UsageAggCache:
       else None
 
   /**
-   * Canonicalize raw `(agent, sessionId)` into the converged 3-class usage key:
-   *   - main sessions (`Nebula` / `main` / `ask-*` / `temp-*` / bare UUIDs) -> `"Nebula"`
-   *   - Bot sessions (`bot-sess-<id>` / `bot:<id>`) -> `"bot:<id>"`
-   *   - all subagents (`delegate-*` / `subagent-*` / `dispatcher-*` / `dag-*` / `node-*` / `kernel-*`
-   *     and legacy slot/executor names `nebflow` / `kernel` / `node` / `project-dispatcher` / `general`) -> `"subagent"`
-   *   - auxiliary kernel call sites (`session-auto-title`, etc.) and custom names -> preserved as-is.
+   * Canonicalize a usage record into the converged 3-class usage key:
+   *   - explicit `usageClass` / `siteId` (new rows) take precedence over string heuristics;
+   *   - auxiliary kernel call sites (`delegate-card-digest`, `delegate-judge`, `cold-pre-compact`,
+   *     `session-auto-title`, etc.) always precede `delegate-` subagent prefix rules;
+   *   - main sessions -> `"Nebula"`, Bot sessions -> `"bot:<id>"`, subagents -> `"subagent"`.
    */
+  def canonicalAgent(r: LlmUsageRecord): String =
+    canonicalAgent(r.agent, r.sessionId, r.usageClass, r.siteId)
+
   def canonicalAgent(agent: String, sessionId: Option[String]): String =
-    sessionId
-      .flatMap(classifyAgentOrSessionToken)
-      .orElse(classifyAgentOrSessionToken(agent))
-      .getOrElse(agent.trim)
+    canonicalAgent(agent, sessionId, None, None)
+
+  def canonicalAgent(
+    agent: String,
+    sessionId: Option[String],
+    usageClass: Option[String],
+    siteId: Option[String]
+  ): String =
+    val normalizedSite = siteId.map(_.trim).filter(_.nonEmpty)
+    val normalizedClass = usageClass.map(_.trim.toLowerCase).filter(_.nonEmpty)
+    normalizedClass match
+      case Some(ModelRoles.SmallLlmWire) =>
+        normalizedSite
+          .flatMap(classifyAuxiliarySite)
+          .orElse(normalizedSite)
+          .orElse(classifyAuxiliarySite(agent))
+          .orElse(sessionId.flatMap(classifyAuxiliarySite))
+          .getOrElse(ModelRoles.SmallLlmWire)
+      case Some(ModelRoles.SubagentWire) =>
+        ModelRoles.SubagentWire
+      case Some(ModelRoles.MainWire) =>
+        SchemePolicy.NebulaName
+      case Some("bot") =>
+        sessionId
+          .flatMap(classifyAgentOrSessionToken)
+          .orElse(classifyAgentOrSessionToken(agent))
+          .getOrElse(agent.trim)
+      case _ =>
+        normalizedSite
+          .flatMap(classifyAuxiliarySite)
+          .orElse(classifyAuxiliarySite(agent))
+          .orElse(sessionId.flatMap(classifyAuxiliarySite))
+          .orElse(sessionId.flatMap(classifyAgentOrSessionToken))
+          .orElse(classifyAgentOrSessionToken(agent))
+          .getOrElse(agent.trim)
 
   private val HourKeyPattern = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$".r
 
@@ -196,7 +245,7 @@ object UsageAggCache:
     )
 
   def cellOf(r: LlmUsageRecord, hourKey: String): UsageAggCell =
-    UsageAggCell(hourKey, r.provider, r.model, canonicalAgent(r.agent, r.sessionId), countersOf(r))
+    UsageAggCell(hourKey, r.provider, r.model, canonicalAgent(r), countersOf(r))
 
   /** Merge two disjoint cell tables (prefix + delta); output order is the on-disk invariant. */
   def mergeCells(base: List[UsageAggCell], delta: List[UsageAggCell]): List[UsageAggCell] =

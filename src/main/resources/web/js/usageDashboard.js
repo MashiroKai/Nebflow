@@ -179,6 +179,8 @@ export function agentDisplayName(rawKey) {
     return t('usage.agentLabel.main');
   }
   if (lower === 'small-llm') return t('usage.agentLabel.smallLlm');
+  if (AGENT_SITE_KEYS[lower]) return t(AGENT_SITE_KEYS[lower]);
+  if (lower.startsWith('delegate-card:')) return t('usage.agentLabel.cardDigest');
   if (SUBAGENT_LEGACY_EXACT.has(lower) || SUBAGENT_LEGACY_RE.test(k)) {
     return t('usage.agentLabel.subagent');
   }
@@ -190,7 +192,6 @@ export function agentDisplayName(rawKey) {
     const name = (bot && bot.name) ? bot.name : (botNamesCache?.get(botId) || botId);
     return t('usage.agentLabel.bot', { name });
   }
-  if (AGENT_SITE_KEYS[lower]) return t(AGENT_SITE_KEYS[lower]);
   return k;
 }
 

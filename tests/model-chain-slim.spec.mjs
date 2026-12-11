@@ -1,7 +1,8 @@
 // model-chain-slim.spec.mjs — 设置页渐进披露模型选择验收。
 // 冻结意图见 .stand/docs/settings-progressive-disclosure-zh__20261107_230657__flow-453d463d.md：
 // 每类会话单选一个模型，不再把回退链当作设置页契约；摘要可展开、说明可读。
-// 五类独立角色在设置页逐行呈现，保存沿用既有单角色 PUT 通道；其余冻结验收另行列项。
+// 模型配置收敛后的两类会话角色（主会话 Nebula + 子智能体 subagent）在设置页逐行呈现，
+// 保存沿用既有单角色 PUT 通道；其余冻结验收另行列项。
 // 双引擎（Chromium + WebKit）× 深/浅主题 × 桌面 + Chromium 手机；功能腿验证单模型替换即存。
 //
 // 运行：node tests/model-chain-slim.spec.mjs                    # 双引擎
@@ -85,7 +86,7 @@ await new Promise((r) => webServer.listen(PORT, '127.0.0.1', r));
 /* ─────────────── 引导（mock API + mock WS + 真 web 壳） ─────────────── */
 async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = false }) {
   const ctx = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: 2, hasTouch: touch });
-  const sim = { mode: 'follow', source: '', chains: Object.fromEntries(['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent'].map((r) => [r, r === 'Nebula' ? CHAIN : null])), puts: [] };
+  const sim = { mode: 'follow', source: '', chains: Object.fromEntries(['Nebula', 'subagent'].map((r) => [r, r === 'Nebula' ? CHAIN : null])), puts: [] };
   await ctx.addInitScript((l) => {
     localStorage.setItem('nebflow_token', 't');
     localStorage.setItem('neblink_token', 't');
@@ -320,8 +321,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       .map((r) => `${r.dataset.role}:${r.querySelector('select') ? 'SELECT' : 'NONE'}`),
     small: document.querySelectorAll('#small-llm-settings-row select').length,
   }));
-  ok(tag, '开关打开 = 分开配置（五类逐个可写 + 小模型槽）',
-    sep.roles.join(',') === 'Nebula:SELECT,kernel:SELECT,project-dispatcher:SELECT,node:SELECT,subagent:SELECT' &&
+  ok(tag, '开关打开 = 分开配置（两类逐个可写 + 小模型槽）',
+    sep.roles.join(',') === 'Nebula:SELECT,subagent:SELECT' &&
     sep.small === 1, JSON.stringify(sep));
   ok(tag, '当前态文字随档位改写',
     (await page.locator('#model-chain-mode-state').textContent() || '')
@@ -364,8 +365,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   const title = (await page.locator('#model-chain-section > .set-card-title').textContent() || '').trim();
   const disclosureTitle = (await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent() || '').trim();
   const summary = await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent();
-  ok(tag, '③ 标题 = 模型（按会话类别） / Model (per session class)', title === TITLES[locale] && disclosureTitle.startsWith(locale === 'zh-CN' ? '5 类会话模型' : '5 session classes'), `title="${title}" disclosure="${disclosureTitle}"`);
-  ok(tag, '④ 摘要显示可配置会话类别数量', (summary || '').includes('5'), `summary="${summary}"`);
+  ok(tag, '③ 标题 = 模型（按会话类别） / Model (per session class)', title === TITLES[locale] && disclosureTitle.startsWith(locale === 'zh-CN' ? '3 类会话模型' : '3 session classes'), `title="${title}" disclosure="${disclosureTitle}"`);
+  ok(tag, '④ 摘要显示可配置会话类别数量', (summary || '').includes('3'), `summary="${summary}"`);
 
   // ④ 说明一行内：高度 = 单行行高，且横向不溢出（无 ellipsis 截断）
   const hint = await page.evaluate(() => {
@@ -390,7 +391,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       `h=${hint.h} box=${hint.box} scroll=${hint.scroll}`);
   }
 
-  // 五类角色各有独立有效值与选择器，不显示后备链编辑器。
+  // 两类角色各有独立有效值与选择器，不显示后备链编辑器。
   const roles = await page.evaluate(() => [...document.querySelectorAll('#model-chain-section-body [data-role]')].map((row) => ({
     role: row.dataset.role,
     label: row.querySelector('label')?.textContent.trim(),
@@ -400,8 +401,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     height: row.querySelector('select')?.getBoundingClientRect().height || 0,
     overflow: row.scrollWidth > row.clientWidth,
   })));
-  ok(tag, '五类角色独立行齐全', roles.length === 5 && roles.map((r) => r.role).join(',') === 'Nebula,kernel,project-dispatcher,node,subagent', JSON.stringify(roles));
-  ok(tag, '五类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
+  ok(tag, '两类角色独立行齐全', roles.length === 2 && roles.map((r) => r.role).join(',') === 'Nebula,subagent', JSON.stringify(roles));
+  ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
   const dict = await page.evaluate(async ({ retired, modeKeys }) => {
@@ -429,8 +430,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   ok(tag, 'i18n 字典差值 = 当前基线 6', dict.zhCount - dict.enCount === 6,
     `zh=${dict.zhCount} en=${dict.enCount} Δ=${dict.zhCount - dict.enCount}`);
 
-  // 实拍：五类角色各自独立在位，截图确认同屏可见。
-  const roleKeys = ['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent'];
+  // 实拍：两类角色各自独立在位，截图确认同屏可见。
+  const roleKeys = ['Nebula', 'subagent'];
   for (const role of roleKeys) {
     const row = page.locator(`#model-chain-section-body [data-role="${role}"]`);
     await row.scrollIntoViewIfNeeded();
@@ -480,7 +481,7 @@ async function functionalLeg(browser) {
   sim.puts.length = 0;
   errors.length = 0; // The two injected HTTP 500 responses are intentional.
   // Each category writes through its existing role endpoint and reads back independently.
-  for (const role of ['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent']) {
+  for (const role of ['Nebula', 'subagent']) {
     const select = page.locator(`#model-role-select-${role}`);
     const saved = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
@@ -491,8 +492,8 @@ async function functionalLeg(browser) {
     await page.waitForResponse((response) => response.request().method() === 'GET' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
   }
-  ok(tag, '五类逐一选择、PUT并读回对应槽链', sim.puts.length === 5 &&
-    sim.puts.every((put, i) => put.role === ['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent'][i] &&
+  ok(tag, '两类逐一选择、PUT并读回对应槽链', sim.puts.length === 2 &&
+    sim.puts.every((put, i) => put.role === ['Nebula', 'subagent'][i] &&
       JSON.stringify(put.model) === JSON.stringify({ preferred: 'kimi/kimi-for-coding', fallbacks: [] })) &&
     Object.values(sim.chains).every((chain) => chain?.preferred === 'kimi/kimi-for-coding'), JSON.stringify(sim.puts));
 

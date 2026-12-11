@@ -37,7 +37,9 @@ case class LlmUsageRecord(
   outputTokens: Int,
   cacheReadTokens: Int,
   cacheWriteTokens: Int,
-  requestId: Option[String] = None
+  requestId: Option[String] = None,
+  usageClass: Option[String] = None,
+  siteId: Option[String] = None
 )
 
 object LlmUsageRecord:
@@ -336,13 +338,13 @@ class UsageRecordStore(baseDir: os.Path):
         val okTo = to.forall(r.timestamp < _)
         val okProvider = provider.forall(_ == r.provider)
         val okModel = model.forall(_ == r.model)
-        val okAgent = agent.forall(_ == UsageAggCache.canonicalAgent(r.agent, r.sessionId))
+        val okAgent = agent.forall(_ == UsageAggCache.canonicalAgent(r))
         okFrom && okTo && okProvider && okModel && okAgent
       }
       val dimKey: LlmUsageRecord => String = dim.map(_.toLowerCase) match
         case Some("provider") => r => r.provider
         case Some("model") => r => r.model
-        case Some("agent") => r => UsageAggCache.canonicalAgent(r.agent, r.sessionId)
+        case Some("agent") => r => UsageAggCache.canonicalAgent(r)
         case Some("hour") => r => hourKey(r.timestamp)
         case Some("day") => r => dayKey(r.timestamp)
         case _ => _ => "" // totals only
@@ -567,7 +569,7 @@ class UsageRecordStore(baseDir: os.Path):
           case None => dropped += 1
           case Some(r) =>
             val hk = UsageAggCache.hourKey(r.timestamp, zone)
-            val key = (hk, r.provider, r.model, UsageAggCache.canonicalAgent(r.agent, r.sessionId))
+            val key = (hk, r.provider, r.model, UsageAggCache.canonicalAgent(r))
             cells.update(key, cells.getOrElse(key, UsageCounters.zero) + UsageAggCache.countersOf(r))
             spans.update(
               hk,

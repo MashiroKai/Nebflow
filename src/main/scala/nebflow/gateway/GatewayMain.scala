@@ -700,6 +700,14 @@ object GatewayMain extends IOApp:
               // 目录文件缺席 ⇒ 全腿 no-op。失败不阻断启动（与上两行迁移同款纪律）。
             try nebflow.core.ModelChainMigration.migrateLegacyPresetRefs()
             catch case e: Exception => logger.warn(s"preset→chain migration failed: ${e.getMessage}")
+              // 退役 sidecar 模型字段收尾批（会话模型三类收敛，2026-12-11）：
+              // kernel / node / project-dispatcher / nebflow 四类已不再被运行时读模型，
+              // 盘上遗留的 model/modelChain/preferredModel/fallbackModels 是无人再写的
+              // 第二真相 ⇒ 一次性剥离（原始字节 + sha256 备份进 migrations/
+              // retired-sidecar-models/<ts>，manifest.json 可逐字节回滚）。只碰 agent.json；
+              // 二次启动 already-clean ⇒ 零写盘、不建审计目录。失败不阻断启动。
+            try nebflow.core.RetiredSidecarModelMigration.runAtBoot()
+            catch case e: Exception => logger.warn(s"retired sidecar model migration failed: ${e.getMessage}")
               // config-single-source batch — boot face:
               //  · legacy-name compat: PathUtil.configJsonPath prefers `stand.json`
               //    and falls back to reading a legacy `nebflow.json` in place (one

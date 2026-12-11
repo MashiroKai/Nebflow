@@ -62,12 +62,9 @@ async function setupPage(browser, { viewport, colorScheme, locale = 'zh-CN' }) {
   const sim = {
     chains: {
       Nebula: { preferred: 'zhipu/glm-5.3-flash', fallbacks: [] },
-      kernel: null,
-      'project-dispatcher': null,
-      node: null,
       subagent: null,
     },
-    runningCounts: { Nebula: 3, kernel: 0, 'project-dispatcher': 1, node: 0, subagent: 2 },
+    runningCounts: { Nebula: 3, subagent: 2 },
     puts: [],
     failRole: null,
     mode: 'follow',
@@ -218,12 +215,8 @@ const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' }
   ok('Esc 关闭：零 PUT、回滚原值且重新启用',
     sim.puts.length === 0 && (await nebSelect.inputValue()) === 'zhipu/glm-5.3-flash' && !(await nebSelect.isDisabled()));
 
-  // 开分开档测试 follower follow 态遮罩取消回滚为 ''
-  const sw = page.locator('#model-chain-modes [data-rule-mode="slots"]');
-  if (await sw.getAttribute('aria-checked') !== 'true') {
-    await sw.click();
-    await page.waitForSelector('#model-role-select-subagent', { state: 'visible', timeout: 5000 });
-  }
+  // follower follow 态遮罩取消回滚为 ''
+  await page.waitForSelector('#model-role-select-subagent', { state: 'visible', timeout: 5000 });
   const subSelect = page.locator('#model-role-select-subagent');
   await subSelect.selectOption('kimi/kimi-for-coding');
   await deleteBox.waitFor({ state: 'visible', timeout: 5000 });

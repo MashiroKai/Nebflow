@@ -148,16 +148,14 @@ export function modelSourceNoteKey(model) {
 // 原「执行 agent(nebflow)」不再是配置类——它的 sidecar 仍是 kernel/node/subagent
 // 槽为空时的兜底链（引擎面兼容），但面板不再提供入口。
 const PANEL_HIDDEN_ROLES = [];
-const ALL_ROLES = ['Nebula', 'kernel', 'node', 'subagent'];
+const ALL_ROLES = ['Nebula', 'subagent'];
 const ROLES = ALL_ROLES.filter((r) => !PANEL_HIDDEN_ROLES.includes(r));
 const SMALL_LLM = 'small-llm';
 const FOLLOWER_ROLES = ROLES.filter((r) => r !== 'Nebula');
 /** Frontend mirror of SchemePolicy.SettableAgents (the /model write gate). */
-export const SETTABLE_ROLES = new Set(ROLES);
+export const SETTABLE_ROLES = new Set([...ROLES, SMALL_LLM]);
 const ROLE_KEY = {
   'Nebula': 'model.roleNebula',
-  'kernel': 'model.roleKernel',
-  'node': 'model.roleNode',
   'subagent': 'model.roleSubagent',
 };
 
@@ -1469,10 +1467,72 @@ function renderSwitchGroups(container, opts = {}) {
   container.style.display = groups.length ? '' : 'none';
 }
 
+/** 小模型槽切换分组（/model 面板；settings-page 用小模型行 buildSmallLlmRow）。
+ *  与生图切换组同构（.mp-group / .mp-group-head / .mp-group-body / .mp-group-switch），
+ *  读写通道复用 putChain(SMALL_LLM, ...) —— 与设置页小模型行同一 PUT。
+ *  @returns {HTMLElement} */
+function buildSmallLlmPanelGroup() {
+  const small = roleState.get(SMALL_LLM);
+  const selected = small?.data?.mode === 'explicit' ? (chainRefs(small.data.chain)[0] || '') : '';
+
+  const root = document.createElement('div');
+  root.className = 'mp-group';
+  root.dataset.group = SMALL_LLM;
+
+  const head = document.createElement('div');
+  head.className = 'mp-group-head';
+  const title = document.createElement('span');
+  title.className = 'mp-group-title';
+  title.textContent = t('model.smallLlm');
+  title.title = t('model.smallLlm');
+  head.appendChild(title);
+  const cur = document.createElement('span');
+  cur.className = 'mp-group-cur';
+  cur.textContent = selected || t('model.smallLlmFallback');
+  head.appendChild(cur);
+
+  const body = document.createElement('div');
+  body.className = 'mp-group-body';
+  const note = document.createElement('div');
+  note.className = 'mp-note';
+  note.textContent = t('model.defaultSmallLlmInfo');
+  body.appendChild(note);
+
+  const sel = document.createElement('select');
+  sel.className = 'mp-group-switch';
+  sel.setAttribute('aria-label', `${t('model.smallLlm')} — ${t('model.groupSwitch')}`);
+  sel.disabled = !small?.data;
+  const ph = document.createElement('option');
+  ph.value = '';
+  ph.textContent = t('model.smallLlmFallback');
+  if (!selected) ph.selected = true;
+  sel.appendChild(ph);
+  for (const ref of getAllModelRefs()) {
+    const opt = document.createElement('option');
+    opt.value = ref;
+    opt.textContent = ref;
+    if (ref === selected) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener('change', () => {
+    const next = sel.value;
+    void putChain(SMALL_LLM, next ? [next] : null);
+  });
+  body.appendChild(sel);
+
+  root.appendChild(head);
+  root.appendChild(body);
+  return root;
+}
+
 /** /model 面板的切换分组槽（面板未开 ⇒ no-op；不触发整面板重渲）。 */
 function renderPanelGroups() {
   const slot = /** @type {HTMLElement|null} */ (panelEl?.querySelector('.mp-groups-slot') || null);
+  if (!slot) return;
   renderSwitchGroups(slot, { collapsible: false });
+  // 小模型槽（重定槽位批）：/model 面板作为独立分组置顶；设置页仍是节内小模型行。
+  slot.insertBefore(buildSmallLlmPanelGroup(), slot.firstChild || null);
+  slot.style.display = '';
 }
 
 /**
