@@ -2277,7 +2277,7 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   margin-right: auto;
 }
 /* Add-plugin flow reuses the round action and glass modal families. */
-.plugins-add-fab { position: fixed; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); width: var(--fab-size, 40px); height: var(--fab-size, 40px); z-index: var(--ds-z-overlay); }
+.plugins-add-fab { position: fixed; right: calc(var(--ds-space-indent-x, 10px) + var(--fab-corner-right, 14px)); bottom: calc(var(--ds-space-stack-gap, 10px) + var(--fab-corner-bottom, 24px)); width: var(--fab-size, var(--cv-size-circle, 40px)); height: var(--fab-size, var(--cv-size-circle, 40px)); z-index: var(--ds-z-overlay); }
 .plugins-add-overlay[hidden], .plugins-add-feedback[hidden], .plugins-add-preview[hidden] { display: none; }
 .plugins-add-body { display: flex; flex-direction: column; gap: var(--ds-space-3); padding: var(--ds-modal-body-pad); }
 .plugins-add-hint { margin: 0; color: var(--color-frame-text-muted); font-size: var(--ds-fs-hint); }
