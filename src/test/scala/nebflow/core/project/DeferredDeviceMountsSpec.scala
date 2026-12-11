@@ -9,7 +9,6 @@ import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginMcpManager
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.tools.RemoteExecutor
 import nebflow.llm.ModelCandidate
 import nebflow.agent.SharedResources
@@ -120,8 +119,6 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
       def effectiveSafetyMode: IO[SafetyMode] = throw boom
       def subAgentTaskStore: SubAgentTaskStorePort = throw boom
       def pluginMcp: PluginMcpManager = throw boom
-      def scheduledTaskStore: ScheduledTaskStore = throw boom
-      def scheduledTaskService: Option[ScheduledTaskService] = throw boom
       def neblinkService: Option[NeblinkServicePort] = neblink
       def dropboxService: Option[DropboxServicePort[?]] = throw boom
       def friendService: Option[FriendServicePort] = throw boom

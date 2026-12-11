@@ -107,7 +107,8 @@ object EventTriggerSpec:
     nextCheckAt: Long,
     repeat: Option[String] = None,
     conditionState: Option[String] = None,
-    referencePath: Option[String] = None
+    referencePath: Option[String] = None,
+    probeMode: Option[String] = None
   ) extends EventTriggerSpec
 
   final case class Heartbeat(
@@ -124,7 +125,16 @@ object EventTriggerSpec:
         "repeat" -> repeat.asJson,
         "referencePath" -> referencePath.asJson
       )
-    case Conditional(probeKind, probeParam, intervalMs, nextCheckAt, repeat, conditionState, referencePath) =>
+    case Conditional(
+          probeKind,
+          probeParam,
+          intervalMs,
+          nextCheckAt,
+          repeat,
+          conditionState,
+          referencePath,
+          probeMode
+        ) =>
       Json.obj(
         "type" -> "conditional".asJson,
         "probeKind" -> probeKind.asJson,
@@ -133,7 +143,8 @@ object EventTriggerSpec:
         "nextCheckAt" -> nextCheckAt.asJson,
         "repeat" -> repeat.asJson,
         "conditionState" -> conditionState.asJson,
-        "referencePath" -> referencePath.asJson
+        "referencePath" -> referencePath.asJson,
+        "probeMode" -> probeMode.asJson
       )
     case Heartbeat(intervalMs, nextBeatAt, referencePath) =>
       Json.obj(
@@ -161,7 +172,8 @@ object EventTriggerSpec:
           repeat <- c.getOrElse[Option[String]]("repeat")(None)
           state <- c.getOrElse[Option[String]]("conditionState")(None)
           ref <- c.getOrElse[Option[String]]("referencePath")(None)
-        yield Conditional(pk, pp, interval, next, repeat, state, ref)
+          mode <- c.getOrElse[Option[String]]("probeMode")(None)
+        yield Conditional(pk, pp, interval, next, repeat, state, ref, mode)
       case "heartbeat" =>
         for
           interval <- c.get[Long]("intervalMs")
@@ -203,12 +215,12 @@ final case class EventTask(
 
   def referencePath: Option[String] = triggerSpec match
     case EventTriggerSpec.Scheduled(_, _, ref) => ref
-    case EventTriggerSpec.Conditional(_, _, _, _, _, _, ref) => ref
+    case EventTriggerSpec.Conditional(_, _, _, _, _, _, ref, _) => ref
     case EventTriggerSpec.Heartbeat(_, _, ref) => ref
 
   def repeatPattern: Option[String] = triggerSpec match
     case EventTriggerSpec.Scheduled(_, r, _) => r
-    case EventTriggerSpec.Conditional(_, _, _, _, r, _, _) => r
+    case EventTriggerSpec.Conditional(_, _, _, _, r, _, _, _) => r
     case EventTriggerSpec.Heartbeat(_, _, _) => None
 end EventTask
 
@@ -233,7 +245,7 @@ object EventTask:
   ): EventTask =
     val nextAt = triggerSpec match
       case EventTriggerSpec.Scheduled(at, _, _) => Some(at)
-      case EventTriggerSpec.Conditional(_, _, _, next, _, _, _) => Some(next)
+      case EventTriggerSpec.Conditional(_, _, _, next, _, _, _, _) => Some(next)
       case EventTriggerSpec.Heartbeat(_, next, _) => Some(next)
     EventTask(
       id = id,

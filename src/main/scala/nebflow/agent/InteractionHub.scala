@@ -78,16 +78,10 @@ object InteractionHub:
    * @param ledger 重启孤儿对账台账（2026-10-22「Header 待答徽标僵尸态」批）：槽位
    *   创建/收口随行记账；引擎 boot 时由 GatewayMain 清点过期关闭。`None`（缺省）=
    *   未接线 ⇒ 零记账（既有测试构造零改动，同 liveness 先例）。
-   * @param todoBridge Ask→待办镜像桥（待办分家批 2026-10-30，作者令「待办接
-   *   AskUserQuestion」；改版批 2026-10-31 扩面）：AskUser / Permission /
-   *   McpPermission 挂起 ⇒ root 会话待办收件箱镜像一条 kind=todo（ask- / perm-
-   *   前缀）；任意终态 ⇒ 幂等销账。`None`（缺省）= 未接线 ⇒ 零镜像（既有测试构造
-   *   零改动，同 liveness/ledger 先例）。
    */
   def apply(
     liveness: Option[String => IO[Boolean]] = None,
     ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
     latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
     lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): Behavior[InteractionHubCommand] =
@@ -115,32 +109,6 @@ object InteractionHub:
               // 重启孤儿对账批：槽位注册随行记账（best-effort，绝不阻断提问链）。
               def ledgerRecord(r: InteractionRequest): IO[Unit] =
                 ledger.fold(IO.unit)(l => l.record(PendingAskLedger.Entry.of(r, firstQuestionExcerpt(r.payload))))
-              // 待办分家批 + 改版批（2026-10-31）：AskUser 挂起 ⇒ ask- 待办镜像；
-              // Permission / McpPermission 挂起 ⇒ perm- 待批准镜像（用户面收件箱，
-              // 见设计稿 docs/20261031_222806_todo-inbox-redesign）。两类卡终态
-              // 销账共用 bridge.retire（双前缀幂等清）。
-              def todoAttach(r: InteractionRequest): IO[Unit] =
-                todoBridge.fold(IO.unit)(b =>
-                  // InteractionKind 三值穷尽（Permission/AskUser/McpPermission）：
-                  // 三类卡全镜像——AskUser → ask- 待决策，Permission/McpPermission →
-                  // perm- 待批准（改版批 2026-10-31 用户面收件箱，见设计稿
-                  // docs/20261031_222806_todo-inbox-redesign）。终态销账共用
-                  // bridge.retire（双前缀幂等清）。
-                  r.kind match
-                    case InteractionKind.AskUser =>
-                      b.attach(
-                        r.rootSessionId,
-                        r.requestId,
-                        firstQuestionExcerpt(r.payload),
-                        r.sourceAgent,
-                        nebflow.core.scheduler.AskTodoBridge.payloadProject(r.payload)
-                      )
-                    case InteractionKind.Permission | InteractionKind.McpPermission =>
-                      b.attachPermission(r.rootSessionId, r.requestId, r.payload, r.sourceAgent)
-                    // model-fallback-card 批（2026-11-18）：模型不可用卡不是审批/提问，
-                    // 不进待办收件箱（零 attach）——它的动作面在卡片内自足。
-                    case InteractionKind.ModelUnavailable => IO.unit
-                )
               // permission-landing 批 P0（2026-11-18）：落点解析前置。目标 root 不可达
               // （项目节点的挂载根常无本进程客户端：rootWsSend 只登记经 WS spawn 的
               // root——WebSocketRoutes.doSpawnRootAgent ⇒ registerRootInteraction）时
@@ -178,17 +146,17 @@ object InteractionHub:
                   else registerPending(pending, landing, seq)
                 _ <- ctx.forkTurn(
                   handleRequest(rootWsSend, landing, retargetedFrom) *>
-                    ledgerRecord(landing) *> todoAttach(landing)
+                    ledgerRecord(landing)
                 )
               yield behavior
               end for
             case InteractionHubCommand.Answered(ans) =>
               ctx.forkTurn(
-                handleAnswered(pending, rootWsSend, ans, ledger, todoBridge, latePermissionDeliverer, lateAskDeliverer)
+                handleAnswered(pending, rootWsSend, ans, ledger, latePermissionDeliverer, lateAskDeliverer)
               ) *> IO.pure(behavior)
             case InteractionHubCommand.DecideBridgePermission(rid, root, kind, approved, reply) =>
               ctx.forkTurn(
-                handleBridgePermission(pending, rootWsSend, rid, root, kind, approved, reply, ledger, todoBridge)
+                handleBridgePermission(pending, rootWsSend, rid, root, kind, approved, reply, ledger)
               ) *> IO.pure(behavior)
             case InteractionHubCommand.ListPendingAsks(rootSessionId, reply) =>
               // 刷新存活 (2026-09-03): read-only snapshot for reconnect replay.
@@ -211,7 +179,7 @@ object InteractionHub:
               // #250 第②项：同一命令新增 `reason`（缺省 ""）——turn 被用户中断时
               // root 会话没有清理入口，是同一「等待方已死、槽位仍在」面（见
               // handleCleanupForSession 注释）。
-              ctx.forkTurn(handleCleanupForSession(pending, rootWsSend, sessionId, reason, ledger, todoBridge)) *> IO
+              ctx.forkTurn(handleCleanupForSession(pending, rootWsSend, sessionId, reason, ledger)) *> IO
                 .pure(behavior)
             case InteractionHubCommand.CloseRequest(requestId) =>
               // 调用侧撤回（#147 接线段 2026-09-12）：请求方自己不等了（确认超时）
@@ -219,7 +187,7 @@ object InteractionHub:
               // 粒度：那条按 sourceSession 批量回收（源会话死亡），这条按 requestId
               // 精确回收 —— 同一会话同时挂着别的 ask 时不得被误伤（超时撤回若走
               // CleanupForSession 就会误杀同会话的其它 pending 卡）。
-              ctx.forkTurn(handleCloseRequest(pending, rootWsSend, requestId, ledger, todoBridge)) *> IO.pure(behavior)
+              ctx.forkTurn(handleCloseRequest(pending, rootWsSend, requestId, ledger)) *> IO.pure(behavior)
             case InteractionHubCommand.TimeoutRequest(requestId) =>
               // permission-card-timeout 批（2026-12-02）：权限等待超时后不作废槽位——
               // 仅标记 timedOut = true 并广播 askPermissionTimedOut 通知前端改文案、保持
@@ -230,7 +198,7 @@ object InteractionHub:
               // 一个 AskUser 槽位。与上一条（调用侧撤回，#147）的差别 = kind 闸 +
               // 发起方终结通知 + 显式裁决（见 InteractionHubCommand.CancelRequest 注）。
               ctx.forkTurn(
-                handleCancelRequest(pending, rootWsSend, requestId, reason, by, reply, ledger, todoBridge)
+                handleCancelRequest(pending, rootWsSend, requestId, reason, by, reply, ledger)
               ) *> IO.pure(behavior)
             case InteractionHubCommand.SecretSlotsOf(requestId, reply) =>
               // askuser-secret 批（2026-10-08）：只读 secret 槽位查询（网关作答闸的
@@ -365,9 +333,6 @@ object InteractionHub:
    *  路按同一判据放行（bridge.retire 双前缀幂等清，单边缺失 = no-op）。
    *  CancelRequest 路（#147 撤回）无条件 retire——同一幂等语义，不重复判。
    */
-  private def todoBridged(kind: InteractionKind): Boolean =
-    kind == InteractionKind.AskUser || kind == InteractionKind.Permission || kind == InteractionKind.McpPermission
-
   private def firstQuestionExcerpt(payload: Json): String =
     val q = payload.hcursor.downField("items").downArray.downField("question").as[String].toOption
     q.map(s => if s.length > 200 then s.take(200) + "..." else s).getOrElse("-")
@@ -760,8 +725,7 @@ object InteractionHub:
     kind: InteractionKind,
     approved: Boolean,
     reply: ActorRef[Boolean],
-    ledger: Option[PendingAskLedger],
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge]
+    ledger: Option[PendingAskLedger]
   ): IO[Unit] =
     pending
       .modify { slots =>
@@ -787,8 +751,7 @@ object InteractionHub:
               else
                 (reply ! true).void *> (
                   complete(p, ans, rootWsSend, via = "feishu") *>
-                    ledger.fold(IO.unit)(_.remove(rid)) *>
-                    todoBridge.fold(IO.unit)(_.retire(rid))
+                    ledger.fold(IO.unit)(_.remove(rid))
                 ).handleErrorWith(e =>
                   logger.warn(s"feishu permission completion cleanup failed: ${e.getClass.getSimpleName}")
                 )
@@ -801,16 +764,12 @@ object InteractionHub:
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
     ans: InteractionAnswered,
     ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
     latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
     lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): IO[Unit] =
     // 重启孤儿对账批：消费槽位随行销账（两条消费路同源——requestId 精确路 + 旧前端
     // FIFO 兜底路）。best-effort，绝不影响答复链。
     def ledgerRemove(rid: String): IO[Unit] = ledger.fold(IO.unit)(_.remove(rid))
-    // 待办分家批 + 改版批：作答收口随行销账（幂等；kind 闸——镜像入过面的三类槽位）。
-    def todoRetire(rid: String, p: PendingRequest): IO[Unit] =
-      todoBridge.fold(IO.unit)(b => if todoBridged(p.kind) then b.retire(rid) else IO.unit)
     def deliverLateIfTimedOut(p: PendingRequest, a: InteractionAnswered): IO[Unit] =
       if p.timedOut && (p.kind == InteractionKind.Permission || p.kind == InteractionKind.McpPermission) then
         latePermissionDeliverer
@@ -828,8 +787,7 @@ object InteractionHub:
                 m - ans.requestId,
                 complete(p, ans, rootWsSend, lateAskDeliverer = lateAskDeliverer) *>
                   deliverLateIfTimedOut(p, ans) *>
-                  ledgerRemove(ans.requestId) *>
-                  todoRetire(ans.requestId, p)
+                  ledgerRemove(ans.requestId)
               )
             else
               // #12: a malformed answer must NOT consume the card — eating it
@@ -888,8 +846,7 @@ object InteractionHub:
               multiWarn *>
                 complete(p, ans, rootWsSend, lateAskDeliverer = lateAskDeliverer) *>
                 deliverLateIfTimedOut(p, ansWithRid) *>
-                ledgerRemove(rid) *>
-                todoRetire(rid, p)
+                ledgerRemove(rid)
             )
           case None =>
             (
@@ -1011,8 +968,7 @@ object InteractionHub:
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
     sessionId: String,
     reason: String = "",
-    ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
+    ledger: Option[PendingAskLedger] = None
   ): IO[Unit] =
     pending.modify { m =>
       val victims = m.toList.collect { case (rid, p) if p.sourceSession == sessionId => rid -> p }
@@ -1027,8 +983,7 @@ object InteractionHub:
             // 重启孤儿对账批：批量回收随行销账（best-effort）。
             // 待办分家批 + 改版批：镜像入过面的槽位随行销账（幂等）。
             _ <- victims.traverse_ { case (rid, p) =>
-              ledger.fold(IO.unit)(_.remove(rid)) *>
-                todoBridge.fold(IO.unit)(b => if todoBridged(p.kind) then b.retire(rid) else IO.unit)
+              ledger.fold(IO.unit)(_.remove(rid))
             }
             sends <- rootWsSend.get
             _ <- victims.traverse_ { case (rid, p) =>
@@ -1072,8 +1027,7 @@ object InteractionHub:
     pending: Ref[IO, Map[String, PendingRequest]],
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
     requestId: String,
-    ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
+    ledger: Option[PendingAskLedger] = None
   ): IO[Unit] =
     // fix3618：槽位查无时的持久孤儿回收（幂等；台账查无 = 原 no-op）。
     def closePersistedOrphan: IO[Unit] =
@@ -1082,7 +1036,6 @@ object InteractionHub:
           case None => IO.unit
           case Some(e) =>
             l.withdraw(requestId, "hub", "caller-withdrew") *>
-              todoBridge.fold(IO.unit)(_.retire(requestId)) *>
               rootWsSend.get.flatMap(sends =>
                 sends.toList.traverse_ { case (sid, ws) =>
                   ws(
@@ -1121,8 +1074,6 @@ object InteractionHub:
               )
               // 重启孤儿对账批：精确回收随行销账（best-effort）。
               _ <- ledger.fold(IO.unit)(_.remove(requestId))
-              // 待办分家批 + 改版批：镜像入过面的槽位随行销账（幂等 no-op 容错）。
-              _ <- todoBridge.fold(IO.unit)(b => if todoBridged(p.kind) then b.retire(requestId) else IO.unit)
               sends <- rootWsSend.get
               _ <- sends.toList.traverse_ { case (sid, ws) =>
                 ws(
@@ -1207,8 +1158,7 @@ object InteractionHub:
     reason: String,
     by: String,
     reply: Option[ActorRef[AskCancelOutcome]],
-    ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
+    ledger: Option[PendingAskLedger] = None
   ): IO[Unit] =
     val effectiveReason = if reason.nonEmpty then reason else "user-cancelled"
     def respond(outcome: AskCancelOutcome): IO[Unit] =
@@ -1248,8 +1198,6 @@ object InteractionHub:
                 .handleErrorWith(_ => IO.unit)
               // 重启孤儿对账批：用户取消终结随行销账（best-effort）。
               _ <- ledger.fold(IO.unit)(_.remove(requestId))
-              // 待办分家批：AskUser 槽位（kind 闸已在 case 头保证）的待办镜像随行销账。
-              _ <- todoBridge.fold(IO.unit)(_.retire(requestId))
               // ② 发起方终结通知（先于广播：会话侧先拿到结论，前端关卡帧随后在途）。
               _ <- p.reply match
                 case InteractionReply.AskUserReply(replyToOpt) =>

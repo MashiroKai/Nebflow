@@ -5,7 +5,6 @@ import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.AgentCommand
 import nebflow.core.SessionStorePort
-import nebflow.core.todo.{HumanTodo, HumanTodoStore}
 import nebflow.core.tools.{EventTaskTool, ScheduleTool, ToolContext}
 import nebflow.shared.{SessionMeta, UiMessage}
 
@@ -141,19 +140,9 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       _ <- svc.fireDueTasks()
     yield assertEquals(routed.size, 1)
 
-  test("HumanTodoStore persists versioned todos and rejects agent todo writes in ScheduleTool"):
-    val todoStore = new HumanTodoStore(tempRoot / "human-todos")
-    val todo = HumanTodo.create("人类待办", notes = Some("仅界面可写"), listName = "工作", pinned = true, id = "ht-1")
+  test("ScheduleTool rejects kind=todo"):
     for
       _ <- resetRoot()
-      _ <- todoStore.create(todo)
-      loaded <- todoStore.listAll()
-      rawJson = os.read(todoStore.storeFilePath)
-      _ = assert(rawJson.contains("\"version\" : 1"))
-      _ = assertEquals(loaded.map(_.id), List("ht-1"))
-      _ <- todoStore.complete("ht-1", now = 1000L)
-      active <- todoStore.listAll(includeCompleted = false)
-      _ = assertEquals(active, Nil)
       res <- ScheduleTool.call(
         io.circe.JsonObject(
           "action" -> Json.fromString("create"),
@@ -165,12 +154,11 @@ class EventTaskServiceSpec extends CatsEffectSuite:
     yield assert(res.isLeft)
 
   test(
-    "HumanTodoStore.markForwarded preserves todo and EventTaskService.fireNow records summary (plus negative controls)"
+    "EventTaskService.fireNow records summary (plus negative control)"
   ):
     val nowMs = 1_764_672_000_000L
     val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
     val store = new EventTaskStore(tempRoot / "event-tasks")
-    val todoStore = new HumanTodoStore(tempRoot / "human-todos")
     val svc = new EventTaskService(
       dispatcher = null,
       store = store,
@@ -180,7 +168,6 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       clock = () => nowMs,
       bootAtMs = nowMs
     )
-    val todo = HumanTodo.create("核对账单", listName = "工作", now = nowMs, id = "ht-fwd")
     val ev = EventTask.create(
       title = "每日汇报",
       content = "汇报进度",
@@ -192,14 +179,6 @@ class EventTaskServiceSpec extends CatsEffectSuite:
     )
     for
       _ <- resetRoot()
-      _ <- todoStore.create(todo)
-      fwdOpt <- todoStore.markForwarded("ht-fwd", "s1", "Spider · 主会话", nowMs)
-      missingFwd <- todoStore.markForwarded("non-existent", "s1", "Spider · 主会话", nowMs)
-      _ = assertEquals(missingFwd, None)
-      _ = assertEquals(fwdOpt.flatMap(_.forwardedToSessionId), Some("s1"))
-      _ = assertEquals(fwdOpt.flatMap(_.forwardedToLabel), Some("Spider · 主会话"))
-      allTodos <- todoStore.listAll()
-      _ = assertEquals(allTodos.map(_.id), List("ht-fwd"))
       _ <- store.create(ev)
       firedOpt <- svc.fireNow("ev-now")
       missingFire <- svc.fireNow("non-existent")

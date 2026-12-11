@@ -10,7 +10,6 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.daemon.DaemonService
 import nebflow.core.hooks.{HookEngine, HooksConfig}
 import nebflow.core.node.NodeRunner
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.task.TaskStore
 import nebflow.core.tools.*
 import nebflow.core.workspace.KnowledgeStore
@@ -70,15 +69,6 @@ case class SharedResources(
   actorSystem: ActorSystem,
   hookEngine: HookEngine = HookEngine.noop,
   bridgeManager: Option[BridgeManager] = None,
-  scheduledTaskStore: ScheduledTaskStore = new ScheduledTaskStore(PathUtil.dataRoot / "scheduled-tasks"),
-  /**
-   * 认知二期产品批③④：打卡 done 历史（只增 JSONL）——周报生成器聚合数据源；
-   * 打卡 UI 销账与 Schedule done 双写口。
-   */
-  override val doneRecordStore: nebflow.core.scheduler.DoneRecordStore =
-    nebflow.core.scheduler.DoneRecordStore(PathUtil.dataRoot),
-  // ↑ override：AgentRuntimePort 给了 dataRoot 默认实现（匿名窄视图零改动），
-  // SharedResources 以同一路径覆盖之。
   neblinkService: Option[NeblinkService] = None,
   /**
    * A2A 好友与消息服务（spec §11 客户端）。由 GatewayMain 在 NeblinkClient
@@ -92,10 +82,8 @@ case class SharedResources(
    */
   attachUploads: AttachUploadRegistry = AttachUploadRegistry.unsafe,
   dropboxService: Option[DropboxService] = None,
-  scheduledTaskService: Option[ScheduledTaskService] = None,
   override val eventTaskStore: nebflow.core.eventtask.EventTaskStore = new nebflow.core.eventtask.EventTaskStore(),
   override val eventTaskService: Option[nebflow.core.eventtask.EventTaskService] = None,
-  override val humanTodoStore: nebflow.core.todo.HumanTodoStore = new nebflow.core.todo.HumanTodoStore(),
   daemonService: Option[DaemonService] = None,
   knowledgeStore: KnowledgeStore = new KnowledgeStore(PathUtil.dataRoot / "workspace-items"),
   subAgentTaskStore: SubAgentTaskStore = new SubAgentTaskStore(PathUtil.dataRoot / "subagent-tasks"),

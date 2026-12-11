@@ -73,7 +73,6 @@ import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 // by injection and never imports this module. mobile/taskPanel.js is no longer
 // mounted by navigation; no runtime code imports it (only specs load it
 // directly).
-import { mountTodoAppleInto } from './todoAppleFace.js';
 // 层事件流水（循环门禁修复批 2026-11-04）：叶子模块，taskPanel 等打事件方直取它，
 // 本模块只写 + 在 activateNav 挂 window（见该定义处注释）。
 import { logEvent, navLayerEvents } from './navEvents.js';
@@ -730,14 +729,6 @@ async function ensurePanelContent(pageId) {
         const ap = await modAgentProfile();
         if (ap.openProfilePanel) ap.openProfilePanel();
       } catch (e) { console.error('[mobile-layer] profile', e); }
-      break;
-    case 'tasks':   // Apple todo face home (entry: todo summary capsule)
-    case 'todo-apple-list':
-    case 'todo-apple-item':
-    case 'todo-quick-decision':
-      // The face rebuilds the whole page body idempotently; nav is injected so
-      // the face never imports this module.
-      mountTodoAppleInto(pageId, bodyOf(pageId), { push: pushPage, pop: popPage });
       break;
     default:
       break;

@@ -19,7 +19,7 @@ class WsSessionDeviceZoneSpec extends CatsEffectSuite:
 
   test("authenticated device reports are durable and select the newest zone deterministically") {
     val root = os.temp.dir(prefix = "device-zone-reports-")
-    val reports = new nebflow.core.scheduler.DeviceZoneReports(root)
+    val reports = new nebflow.core.eventtask.DeviceZoneReports(root)
     val tokyo =
       Json.obj("type" -> "takeoverIdentify".asJson, "clientId" -> "a".asJson, "timeZone" -> "Asia/Tokyo".asJson)
     val paris =
@@ -32,7 +32,7 @@ class WsSessionDeviceZoneSpec extends CatsEffectSuite:
       _ <- reports.recordIdentify(paris, authenticated = true, 200L)
       _ <- reports.recordIdentify(paris.deepMerge(Json.obj("clientId" -> "".asJson)), authenticated = true, 300L)
       _ <- reports.recordIdentify(tokyo.deepMerge(Json.obj("clientId" -> "z".asJson)), authenticated = false, 400L)
-      loaded <- new nebflow.core.scheduler.DeviceZoneReports(root).latest
+      loaded <- new nebflow.core.eventtask.DeviceZoneReports(root).latest
       _ = assertEquals(loaded.map(_.zoneId), Some("Europe/Paris"))
       _ = assertEquals(loaded.map(_.deviceId), Some("browser:b"))
       _ <- reports.recordIdentify(tokyo, authenticated = true, 200L)

@@ -1020,7 +1020,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             reminders <-
               SystemReminders.collectAllIO(
                 isUserTurn,
-                resources.scheduledTaskStore,
+                resources.eventTaskStore,
                 stateForLlm.sessionId,
                 deviceDelta = changeDevices,
                 taskListText = taskListText,
@@ -1889,7 +1889,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         else nebflow.core.sandbox.SandboxPolicy.off
       recentDeviceZone <-
         if state.execution.deviceZoneFallbackAllowed then
-          new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
+          new nebflow.core.eventtask.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
         else IO.pure(None)
       toolCtx = ToolContext(
         projectRoot = effectiveProjectRoot,
@@ -3854,7 +3854,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 唯一写点（ScheduledTaskService 据此判例行任务空转）——失败
               // 不算活动（失败的工具调用不构成「有动作」的证据）。
               val activityRecord =
-                if result.isError then IO.unit else nebflow.core.scheduler.SessionToolActivity.record(ctx.sessionId)
+                if result.isError then IO.unit else nebflow.core.eventtask.SessionToolActivity.record(ctx.sessionId)
               textLine *> activityRecord *> logToolStructured(call, ctx, result, elapsedMs = elapsed)
             }
         }

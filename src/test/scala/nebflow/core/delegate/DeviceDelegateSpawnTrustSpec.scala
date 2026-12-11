@@ -9,7 +9,6 @@ import nebflow.core.*
 import nebflow.core.device.{DeviceEntry, DeviceHmac, DeviceRegistry}
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginMcpManager
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.tools.ToolContext
 import nebflow.shared.*
 
@@ -49,8 +48,6 @@ class DeviceDelegateSpawnTrustSpec extends CatsEffectSuite:
     def effectiveSafetyMode: IO[SafetyMode] = throw boom
     def subAgentTaskStore: SubAgentTaskStorePort = throw boom
     def pluginMcp: PluginMcpManager = throw boom
-    def scheduledTaskStore: ScheduledTaskStore = throw boom
-    def scheduledTaskService: Option[ScheduledTaskService] = throw boom
     def neblinkService: Option[NeblinkServicePort] = throw boom
     def dropboxService: Option[DropboxServicePort[?]] = throw boom
     def friendService: Option[FriendServicePort] = throw boom

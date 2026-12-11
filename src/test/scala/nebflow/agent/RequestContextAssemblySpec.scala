@@ -126,17 +126,22 @@ class RequestContextAssemblySpec extends CatsEffectSuite:
       .findAllIn(text)
       .size
 
-  /** 种一个真实 pending 定时任务 ⇒ 真用户轮 `collectAllIO` 产 schedule 类提醒。 */
+  /** 种一个真实 active 定时自动任务 ⇒ 真用户轮 `collectAllIO` 产 schedule 类提醒。 */
   private def seedPendingSchedule(resources: SharedResources, sid: String): IO[Unit] =
-    resources.scheduledTaskStore.addTask(
-      nebflow.core.scheduler.ScheduledTask(
-        id = "cache-assembly-fixture-1",
-        sessionId = sid,
-        content = "cache-assembly-fixture task (report later)",
-        triggerAt = System.currentTimeMillis() + 3600_000L,
-        createdAt = System.currentTimeMillis()
+    val now = System.currentTimeMillis()
+    resources.eventTaskStore
+      .create(
+        nebflow.core.eventtask.EventTask.create(
+          title = "cache-assembly-fixture-1",
+          content = "cache-assembly-fixture task (report later)",
+          targetSessionId = sid,
+          kind = nebflow.core.eventtask.EventTaskKind.Scheduled,
+          triggerSpec = nebflow.core.eventtask.EventTriggerSpec.Scheduled(now + 3600_000L, repeat = None),
+          now = now,
+          id = "cache-assembly-fixture-1"
+        )
       )
-    )
+      .void
 
   test("① REQUEST-ONLY schedule 提醒不进持久历史，只走 requestOnlyContext；持久历史不变量保持"):
     val system = ActorSystem("rca-request-only")

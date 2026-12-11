@@ -63,7 +63,7 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
       recoveryRequests: Queue[IO, LlmRequest],
       recoveryWriteResults: Queue[IO, Either[ToolError, String]],
       fallbackAllowed: Queue[IO, Boolean],
-      fallbackReported: Queue[IO, Option[nebflow.core.scheduler.DeviceZoneReport]],
+      fallbackReported: Queue[IO, Option[nebflow.core.eventtask.DeviceZoneReport]],
       ref: nebflow.actor.ActorRef[AgentCommand],
       root: os.Path,
       agent: AgentDef,
@@ -213,7 +213,7 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
         recoveryRequests <- Queue.unbounded[IO, LlmRequest]
         recoveryWriteResults <- Queue.unbounded[IO, Either[ToolError, String]]
         fallbackAllowed <- Queue.unbounded[IO, Boolean]
-        fallbackReported <- Queue.unbounded[IO, Option[nebflow.core.scheduler.DeviceZoneReport]]
+        fallbackReported <- Queue.unbounded[IO, Option[nebflow.core.eventtask.DeviceZoneReport]]
         llm = new LlmHandle[IO]:
           def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new Exception("unexpected send"))
           def sendStream(
@@ -387,7 +387,7 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
         _ <- done.take.timeout(60.seconds)
         _ <- fallbackAllowed.tryTakeN(None)
         _ <- fallbackReported.tryTakeN(None)
-        _ <- new nebflow.core.scheduler.DeviceZoneReports(root).recordIdentify(
+        _ <- new nebflow.core.eventtask.DeviceZoneReports(root).recordIdentify(
           Json
             .obj("type" -> "takeoverIdentify".asJson, "clientId" -> "last".asJson, "timeZone" -> "Europe/Paris".asJson),
           true,

@@ -1,4 +1,4 @@
-package nebflow.core.scheduler
+package nebflow.core.eventtask
 
 import cats.effect.IO
 import io.circe.generic.semiauto.*

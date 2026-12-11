@@ -2147,7 +2147,7 @@ class WebSocketRoutes(
                                   IO.unit
                                 else if ConsoleTakeover.isIdentifyFrame(text) then
                                   val record = io.circe.parser.parse(text).toOption.fold(IO.unit) { frame =>
-                                    new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot)
+                                    new nebflow.core.eventtask.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot)
                                       .recordIdentify(frame, authenticated = true, System.currentTimeMillis())
                                   }
                                   record *> (if !takeover.enabled then IO.unit
@@ -3890,7 +3890,7 @@ class WebSocketRoutes(
                                           clientMessageId,
                                           Some(blocksList).filter(_.nonEmpty),
                                           chatWidth,
-                                          deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(json)
+                                          deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
                                         )
                                     ) *>
                                       (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
@@ -4359,7 +4359,7 @@ class WebSocketRoutes(
 
   private def resolveConsoleUserInput(sessionId: String, content: String): IO[String] =
     for
-      resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.scheduledTaskStore, sharedResources.msgTokens)
+      resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.msgTokens)
       isTemp <-
         if sessionId.nonEmpty && (resolved.contains("#") || resolved.contains("@")) then
           nebflow.agent.BotIdentityResolver.isTempSession(Some(sessionId), sharedResources.sessionStore)

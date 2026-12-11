@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.core.scheduler.{ScheduledTask, ScheduledTaskStore}
+import nebflow.core.eventtask.{EventTask, EventTaskStore}
 import nebflow.shared.*
 
 import java.time.ZonedDateTime
@@ -75,7 +75,7 @@ object SystemReminders:
    */
   def collectAllIO(
     isUserTurn: Boolean,
-    taskStore: ScheduledTaskStore,
+    taskStore: EventTaskStore,
     sessionId: Option[String],
     deviceDelta: String = "",
     taskListText: String = "",
@@ -96,7 +96,9 @@ object SystemReminders:
     if !isUserTurn then IO.pure(Nil)
     else
       for
-        pending <- sessionId.fold(IO.pure(Nil: List[ScheduledTask]))(taskStore.loadTasks)
+        pending <- sessionId.fold(IO.pure(Nil: List[EventTask]))(sid =>
+          taskStore.listAll().map(_.filter(_.targetSessionId == sid))
+        )
         contextReminders =
           // F-2 抑制位：不会注入的轮 ⇒ 零提醒对象（含 devices 计数行）。顺序与改前逐字相同。
           if suppressContextReminders then Nil
@@ -345,46 +347,21 @@ object SystemReminders:
    * (双面化 2026-10-24：待办同栏呈现，id 即 done/cancel 句柄——与定时任务
    * 的防 re-arm 盲区同款纪律)。只含本会话的条目（loadTasks 按 session 取）。
    */
-  private def pendingScheduleReminder(pending: List[ScheduledTask]): Option[SystemReminder] =
+  private def pendingScheduleReminder(pending: List[EventTask]): Option[SystemReminder] =
     val now = System.currentTimeMillis()
-    val sched = pending.filter(t => !t.isTodo && t.enabled && !t.triggered && t.triggerAt > now)
-    // Personal todos remain available to the user-facing inbox/tool on demand, but
-    // must never be copied into ordinary agent context reminders.
-    val todos: List[ScheduledTask] = Nil
-    val schedPart =
-      if sched.isEmpty then None
-      else
-        val lines = sched
-          .sortBy(_.triggerAt)
-          .take(5)
-          .map { t =>
-            val when = formatScheduleTime(t.triggerAt, now)
-            val repeat = t.repeat.fold("")(r => s" ($r)")
-            // id + name：给 Nebula 直接的 cancel/upsert 句柄——
-            // 重启后无需先 list 就能辨认既有例行任务（防 re-arm 双份的事故盲区）。
-            val nm = t.name.fold("")(n => s" name: $n")
-            s"- [$when] ${t.content.take(60)}$repeat [id: ${t.id}$nm]"
-          }
-        Some(s"Pending schedules (${sched.size}):\n${lines.mkString("\n")}")
-    val todoPart =
-      if todos.isEmpty then None
-      else
-        val lines = todos
-          .sortBy(t => (t.triggerAt, t.createdAt))
-          .take(5)
-          .map { t =>
-            val nm = t.name.fold("")(n => s" name: $n")
-            s"- ${t.content.take(60)} [id: ${t.id}$nm]"
-          }
-        Some(
-          s"Pending todos (${todos.size}) — 无固定时间，引擎侧持久（压缩/重启不丢），每日浮出直至处理 " +
-            s"(完成 {action:\"done\"} 销账 / 放弃 {action:\"cancel\"}):\n${lines.mkString("\n")}"
-        )
-    (schedPart, todoPart) match
-      case (None, None) => None
-      case (a, b) =>
-        val body = (a.toList ++ b.toList).mkString("\n")
-        Some(SystemReminder("schedule", body))
+    val sched = pending.filter(t => t.isRunnable && t.nextTriggerAt.exists(_ > now))
+    if sched.isEmpty then None
+    else
+      val lines = sched
+        .sortBy(_.nextTriggerAt.getOrElse(Long.MaxValue))
+        .take(5)
+        .map { t =>
+          val when = formatScheduleTime(t.nextTriggerAt.getOrElse(now), now)
+          val repeat = t.repeatPattern.fold("")(r => s" ($r)")
+          val nm = t.name.fold("")(n => s" name: $n")
+          s"- [$when] ${t.content.take(60)}$repeat [id: ${t.id}$nm]"
+        }
+      Some(SystemReminder("schedule", s"Pending schedules (${sched.size}):\n${lines.mkString("\n")}"))
   end pendingScheduleReminder
 
   private def formatScheduleTime(epochMs: Long, nowMs: Long): String =
