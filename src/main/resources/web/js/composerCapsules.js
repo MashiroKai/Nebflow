@@ -281,21 +281,32 @@ function firstConfiguredModelRef() {
  *  - 仅当确认系统无任何已配置模型时 ⇒ 「未配置模型」空态提示。
  * @returns {{text: string, ref: string, source: string}}
  */
+/** @param {string} [sid] @returns {string} */
+function inheritedModelRef(sid = state.activeSessionId || '') {
+  const botDefault = (state.botModelDefaults && sid && state.botModelDefaults[sid]) || '';
+  if (botDefault) return botDefault;
+  const defaultRef = (state.defaultModelRef || '').trim() || parsedConfigDefaultRef();
+  if (defaultRef) return defaultRef;
+  const used = (state.sessionModelInfo && sid && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) || '';
+  if (used) return resolveRefInCatalog(used) || String(used);
+  return firstConfiguredModelRef() || '';
+}
+
 export function modelSnapshot(sid = state.activeSessionId || '') {
   const selected = (state.sessionModelSelections && sid && state.sessionModelSelections[sid]) || '';
-  if (selected) return { text: modelNameOf(selected), ref: selected, source: 'session-override' };
+  if (selected) return { text: modelNameOf(selected), ref: selected, explicit: selected, source: 'session-override' };
   const botDefault = (state.botModelDefaults && sid && state.botModelDefaults[sid]) || '';
-  if (botDefault) return { text: modelNameOf(botDefault), ref: botDefault, source: 'bot-default' };
+  if (botDefault) return { text: modelNameOf(botDefault), ref: botDefault, explicit: '', source: 'bot-default' };
   const defaultRef = (state.defaultModelRef || '').trim() || parsedConfigDefaultRef();
-  if (defaultRef) return { text: modelNameOf(defaultRef), ref: defaultRef, source: 'default' };
+  if (defaultRef) return { text: modelNameOf(defaultRef), ref: defaultRef, explicit: '', source: 'default' };
   const used = (state.sessionModelInfo && sid && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) || '';
-  if (used) return { text: modelNameOf(used), ref: resolveRefInCatalog(used) || String(used), source: 'follow-last-used' };
+  if (used) return { text: modelNameOf(used), ref: resolveRefInCatalog(used) || String(used), explicit: '', source: 'follow-last-used' };
   const firstRef = firstConfiguredModelRef();
-  if (firstRef) return { text: modelNameOf(firstRef), ref: firstRef, source: 'catalog-first' };
+  if (firstRef) return { text: modelNameOf(firstRef), ref: firstRef, explicit: '', source: 'catalog-first' };
   if (catalogReceived || state.parsedConfig !== null) {
-    return { text: t('composer.modelChip.noModel'), ref: '', source: 'none' };
+    return { text: t('composer.modelChip.noModel'), ref: '', explicit: '', source: 'none' };
   }
-  return { text: '...', ref: '', source: 'loading' };
+  return { text: '...', ref: '', explicit: '', source: 'loading' };
 }
 
 /**
@@ -448,14 +459,21 @@ function menuRow(/** @type {{ref: string, text: string, sub?: string, mark?: str
     row.classList.add('restricted');
     row.setAttribute('aria-disabled', 'true');
     row.title = spec.sub || '';
+  } else if (spec.sub) {
+    const subEl = document.createElement('span');
+    subEl.className = 'composer-model-item-sub';
+    subEl.textContent = spec.sub;
+    row.appendChild(subEl);
   }
   return row;
 }
 
 function renderMenu() {
   if (!modelMenuEl) return;
-  const currentRef = modelSnapshot().ref || '';
-  const currentProvider = providerOf(currentRef);
+  const sid = state.activeSessionId || '';
+  const snap = modelSnapshot(sid);
+  const explicit = snap.explicit || '';
+  const explicitProvider = providerOf(explicit);
   modelMenuEl.textContent = '';
   if (menuLevel === 'models') {
     const back = document.createElement('button');
@@ -471,19 +489,26 @@ function renderMenu() {
         text: modelNameOf(opt.ref),
         mark: disabledMarker(opt),
         sub: opt.description || '',
-        current: opt.ref === currentRef,
+        current: !!(explicit && opt.ref === explicit),
       }));
     }
     return;
   }
-  // 一级：服务商列表（provider 只在这里出现）；当前生效模型所属服务商高亮选中
+  // 一级：先给「跟随类别（默认）」选项（附带当前实际生效模型），再列服务商
+  const followRef = inheritedModelRef(sid);
+  modelMenuEl.appendChild(menuRow({
+    ref: '',
+    text: t('delegate.modelFollowSlot'),
+    sub: followRef ? modelNameOf(followRef) : '',
+    current: !explicit,
+  }));
   const seen = new Set();
   for (const opt of catalog) {
     if (!opt || !opt.ref) continue;
     const pid = providerOf(opt.ref);
     if (!pid || seen.has(pid)) continue;
     seen.add(pid);
-    modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: pid === currentProvider, sub: '' }));
+    modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
   }
   if (!seen.size) {
     const empty = document.createElement('button');
@@ -813,7 +838,7 @@ function buildChips(bar) {
     }
     if (row.disabled) return;
     const ref = row.dataset.ref || '';
-    if (menuLevel === 'providers') {
+    if (menuLevel === 'providers' && ref !== '') {
       menuProvider = ref;
       menuLevel = 'models';
       renderMenu();
@@ -1050,8 +1075,9 @@ export function mountAskComposerChips(bar, getSessionId) {
 
   const renderAskModelMenu = () => {
     const sid = getSessionId() || '';
-    const currentRef = modelSnapshot(sid).ref || '';
-    const currentProvider = providerOf(currentRef);
+    const snap = modelSnapshot(sid);
+    const explicit = snap.explicit || '';
+    const explicitProvider = providerOf(explicit);
     const list = currentCatalog();
     modelMenu.textContent = '';
     if (askMenuLevel === 'models') {
@@ -1068,18 +1094,25 @@ export function mountAskComposerChips(bar, getSessionId) {
           text: modelNameOf(opt.ref),
           mark: disabledMarker(opt),
           sub: opt.description || '',
-          current: opt.ref === currentRef,
+          current: !!(explicit && opt.ref === explicit),
         }));
       }
       return;
     }
+    const followRef = inheritedModelRef(sid);
+    modelMenu.appendChild(menuRow({
+      ref: '',
+      text: t('delegate.modelFollowSlot'),
+      sub: followRef ? modelNameOf(followRef) : '',
+      current: !explicit,
+    }));
     const seen = new Set();
     for (const opt of list) {
       if (!opt || !opt.ref) continue;
       const pid = providerOf(opt.ref);
       if (!pid || seen.has(pid)) continue;
       seen.add(pid);
-      modelMenu.appendChild(menuRow({ ref: pid, text: pid, current: pid === currentProvider, sub: '' }));
+      modelMenu.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
     }
     if (!seen.size) {
       const empty = document.createElement('button');
@@ -1223,7 +1256,7 @@ export function mountAskComposerChips(bar, getSessionId) {
     }
     if (row.disabled) return;
     const ref = row.dataset.ref || '';
-    if (askMenuLevel === 'providers') {
+    if (askMenuLevel === 'providers' && ref !== '') {
       askMenuProvider = ref;
       askMenuLevel = 'models';
       renderAskModelMenu();
