@@ -1305,9 +1305,11 @@ function protectDelegateRefs(seg, store) {
 function createCjkEmphasisTokenizer(marked) {
   const tokenizer = new marked.Tokenizer();
   const original = tokenizer.emStrong;
+  const originalUrl = tokenizer.url;
   const cjkPunct = /[\u00b7\u2013\u2014\u2018-\u201f\u2026\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
   const cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
   const cjkPunctBeforeStar = /[\u00b7\u2013\u2014\u2018-\u201f\u2026\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*+)/gu;
+  const urlCjkStop = /[\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/;
   tokenizer.emStrong = function (source, masked, previous) {
     let adjustedPrevious = previous;
     if (previous && !this.rules.inline.punctuation.exec(previous)) {
@@ -1318,6 +1320,15 @@ function createCjkEmphasisTokenizer(marked) {
     }
     const adjusted = masked.replace(cjkPunctBeforeStar, '字');
     return original.call(this, source, adjusted, adjustedPrevious);
+  };
+  tokenizer.url = function (source) {
+    const tok = originalUrl.call(this, source);
+    if (!tok || !tok.raw || tok.href?.startsWith('mailto:')) return tok;
+    const stopIdx = tok.raw.search(urlCjkStop);
+    if (stopIdx > 0) {
+      return originalUrl.call(this, tok.raw.slice(0, stopIdx));
+    }
+    return tok;
   };
   return tokenizer;
 }

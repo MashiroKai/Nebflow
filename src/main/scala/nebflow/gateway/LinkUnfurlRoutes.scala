@@ -27,7 +27,8 @@ object LinkUnfurlRoutes:
             case None =>
               BadRequest(Json.obj("error" -> "missing url parameter".asJson))
             case Some(rawUrl) =>
-              LinkUnfurlService.unfurl(rawUrl).flatMap(res => Ok(res.asJson))
+              val refresh = req.uri.query.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+              LinkUnfurlService.unfurl(rawUrl, refresh).flatMap(res => Ok(res.asJson))
         }
 
       case req @ POST -> Root / "link" / "unfurl" =>
@@ -40,7 +41,8 @@ object LinkUnfurlRoutes:
                 case None =>
                   BadRequest(Json.obj("error" -> "missing url field".asJson))
                 case Some(rawUrl) =>
-                  LinkUnfurlService.unfurl(rawUrl).flatMap(res => Ok(res.asJson))
+                  val refresh = body.hcursor.get[Boolean]("refresh").getOrElse(false)
+                  LinkUnfurlService.unfurl(rawUrl, refresh).flatMap(res => Ok(res.asJson))
           }
         }
 

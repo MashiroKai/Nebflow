@@ -292,3 +292,92 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       assert(m2.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
       assertEquals(hits.get(), 3) // 1 for /html, 1 for /huge.png (Content-Length fast reject), 1 for /404.png
     }
+
+  test("transient failure uses shorter negative cache TTL and refresh=true bypasses negative cache"):
+    val hits = new AtomicInteger(0)
+    var clock = System.currentTimeMillis()
+    withLocalServer { ex =>
+      if ex.getRequestURI.getPath == "/repo" then
+        val n = hits.incrementAndGet()
+        if n == 1 then sendHtml(ex, 429, "rate limited")
+        else sendHtml(ex, 200, "<html><head><title>Recovered</title></head></html>")
+      else sendHtml(ex, 404, "no favicon")
+    } { port =>
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "retry.example", List(InetAddress.getLoopbackAddress)))
+      val svc = new LinkUnfurlService.Instance(now = () => clock, gate = testGate)
+      val url = s"http://retry.example:$port/repo"
+
+      val r1 = svc.unfurl(url).unsafeRunSync()
+      assertEquals(r1.status, LinkUnfurlService.StatusPendingVerify)
+      assertEquals(r1.reason, Some("http-429"))
+      assertEquals(hits.get(), 1)
+
+      // Within 30s transient TTL -> cached
+      clock += 10_000L
+      val r2 = svc.unfurl(url).unsafeRunSync()
+      assertEquals(r2.status, LinkUnfurlService.StatusPendingVerify)
+      assertEquals(hits.get(), 1)
+
+      // Past 30s transient TTL (well before 120s permanent TTL) -> retries and succeeds
+      clock += 25_000L
+      val r3 = svc.unfurl(url).unsafeRunSync()
+      assertEquals(r3.status, LinkUnfurlService.StatusOk)
+      assertEquals(r3.title, Some("Recovered"))
+      assertEquals(hits.get(), 2)
+    }
+
+    // refresh=true bypasses negative cache immediately
+    val hits2 = new AtomicInteger(0)
+    withLocalServer { ex =>
+      if ex.getRequestURI.getPath == "/" then
+        val n = hits2.incrementAndGet()
+        if n == 1 then sendHtml(ex, 503, "busy")
+        else sendHtml(ex, 200, "<html><head><title>Fresh</title></head></html>")
+      else sendHtml(ex, 404, "no favicon")
+    } { port =>
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "refresh.example", List(InetAddress.getLoopbackAddress)))
+      val svc = new LinkUnfurlService.Instance(gate = testGate)
+      val url = s"http://refresh.example:$port/"
+      assertEquals(svc.unfurl(url).unsafeRunSync().status, LinkUnfurlService.StatusPendingVerify)
+      val refreshed = svc.unfurl(url, refresh = true).unsafeRunSync()
+      assertEquals(refreshed.status, LinkUnfurlService.StatusOk)
+      assertEquals(refreshed.title, Some("Fresh"))
+      assertEquals(hits2.get(), 2)
+    }
+
+  test("unfurl falls back to next resolved address on connect failure"):
+    // Pick an unbound local port for the bad address? Instead use a 2nd ServerSocket closed immediately, or test multi-addr
+    // by returning an address that refuses vs loopback: actually both hit loopback on `port`, so test with a non-routable
+    // RFC5737 TEST-NET-1? Better: use a closed local server? No, port is in URI. Instead, test IPv6 ::1 (not bound by 127.0.0.1 server) + 127.0.0.1!
+    withLocalServer { ex =>
+      val ua = Option(ex.getRequestHeaders.getFirst("User-Agent")).getOrElse("")
+      val csp = "default-src 'none'; " + ("img-src https://example.com; " * 80)
+      ex.getResponseHeaders.set("Content-Security-Policy", csp)
+      sendHtml(
+        ex,
+        200,
+        s"""<html><head>
+           |<meta property="og:site_name" content="GitHub">
+           |<meta property="og:title" content="GitHub · Change is constant ($ua)">
+           |<meta property="og:image" content="https://images.ctfassets.net/og.jpg">
+           |<link rel="fluid-icon" href="/fluidicon.png">
+           |</head><body>ok</body></html>""".stripMargin
+      )
+    } { port =>
+      // 127.0.0.2 or ::1 may not be bound if HttpServer binds 127.0.0.1? LocalServer binds InetAddress.getLoopbackAddress() (127.0.0.1).
+      // 127.0.0.2 refuses connection immediately on Windows/Linux? Wait: on Windows 127.0.0.2 connects to loopback too if bound to 0.0.0.0,
+      // whereas InetAddress.getByName("::1") is not bound when bound to 127.0.0.1!
+      val ipv6Loopback = InetAddress.getByName("::1")
+      val ipv4Loopback = InetAddress.getByName("127.0.0.1")
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "github.example", List(ipv6Loopback, ipv4Loopback)))
+      val svc = new LinkUnfurlService.Instance(gate = testGate)
+      val res = svc.unfurl(s"http://github.example:$port/").unsafeRunSync()
+      assertEquals(res.status, LinkUnfurlService.StatusOk)
+      assertEquals(res.siteName, Some("GitHub"))
+      assert(res.title.exists(_.contains("LinkUnfurl/1.0")), s"expected compatible UA in title, got ${res.title}")
+      assertEquals(res.image, Some("https://images.ctfassets.net/og.jpg"))
+      assertEquals(res.favicon, Some(s"http://github.example:$port/fluidicon.png"))
+    }
