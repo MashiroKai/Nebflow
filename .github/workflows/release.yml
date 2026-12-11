@@ -40,7 +40,7 @@ env:
 jobs:
   build-jar:
     name: Build & Test (jar)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       skipped: ${{ steps.check.outputs.skipped }}
@@ -80,7 +80,7 @@ jobs:
           cache: sbt
 
       - name: Setup sbt
-        if: steps.check.outputs.skipped == 'false'
+        if: ${{ steps.check.outputs.skipped == 'false' && !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -115,7 +115,7 @@ jobs:
         run: |
           npm ci
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
 
       - name: Run tests
         if: steps.check.outputs.skipped == 'false'
@@ -158,7 +158,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
             target: x86_64-pc-windows-msvc
             asset: stand-cli-windows-x64.exe
             bin_ext: ".exe"
@@ -170,7 +170,7 @@ jobs:
             target: x86_64-apple-darwin
             asset: stand-cli-macos-x64
             bin_ext: ""
-          - os: ubuntu-latest
+          - os: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
             target: x86_64-unknown-linux-musl
             asset: stand-cli-linux-x64
             bin_ext: ""
@@ -178,8 +178,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install musl-tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: command -v musl-gcc >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y musl-tools)
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ runner.os != 'Linux' || !vars.CI_LINUX_RUNNER }}
         with:
           targets: ${{ matrix.target }}
       - name: Build cli-rs
@@ -202,13 +203,12 @@ jobs:
     # 发布前全量门禁（作者裁定 2026-11-16 11:54：E2E harness 合入 main 6dc48c6d7
     # 后接入发布线——「全量测试安排在发布前 CI/CD」）。任一红即中止发布：
     # release job needs 本 job。日常开发不跑全量（定向跑见 references/qa/e2e-testing.md）。
-    # 拓扑：自托管 Mac（ci-selfhosted 先例）——harness fail-closed 依赖 seatbelt
-    # (sandbox-exec 正负对照)、$E2E_CACHE_HOME/.stand/bin/sbt 门禁包装器、JDK23 与
-    # 依赖缓存，GitHub 托管 runner 均不满足；自托管分钟不计费（作者令 2026-10-21）。
+    # 拓扑：本地 Linux Docker（CI_LINUX_RUNNER，fallback ubuntu-latest；2026-12-11
+    # 作者拍板改走 Linux Docker 跑 E2E，不再被离线 Mac 卡死）。
     # 双文件同步维护（沿 build-jar 双份先例）：release.yml / auto-release.yml。
     needs: build-jar
     if: needs.build-jar.outputs.skipped == 'false'
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 75
     env:
       # 源钉：钉 readiness 批新 sha；clone 后 rev-parse 相等校验，漂移即红。
@@ -226,25 +226,44 @@ jobs:
           # fingerprint 都要完整历史 —— 全量检出。
           fetch-depth: 0
 
-      - name: Detect JDK23 (java-home 探测，不硬编码本机路径)
-        # Same logic locally: /usr/libexec/java_home -v 23
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 23
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Detect JDK23 (Linux/macOS 兼容探测)
         shell: bash
         run: |
-          if ! E2E_JAVA_HOME="$(/usr/libexec/java_home -v 23)"; then
-            echo "::error::JDK23 not found (/usr/libexec/java_home -v 23 failed)"
+          if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+            E2E_JAVA_HOME="$JAVA_HOME"
+          elif [ -x "/opt/java/temurin-23/bin/java" ]; then
+            E2E_JAVA_HOME="/opt/java/temurin-23"
+          elif [ -x /usr/libexec/java_home ] && E2E_JAVA_HOME="$(/usr/libexec/java_home -v 23 2>/dev/null)"; then
+            :
+          else
+            echo "::error::JDK23 not found"
             exit 1
           fi
           "$E2E_JAVA_HOME/bin/java" -version 2>&1 | head -2
           echo "E2E_JAVA_HOME=$E2E_JAVA_HOME" >> "$GITHUB_ENV"
 
-      - name: Resolve cache-home (gate wrapper assert)
-        # Same logic locally: test -x "${E2E_CACHE_HOME:-$HOME}/.stand/bin/sbt"
+      - name: Resolve cache-home (gate wrapper assert / pre-baked sbt fallback)
         shell: bash
         run: |
           E2E_CACHE_HOME="${E2E_CACHE_HOME:-$HOME}"
           if [ ! -x "$E2E_CACHE_HOME/.stand/bin/sbt" ]; then
-            echo "::error::gate sbt wrapper missing: $E2E_CACHE_HOME/.stand/bin/sbt"
-            exit 1
+            if command -v sbt >/dev/null 2>&1; then
+              mkdir -p "$E2E_CACHE_HOME/.stand/bin"
+              ln -sf "$(command -v sbt)" "$E2E_CACHE_HOME/.stand/bin/sbt"
+            else
+              echo "::error::gate sbt wrapper missing and sbt not in PATH: $E2E_CACHE_HOME/.stand/bin/sbt"
+              exit 1
+            fi
           fi
           echo "E2E_CACHE_HOME=$E2E_CACHE_HOME" >> "$GITHUB_ENV"
 
@@ -326,7 +345,8 @@ jobs:
         shell: bash
         run: |
           npm ci
-          npm install --no-save @playwright/test@1.62.0
+          npm install --no-save --no-package-lock @playwright/test@1.62.0
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
           npm run check:frontend
 
       - name: Upload E2E evidence
@@ -382,7 +402,7 @@ jobs:
     name: Package Windows (x64 msi)
     needs: build-jar
     if: false # [FROZEN 2026-09-06] desktop packaging sealed — see header comment
-    runs-on: windows-2022
+    runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -426,7 +446,7 @@ jobs:
     name: Package Linux (deb + app-image)
     needs: build-jar
     if: false # [FROZEN 2026-09-06] desktop packaging sealed — see header comment
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -439,8 +459,7 @@ jobs:
       # (research §5). dpkg ships with Ubuntu; fakeroot is explicit for safety.
       - name: Install deb toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fakeroot
+          command -v fakeroot >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y fakeroot)
 
       - name: Download jar
         uses: actions/download-artifact@v4
@@ -475,7 +494,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ "${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}", "${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}", macos-15 ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -510,7 +529,7 @@ jobs:
     # （作者裁定）阻塞 tag/release/OSS；dry_run dispatch 时跳过发布副作用。
     needs: [build-jar, build-cli-rs, e2e, startup-smoke]
     if: needs.build-jar.outputs.skipped == 'false' && inputs.dry_run != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

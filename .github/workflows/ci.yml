@@ -23,7 +23,8 @@ jobs:
   # Tier 2（托管 Ubuntu 阻断门禁）：跨平台稳定通过子集 + check-cross-platform + check-windowless-win
   cross-platform-gates:
     name: Cross-platform blocking gates (Ubuntu)
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +74,7 @@ jobs:
   # Tier 1 macOS 自托管档（在线即跑、离线跳过不阻断 PR；夜间全量与 beta/stable 发版前必跑）
   macos-selfhosted:
     name: macOS self-hosted gate (advisory on PR)
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') }}
     continue-on-error: true
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 25
@@ -90,7 +91,8 @@ jobs:
 
   dropdown-contract:
     name: Dropdown contract
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -104,14 +106,15 @@ jobs:
       - name: Dropdown single-control guard
         run: node scripts/check-dropdown-single-control.mjs
       - run: npm install --no-save --no-package-lock @playwright/test@1.62.0
-      - run: npx playwright install --with-deps chromium
+      - run: '[ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium'
       - run: node tests/dropdown-menu.test.mjs
       - run: node tests/project-open-contract.test.mjs
 
   static:
     name: Static quality gates
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,15 +132,20 @@ jobs:
       - name: Install Playwright (visual-baseline gates)
         run: |
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
       - name: Install Python test dependency
-        run: python3 -m pip install PyYAML==6.0.2
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install PyYAML==6.0.2
       - name: Checkout-only static registry (advisory until 22 existing debts cleared)
         continue-on-error: true
         run: npm run check:static
       - name: Official OpenSpec validation
         if: ${{ !cancelled() }}
-        run: npm run check:openspec -- --download
+        run: |
+          if command -v openspec >/dev/null 2>&1; then
+            npm run check:openspec -- --binary "$(command -v openspec)"
+          else
+            npm run check:openspec -- --download
+          fi
       - name: Explicit-base SDD coverage
         if: ${{ !cancelled() }}
         shell: bash
@@ -174,7 +182,8 @@ jobs:
 
   mobile-send-scale-lint:
     name: Mobile send / voice scale lint
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -184,16 +193,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install --no-save --no-package-lock @playwright/test@1.62.0
-      - run: npx playwright install --with-deps chromium
+      - run: '[ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium'
       - run: STAND_TEST_DATA_ROOT="$(mktemp -d)" node tests/mobile-send-scale.mjs
 
   user-knowledge-gate:
     name: User Knowledge Gate (#338)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Fail-fast static gate: user-specific knowledge (provider gateway IDs,
     # personal paths, API keys) must not leak into src/main Scala sources.
     # Same logic locally: bash scripts/check-user-knowledge.sh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check src/main for user-specific identifiers
@@ -201,6 +211,7 @@ jobs:
 
   plugin-seed-parity:
     name: Plugin seed parity (approved standard present in the seed tree)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Seed-parity gate (2026-11-05 seed-parity batch). Why it exists: three
     # batches of approved wiki-docs rules (clause 6 images-live-with-the-doc,
@@ -218,7 +229,7 @@ jobs:
     # Same logic locally: tools/plugin-seed-parity --self-check (or
     # `make plugin-seed-parity`, which also runs the drift leg when the
     # instance is present).
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Seed self-check (R1-R9 + allowlist block + fixture case count)
@@ -226,11 +237,12 @@ jobs:
 
   dead-logging-gate:
     name: Dead Logging Gate
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Fail-fast static gate: NebflowLogger double-wrap (IO(IO[Unit]) — inner
     # log never runs; all known instances sat on error-recovery paths).
     # Same logic locally: bash scripts/check-dead-logging.sh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check src/main for NebflowLogger double-wrap
@@ -238,6 +250,7 @@ jobs:
 
   jdk-baseline-gate:
     name: JDK Baseline Gate (21)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Fail-fast static gate. TWO constants, NOT one number:
     #   JDK_BASELINE        = 21  runtime floor, declared on five surfaces —
@@ -257,7 +270,7 @@ jobs:
     # docker-test because it needs the assembly artifact; same script, --jar mode.
     # No needs: runs in parallel with compile and fails in seconds.
     # Same logic locally: bash scripts/check-jdk-baseline.sh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Assert JDK 21 across every declaration surface (+ bytecode target below the floor)
@@ -265,6 +278,7 @@ jobs:
 
   installer-home-gate:
     name: Installer Default Home Gate (~/.stand)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Fail-fast static gate (再生治本批 2026-10-22): the installer/shim default
     # home is STAND_HOME env first, then brand homeDirName (~/.stand) — the
@@ -273,7 +287,7 @@ jobs:
     # re-seeded 153M of ~/.nebflow scaffolding on 10-20 after the data-root
     # migration; this gate pins the switch shut.
     # Same logic locally: bash scripts/check-installer-home.sh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Assert installer default home derives from STAND_HOME / brand homeDirName
@@ -281,6 +295,7 @@ jobs:
 
   legacy-domain-gate:
     name: Legacy Domain Gate (retired bare domain)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # Fail-fast static gate (#831 旧域清扫批 2026-10-25): the RETIRED bare
     # domain must not reappear as a browser-entry literal — install/portal/
@@ -289,7 +304,7 @@ jobs:
     # exempt by the bare-domain regex; frozen history/tool/guard paths are
     # whitelisted IN the script, each entry with a justification.
     # Same logic locally: node scripts/check-legacy-domain.mjs
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Assert no bare retired-domain literal outside the whitelist
@@ -297,6 +312,7 @@ jobs:
 
   no-tracked-artifacts-gate:
     name: No Tracked Artifacts Gate (过程产物不入库)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 10
     # 与协作方对齐批 2026-11-03 (Mashiro 提，作者批准): docs/ reports/ evidence/
     # reports-evidence/ 是过程产物目录，只存在于工作区，绝不进索引。它们曾靠
@@ -307,7 +323,7 @@ jobs:
     # 否则「零命中」只是假绿 —— 检测器瞎了必须红，不能静默放行。
     # 退出码非 0 = 有产物被跟踪（或 git 面不可信）。
     # Same logic locally: bash scripts/check-no-tracked-artifacts.sh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Assert no process-artifact directory is tracked
@@ -315,6 +331,7 @@ jobs:
 
   lint:
     name: Lint (scalafmt + scalafix)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 25
     # Format gate: `make lint` / `make check` existed but were never wired into
     # CI — only -Xfatal-warnings compile was enforced. This job runs the same
@@ -325,7 +342,7 @@ jobs:
     # for-comprehensions with by-name guard helpers) and the residual
     # OrganizeImports drift was auto-fixed with `sbt scalafix`, so
     # `scalafix --check` now holds at green on this branch.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -334,6 +351,7 @@ jobs:
           java-version: 23
           cache: sbt
       - name: Setup sbt
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -351,11 +369,13 @@ jobs:
 
   cli-rs:
     name: Rust Thin CLI (cli-rs)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         with:
           components: clippy
       - name: Test cli-rs
@@ -365,12 +385,13 @@ jobs:
 
   compile:
     name: Compile & Core Tests (${{ matrix.os }})
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 35
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ "${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}", "${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}", macos-15 ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -379,6 +400,7 @@ jobs:
           java-version: 23
           cache: sbt
       - name: Setup sbt
+        if: ${{ runner.os != 'Linux' || !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -428,8 +450,9 @@ jobs:
     # 拒绝 6138/8080/<1024；端口已占用则拒绝复用；只 kill 自己 spawn 的进程组。
     # Linux-only（脚本的端口复核用 lsof）：Windows runner 走静态腿已足够。
     name: API route existence (live)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -438,6 +461,7 @@ jobs:
           java-version: 23
           cache: sbt
       - name: Setup sbt
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -452,6 +476,7 @@ jobs:
 
   test:
     name: Test
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # 首轮实测（scratch run 40051038872）：GitHub 4 核 ubuntu 冷缓存全量 >45min
     # 未完成（仍在线性执行 suite、非挂死）⇒ 放宽到 90min。本机 M 芯全量约
     # 15–30min 的 suite 在 4 核无热缓存 runner 上时长量级不同，勿按本机体感设限。
@@ -464,7 +489,7 @@ jobs:
     # 已全局加）保证 OOM 立即红、不再僵死烧满超时。
     env:
       SBT_OPTS: "-Xms512m -Xmx6g -XX:MaxMetaspaceSize=2g"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     needs: compile
     steps:
       - uses: actions/checkout@v4
@@ -474,6 +499,7 @@ jobs:
           java-version: 23
           cache: sbt
       - name: Setup sbt
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -483,7 +509,7 @@ jobs:
           echo "/tmp/sbt-bin" >> $GITHUB_PATH
       - name: Install ripgrep (Glob/Grep runtime dependency)
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: command -v rg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ripgrep)
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -493,14 +519,15 @@ jobs:
         run: |
           npm ci
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
       - name: Run tests
         run: sbt test
 
   assembly:
     name: Build JAR
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     needs: [static, compile, test]
     steps:
       - uses: actions/checkout@v4
@@ -527,6 +554,7 @@ jobs:
         # a `node scripts/build-web.mjs --strip-friends` artifact.
         run: node tests/release-strip-friends.static.mjs
       - name: Setup sbt
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -558,13 +586,14 @@ jobs:
 
   smoke-test:
     name: Smoke Test (${{ matrix.os }})
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 20
     runs-on: ${{ matrix.os }}
     needs: assembly
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ "${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}", "${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}", macos-15 ]
     steps:
       - uses: actions/checkout@v4
       - name: Brand values from brand.conf
@@ -649,8 +678,9 @@ jobs:
 
   frontend-smoke:
     name: Frontend Smoke (Playwright, real backend)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     needs: assembly
     steps:
       - uses: actions/checkout@v4
@@ -676,7 +706,7 @@ jobs:
       - name: Install Playwright
         run: |
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
       - name: Start server (fresh home, real jar)
         shell: bash
         run: |
@@ -765,10 +795,11 @@ jobs:
 
   review-registration-observation:
     name: Registered browser regressions (non-blocking observation)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # These previously unregistered suites have known failures and fixture requirements.
     # Report each leg independently; promotion to a blocking gate requires green evidence.
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -780,11 +811,12 @@ jobs:
           distribution: temurin
           java-version: 23
       - uses: sbt/setup-sbt@v1
+        if: ${{ !vars.CI_LINUX_RUNNER }}
       - name: Install browser dependencies
         run: |
           npm ci
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
       - name: Mobile touch targets
         continue-on-error: true
         run: node tests/mobile-touch-target.spec.mjs --out "$RUNNER_TEMP/touch-targets.json"
@@ -801,7 +833,8 @@ jobs:
 
   row-center-lint:
     name: Rendered row-center lint
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -811,12 +844,13 @@ jobs:
       - name: Install Playwright
         run: |
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium
       - name: Check rendered rows
         run: PW_SELFCONTAINED_ONLY=1 npx playwright test tests/ask-mail-channel.spec.mjs -g 'row-center' --reporter=line
 
   frontend-specs:
     name: Frontend Specs (self-contained suite, Playwright)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # 2026-10-24 CI 迁移批：补足 node 全量面。本机全量 = sbt test + tests/*.spec.mjs；
     # 此前 CI 只跑 smoke.spec.mjs 一个。本 job 跑自足 spec（自带 stub 服务 /
     # page.route 静态面 / WS 回放，零后端零外网）中走 @playwright/test 的全部——
@@ -826,7 +860,7 @@ jobs:
     # 首轮观察期 continue-on-error：这批 spec 从未在 CI 跑过，先取一轮真实基线
     # （失败列表在 job 日志可见），全绿后翻成硬门禁（= 删除本行）。
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -839,6 +873,7 @@ jobs:
           java-version: 23
           cache: sbt
       - name: Setup sbt
+        if: ${{ !vars.CI_LINUX_RUNNER }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -851,7 +886,7 @@ jobs:
         # mdscroll-toc-scroll 四个 spec 显式 import webkit（Safari 行为兼容面）。
         run: |
           npm install --no-save --no-package-lock @playwright/test@1.62.0
-          npx playwright install --with-deps chromium webkit
+          [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}" ] || npx playwright install --with-deps chromium webkit
       - name: Run self-contained spec suite
         env:
           # project-panel-archive.spec.mjs 的默认 SHOT_DIR 是 mac 形态
@@ -881,8 +916,9 @@ jobs:
 
   docker-test:
     name: Docker Build Test
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     needs: assembly
     steps:
       - uses: actions/checkout@v4
@@ -901,11 +937,21 @@ jobs:
         run: docker build --build-arg lower_name=${LOWER_NAME} -t ${LOWER_NAME}:test .
       - name: Test container starts
         run: |
-          docker run -d --name ${LOWER_NAME}-test -p 6138:6138 ${LOWER_NAME}:test
-          sleep 5
-          docker logs ${LOWER_NAME}-test 2>&1 | head -20
-          curl -sf http://localhost:6138/api/health || echo "Health check failed"
-          docker stop ${LOWER_NAME}-test
+          if [ -f /.dockerenv ]; then
+            docker run -d --name ${LOWER_NAME}-test ${LOWER_NAME}:test
+            sleep 5
+            docker logs ${LOWER_NAME}-test 2>&1 | head -20
+            CID_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ${LOWER_NAME}-test)
+            curl -sf "http://${CID_IP}:6138/api/health" || echo "Health check failed"
+            docker stop ${LOWER_NAME}-test
+            docker rm -f ${LOWER_NAME}-test || true
+          else
+            docker run -d --name ${LOWER_NAME}-test -p 6138:6138 ${LOWER_NAME}:test
+            sleep 5
+            docker logs ${LOWER_NAME}-test 2>&1 | head -20
+            curl -sf http://localhost:6138/api/health || echo "Health check failed"
+            docker stop ${LOWER_NAME}-test
+          fi
       - name: Java 17 reproduction — banner reachable + self-repair path alive (A-7b/A-6)
         # The only assertion that makes "Java 17 is incompatible" visible in CI:
         # the step above never fails on a broken container — `curl -sf … || echo`

@@ -1,0 +1,100 @@
+# Stand CI Self-Hosted Runner Fleet (4-instance starter template, 1 job/instance)
+# Usage:
+#   export RUNNER_URL=https://github.com/MashiroKai/Nebflow   # or scratch repo
+#   # Put registration token in /var/lib/stand-runner/secrets/runner_token (chmod 600)
+#   # Put read-only SSH deploy key in /var/lib/stand-runner/secrets/github_deploy_key (chmod 600)
+#   docker compose -f ops/ci-runner/docker-compose.yml up -d
+
+x-runner-common: &runner-common
+  image: stand-ci-runner:20261210
+  restart: unless-stopped
+  cpus: 6.0
+  mem_limit: 10g
+  pids_limit: 2048
+  environment:
+    RUNNER_URL: ${RUNNER_URL:?set RUNNER_URL}
+    RUNNER_TOKEN_FILE: /run/secrets/runner_token
+    RUNNER_LABELS: ${RUNNER_LABELS:-stand-linux,linux,x64}
+    COURSIER_REPOSITORIES: "ivy2Local|https://maven.aliyun.com/repository/public|https://repo1.maven.org/maven2"
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - stand_ci_artifacts:/ci-artifacts
+    - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/runner_token:/run/secrets/runner_token:ro
+    - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/github_deploy_key:/run/secrets/github_deploy_key:ro
+
+services:
+  runner-1:
+    <<: *runner-common
+    container_name: stand-runner-1
+    hostname: stand-runner-1
+    environment:
+      RUNNER_URL: ${RUNNER_URL:?set RUNNER_URL}
+      RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      RUNNER_LABELS: ${RUNNER_LABELS:-stand-linux,linux,x64}
+      RUNNER_NAME: ${RUNNER_PREFIX:-spe3uda}-linux-1
+      RUNNER_WORKDIR: /var/lib/stand-runner/work/runner-1
+      COURSIER_REPOSITORIES: "ivy2Local|https://maven.aliyun.com/repository/public|https://repo1.maven.org/maven2"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - stand_ci_artifacts:/ci-artifacts
+      # Same host & container path so DooD `docker run -v $WORKSPACE/...` works seamlessly
+      - /var/lib/stand-runner/work/runner-1:/var/lib/stand-runner/work/runner-1
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/runner_token:/run/secrets/runner_token:ro
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/github_deploy_key:/run/secrets/github_deploy_key:ro
+
+  runner-2:
+    <<: *runner-common
+    container_name: stand-runner-2
+    hostname: stand-runner-2
+    environment:
+      RUNNER_URL: ${RUNNER_URL:?set RUNNER_URL}
+      RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      RUNNER_LABELS: ${RUNNER_LABELS:-stand-linux,linux,x64}
+      RUNNER_NAME: ${RUNNER_PREFIX:-spe3uda}-linux-2
+      RUNNER_WORKDIR: /var/lib/stand-runner/work/runner-2
+      COURSIER_REPOSITORIES: "ivy2Local|https://maven.aliyun.com/repository/public|https://repo1.maven.org/maven2"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - stand_ci_artifacts:/ci-artifacts
+      - /var/lib/stand-runner/work/runner-2:/var/lib/stand-runner/work/runner-2
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/runner_token:/run/secrets/runner_token:ro
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/github_deploy_key:/run/secrets/github_deploy_key:ro
+
+  runner-3:
+    <<: *runner-common
+    container_name: stand-runner-3
+    hostname: stand-runner-3
+    environment:
+      RUNNER_URL: ${RUNNER_URL:?set RUNNER_URL}
+      RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      RUNNER_LABELS: ${RUNNER_LABELS:-stand-linux,linux,x64}
+      RUNNER_NAME: ${RUNNER_PREFIX:-spe3uda}-linux-3
+      RUNNER_WORKDIR: /var/lib/stand-runner/work/runner-3
+      COURSIER_REPOSITORIES: "ivy2Local|https://maven.aliyun.com/repository/public|https://repo1.maven.org/maven2"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - stand_ci_artifacts:/ci-artifacts
+      - /var/lib/stand-runner/work/runner-3:/var/lib/stand-runner/work/runner-3
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/runner_token:/run/secrets/runner_token:ro
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/github_deploy_key:/run/secrets/github_deploy_key:ro
+
+  runner-4:
+    <<: *runner-common
+    container_name: stand-runner-4
+    hostname: stand-runner-4
+    environment:
+      RUNNER_URL: ${RUNNER_URL:?set RUNNER_URL}
+      RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      RUNNER_LABELS: ${RUNNER_LABELS:-stand-linux,linux,x64}
+      RUNNER_NAME: ${RUNNER_PREFIX:-spe3uda}-linux-4
+      RUNNER_WORKDIR: /var/lib/stand-runner/work/runner-4
+      COURSIER_REPOSITORIES: "ivy2Local|https://maven.aliyun.com/repository/public|https://repo1.maven.org/maven2"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - stand_ci_artifacts:/ci-artifacts
+      - /var/lib/stand-runner/work/runner-4:/var/lib/stand-runner/work/runner-4
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/runner_token:/run/secrets/runner_token:ro
+      - ${RUNNER_SECRETS_DIR:-/var/lib/stand-runner/secrets}/github_deploy_key:/run/secrets/github_deploy_key:ro
+
+volumes:
+  stand_ci_artifacts:
