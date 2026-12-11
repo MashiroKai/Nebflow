@@ -3346,9 +3346,6 @@ export default {
   'agentManager.saved': 'Saved',
   'agentManager.save': 'Save',
   'agentManager.builtinNote': 'Built-in agent: the system prompt is defined in code (read-only); the model chain is adjustable in the /model panel',
-  // === Plugins page (2026-09-13 no-gate batch: presence-trust; 2026-09-14 panel-convergence
-  //     batch: block/unblock UI fully retired + dispatch switch renamed «Dispatcher visibility»
-  //     and moved to the card's top-right, en/zh paired) ===
   'plugins.list': 'Plugins',
   'plugins.listHint': 'Unified plugin system: skills and MCP enable per plugin. Installed plugins are ready to use. This switch only affects FUTURE task dispatches (nodes already running keep their grant); stopping a plugin goes through the API / CLI (the panel offers no block entry)',
   'plugins.empty': 'No plugins',

@@ -3256,8 +3256,6 @@ export default {
   'agentManager.saved': '已保存',
   'agentManager.save': '保存',
   'agentManager.builtinNote': '内置 agent：系统提示词由代码定义（只读）；模型链可在 /model 面板调整',
-  // === 插件页（2026-09-13 无审批批：在位即信任；2026-09-14 面板收敛批：
-  //     封禁/解封 UI 全量退场 + 派发开关改「任务分发器可见性」并移到卡片右上，en/zh 成对） ===
   'plugins.list': '插件',
   'plugins.listHint': '统一插件系统：技能与 MCP 以插件为单位。装好即可用。本开关只影响未来任务派发（已在跑的节点保持其许可）；停用某个插件走 API / CLI（面板不提供封禁入口）',
   'plugins.empty': '暂无插件',
