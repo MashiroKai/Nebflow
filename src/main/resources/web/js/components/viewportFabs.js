@@ -6,6 +6,16 @@
 import { createIconsIn } from '../utils.js';
 
 const VALID_CORNERS = ['tl', 'tr', 'bl', 'br'];
+const BOTTOM_CORNERS = new Set(['bl', 'br']);
+const MOBILE_MAX_BOTTOM_PER_CORNER = 2;
+
+function isMobileViewport() {
+  if (typeof document !== 'undefined' && document.body?.classList.contains('mobile-layer')) return true;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 768px)').matches;
+  }
+  return false;
+}
 
 /**
  * @typedef {{
@@ -69,10 +79,14 @@ function buildFabButton(item, corner, isPillMember) {
  *
  * @param {HTMLElement} container
  * @param {Partial<Record<'tl'|'tr'|'bl'|'br', Array<ViewportFabItem>>>} corners
- * @param {{ maxPerCorner?: number }} [opts]
+ * @param {{ maxPerCorner?: number, mobileMaxBottomPerCorner?: number, balanceBottom?: boolean }} [opts]
  */
 export function mountCornerFabs(container, corners = {}, opts = {}) {
   const maxPerCorner = typeof opts.maxPerCorner === 'number' && opts.maxPerCorner > 0 ? opts.maxPerCorner : 3;
+  const mobileMaxBottom = typeof opts.mobileMaxBottomPerCorner === 'number' && opts.mobileMaxBottomPerCorner > 0
+    ? Math.min(MOBILE_MAX_BOTTOM_PER_CORNER, opts.mobileMaxBottomPerCorner)
+    : MOBILE_MAX_BOTTOM_PER_CORNER;
+  const balanceBottom = opts.balanceBottom === true;
   if (container && typeof getComputedStyle === 'function' && getComputedStyle(container).position === 'static') {
     container.style.position = 'relative';
   }
@@ -82,13 +96,39 @@ export function mountCornerFabs(container, corners = {}, opts = {}) {
   /** @type {Record<string, HTMLElement>} */
   const cornerNodes = {};
 
-  const renderCorner = (corner) => {
+  const capFor = (corner) => (BOTTOM_CORNERS.has(corner) && isMobileViewport()
+    ? Math.min(maxPerCorner, mobileMaxBottom)
+    : maxPerCorner);
+
+  const computeBalancedBottom = () => {
+    const blAll = (Array.isArray(cornerState.bl) ? cornerState.bl : []).filter((i) => i && !i.hidden);
+    const brAll = (Array.isArray(cornerState.br) ? cornerState.br : []).filter((i) => i && !i.hidden);
+    const blCap = capFor('bl');
+    const brCap = capFor('br');
+    if (!balanceBottom) {
+      return { bl: blAll.slice(0, blCap), br: brAll.slice(0, brCap) };
+    }
+    const bl = blAll.slice(0, blCap);
+    const br = brAll.slice(0, brCap);
+    const blExtra = blAll.slice(blCap);
+    const brExtra = brAll.slice(brCap);
+    while (blExtra.length && br.length < brCap) br.push(blExtra.shift());
+    while (brExtra.length && bl.length < blCap) bl.push(brExtra.shift());
+    if (bl.length >= 2 && br.length === 0 && brCap >= 1) br.push(bl.pop());
+    else if (br.length >= 2 && bl.length === 0 && blCap >= 1) bl.push(br.pop());
+    return { bl, br };
+  };
+
+  const renderCorner = (corner, overrideItems = null) => {
     if (cornerNodes[corner]) {
       cornerNodes[corner].remove();
       delete cornerNodes[corner];
     }
-    const raw = Array.isArray(cornerState[corner]) ? cornerState[corner].filter(Boolean) : [];
-    const visibleItems = raw.filter((item) => !item.hidden).slice(0, maxPerCorner);
+    const visibleItems = overrideItems
+      ? overrideItems
+      : (Array.isArray(cornerState[corner]) ? cornerState[corner].filter(Boolean) : [])
+          .filter((item) => !item.hidden)
+          .slice(0, capFor(corner));
     if (!visibleItems.length) return;
 
     if (visibleItems.length === 1) {
@@ -107,11 +147,30 @@ export function mountCornerFabs(container, corners = {}, opts = {}) {
     }
   };
 
+  const renderBottomPair = () => {
+    const { bl, br } = computeBalancedBottom();
+    if (Array.isArray(cornerState.bl) || bl.length) renderCorner('bl', bl);
+    if (Array.isArray(cornerState.br) || br.length) renderCorner('br', br);
+  };
+
   for (const corner of VALID_CORNERS) {
     if (Array.isArray(corners[corner])) {
       cornerState[corner] = corners[corner];
-      renderCorner(corner);
+      if (!BOTTOM_CORNERS.has(corner)) renderCorner(corner);
     }
+  }
+  renderBottomPair();
+
+  const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 768px)')
+    : null;
+  const onViewportFlip = () => {
+    renderBottomPair();
+    if (typeof lucide !== 'undefined') createIconsIn(container);
+  };
+  if (mq) {
+    if (mq.addEventListener) mq.addEventListener('change', onViewportFlip);
+    else if (mq.addListener) mq.addListener(onViewportFlip);
   }
 
   if (typeof lucide !== 'undefined') createIconsIn(container);
@@ -128,10 +187,15 @@ export function mountCornerFabs(container, corners = {}, opts = {}) {
     setCorner(corner, nextItems) {
       if (!VALID_CORNERS.includes(corner)) return;
       cornerState[corner] = Array.isArray(nextItems) ? nextItems : [];
-      renderCorner(corner);
+      if (BOTTOM_CORNERS.has(corner)) renderBottomPair();
+      else renderCorner(corner);
       if (typeof lucide !== 'undefined') createIconsIn(container);
     },
     destroy() {
+      if (mq) {
+        if (mq.removeEventListener) mq.removeEventListener('change', onViewportFlip);
+        else if (mq.removeListener) mq.removeListener(onViewportFlip);
+      }
       for (const corner of Object.keys(cornerNodes)) {
         cornerNodes[corner]?.remove();
         delete cornerNodes[corner];

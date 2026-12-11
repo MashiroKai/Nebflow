@@ -35,6 +35,19 @@ for (const file of ['js/viewers/readerChrome.js', 'js/viewers/annotations.js', '
 // Closed ask/note morph seeds must not paint a second glass layer below the FAB.
 const askCss = read('css/ask.css');
 if (!/\.ask-dock\.closed\s+\.ask-input\s*,\s*\.note-dock\.closed\s+\.note-body\s*\{[^}]*visibility:\s*hidden\s*;/s.test(askCss)) failures.push('closed ask/note glass seeds must be hidden');
+// Bottom corner FAB balance & mobile <=2 per-side guardrails (2026-12-11).
+const viewportFabsSrc = read('js/components/viewportFabs.js');
+if (!/MOBILE_MAX_BOTTOM_PER_CORNER\s*=\s*2/.test(viewportFabsSrc) || !/mobileMaxBottomPerCorner/.test(viewportFabsSrc)) {
+  failures.push('js/components/viewportFabs.js: missing MOBILE_MAX_BOTTOM_PER_CORNER = 2 guardrail');
+}
+const mobileLayerCss = read('css/mobileLayer.css');
+if (!/\.stand-fab-group--bl\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+3\)/.test(mobileLayerCss)
+  || !/\.stand-fab-group--br\s*>\s*\.stand-fab-pill-btn:nth-child\(n\+3\)/.test(mobileLayerCss)) {
+  failures.push('css/mobileLayer.css: missing mobile bottom corner <=2 nth-child(n+3) guardrail');
+}
+if (!/\[data-type="pdf"\]\s+\.canvas-zoom-bar\s*\{[^}]*display:\s*flex/s.test(mobileLayerCss)) {
+  failures.push('css/mobileLayer.css: mobile PDF must keep .canvas-zoom-bar visible on bottom-left for left-right balance');
+}
 // 引用入口图标单源（mobile-tab-quote-icon 批 2026-11-19）：该字形经 XML 解析建节点
 // （quoteEntryIconNode），无 xmlns 的 <svg> 落 null 命名空间 ⇒ path 无描边、黑填充 ⇒ 图标不可见。
 // 门禁：单源字形串必须显式带 SVG 命名空间（运行期真渲染断言见 tests/canvas-tab-reference.spec.mjs R13）。
