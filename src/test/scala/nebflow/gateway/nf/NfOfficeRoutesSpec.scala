@@ -283,202 +283,311 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   }
 
   // ──────────────────────────────────────────────────────────────────────
-  // OnlyOffice 本地集成路由单测
+  // 单文件本地编辑器打开、元数据与 OOXML 轻量写回单测
   // ──────────────────────────────────────────────────────────────────────
 
-  private val testSigner = OnlyOfficeConfig.TokenSigner.ephemeral()
+  private def officeOnlyRoutes(cacheDir: os.Path): org.http4s.HttpRoutes[IO] =
+    NfOfficeRoutes.officeRoutes(store, policy, legs = noLegs, cacheDir = cacheDir)
 
-  private def ooRoutes(
-    cacheDir: os.Path,
-    settings: OnlyOfficeConfig.Settings = OnlyOfficeConfig.Settings(
-      enabled = true,
-      configuredOrigin = Some("http://127.0.0.1:8080"),
-      effectiveOrigin = "http://127.0.0.1:8080",
-      jwtSecret = None,
-      callbackBaseUrl = Some("http://host.docker.internal:6138")
-    ),
-    probe: NfOfficeRoutes.OnlyOfficeProbeFn = _ => IO.pure(true),
-    fetch: NfOfficeRoutes.OnlyOfficeFetchFn = _ => IO.pure("edited-bytes".getBytes(StandardCharsets.UTF_8))
-  ): org.http4s.HttpRoutes[IO] =
-    NfOfficeRoutes.officeRoutes(
-      store,
-      policy,
-      legs = noLegs,
-      cacheDir = cacheDir,
-      ooSettings = () => settings,
-      ooProbe = probe,
-      ooFetch = fetch,
-      ooSigner = testSigner
-    )
-
-  private def postJson(rt: org.http4s.HttpRoutes[IO], path: String, body: String, authHeader: Option[String] = None) =
-    val baseReq = Request[IO](Method.POST, Uri.unsafeFromString(path))
-      .withEntity(body)
-    val req = authHeader match
-      case Some(h) => baseReq.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Authorization"), h))
-      case None => baseReq
+  private def postJson(rt: org.http4s.HttpRoutes[IO], path: String, body: String) =
+    val req = Request[IO](Method.POST, Uri.unsafeFromString(path)).withEntity(body)
     rt(req).value.unsafeRunSync().get
 
-  test("onlyoffice status reports available=true when probe succeeds and false when unreachable") {
+  private def buildZipBytes(entries: List[(String, Array[Byte])]): Array[Byte] =
+    val baos = new java.io.ByteArrayOutputStream()
+    val zos = new java.util.zip.ZipOutputStream(baos)
+    try
+      entries.foreach { case (name, data) =>
+        zos.putNextEntry(new java.util.zip.ZipEntry(name))
+        zos.write(data)
+        zos.closeEntry()
+      }
+    finally zos.close()
+    baos.toByteArray
+
+  private def readZipEntries(bytes: Array[Byte]): Map[String, Array[Byte]] =
+    val map = scala.collection.mutable.Map.empty[String, Array[Byte]]
+    val zis = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))
+    try
+      var entry = zis.getNextEntry
+      while entry != null do
+        if !entry.isDirectory then map.put(entry.getName, zis.readAllBytes())
+        zis.closeEntry()
+        entry = zis.getNextEntry
+    finally zis.close()
+    map.toMap
+
+  test("office-open-apps returns apps list for docx/pptx/xlsx and always includes system default on supported OS") {
     withTempCache { cache =>
-      val up = get(ooRoutes(cache, probe = _ => IO.pure(true)), "/api/nf-office/onlyoffice/status").get
-      assertEquals(up.status, Status.Ok)
-      val upJson = io.circe.parser.parse(up.as[String].unsafeRunSync()).toOption.get
-      assertEquals(upJson.hcursor.get[Boolean]("available").toOption, Some(true))
-      assertEquals(upJson.hcursor.get[String]("reason").toOption, Some("ok"))
-
-      val down = get(ooRoutes(cache, probe = _ => IO.pure(false)), "/api/nf-office/onlyoffice/status").get
-      assertEquals(down.status, Status.Ok)
-      val downJson = io.circe.parser.parse(down.as[String].unsafeRunSync()).toOption.get
-      assertEquals(downJson.hcursor.get[Boolean]("available").toOption, Some(false))
-      assertEquals(downJson.hcursor.get[String]("reason").toOption, Some("unreachable"))
-    }
-  }
-
-  test("onlyoffice origin sanitizer rejects non-loopback external origins") {
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://127.0.0.1:8080/"), Some("http://127.0.0.1:8080"))
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://localhost:8088"), Some("http://localhost:8088"))
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://[::1]:8080"), Some("http://[::1]:8080"))
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("https://evil.example.com"), None)
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://127.0.0.1:8080/path?x=1"), None)
-    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://user@127.0.0.1:8080"), None)
-  }
-
-  test("onlyoffice config issues signed file/callback tokens and signs JWT when jwtSecret is set") {
-    withTempCache { cache =>
-      withSeedFile("deck.pptx", "PK-initial".getBytes(StandardCharsets.UTF_8)) { (f, ticket) =>
-        val settings = OnlyOfficeConfig.Settings(
-          enabled = true,
-          configuredOrigin = Some("http://127.0.0.1:8080"),
-          effectiveOrigin = "http://127.0.0.1:8080",
-          jwtSecret = Some("super-secret-jwt"),
-          callbackBaseUrl = Some("http://host.docker.internal:6138")
-        )
-        val rt = ooRoutes(cache, settings = settings)
-        val resp = get(rt, s"/api/nf-office/onlyoffice/config?path=${url(f)}&ticket=$ticket&theme=dark").get
+      val rt = officeOnlyRoutes(cache)
+      for ext <- List("docx", "pptx", "xlsx") do
+        val resp = get(rt, s"/api/office-open-apps?ext=$ext").get
         assertEquals(resp.status, Status.Ok)
         val json = io.circe.parser.parse(resp.as[String].unsafeRunSync()).toOption.get
-        val cfg = json.hcursor.downField("config")
-        assertEquals(cfg.get[String]("documentType").toOption, Some("slide"))
-        assertEquals(
-          cfg.downField("editorConfig").downField("customization").get[String]("uiTheme").toOption,
-          Some("theme-dark")
-        )
-        val jwt = cfg.get[String]("token").toOption.get
-        assert(OnlyOfficeConfig.Jwt.verify(jwt, "super-secret-jwt").isRight)
+        assertEquals(json.hcursor.get[String]("ext").toOption, Some(ext))
+        val apps = json.hcursor.downField("apps").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+        assert(apps.nonEmpty, s"Expected non-empty apps for $ext")
+        assert(apps.exists(_.hcursor.get[String]("id").toOption.contains("system")))
+    }
+  }
 
-        val docUrl = cfg.downField("document").get[String]("url").toOption.get
-        val fileToken = Uri.unsafeFromString(docUrl).params.get("token").get
-        val fileResp =
-          get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(fileToken)}").get
-        assertEquals(fileResp.status, Status.Ok)
-        assertEquals(fileResp.as[String].unsafeRunSync(), "PK-initial")
+  test("office open-in-app enforces NfFilePolicy path security and rejects missing or credential files") {
+    withTempCache { cache =>
+      val rt = officeOnlyRoutes(cache)
+      // Empty path -> 400
+      val rMissing = postJson(rt, "/api/office/open-in-app", """{"path":"","app":"system"}""")
+      assertEquals(rMissing.status, Status.BadRequest)
+
+      // Credential path -> 403
+      withTempDir { dir =>
+        val envFile = dir.resolve(".env")
+        Files.writeString(envFile, "SECRET=1")
+        val rCred = postJson(
+          rt,
+          "/api/office/open-in-app",
+          io.circe.Json.obj("path" := envFile.toRealPath().toString, "app" := "system").noSpaces
+        )
+        assertEquals(rCred.status, Status.Forbidden)
+      }
+
+      // Non-existent file -> 404
+      val rNotFound = postJson(
+        rt,
+        "/api/office/open-in-app",
+        io.circe.Json.obj("path" := "/no/such/file/demo.docx", "app" := "system").noSpaces
+      )
+      assertEquals(rNotFound.status, Status.NotFound)
+
+      // Unknown app id -> 400
+      withSeedFile("demo.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val rBadApp = postJson(
+          rt,
+          "/api/office/open-in-app",
+          io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "nonexistent-editor").noSpaces
+        )
+        assertEquals(rBadApp.status, Status.BadRequest)
       }
     }
   }
 
-  test("onlyoffice file and callback reject invalid, expired, purpose-mismatched tokens and credential paths") {
+  test("office/meta returns mtimeMs and size and enforces NfFilePolicy") {
     withTempCache { cache =>
-      withSeedFile("doc.docx", "PK-orig".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
-        val rt = ooRoutes(cache)
-        val real = f.toRealPath().toString
-        val cbTok = testSigner.issue(real, "callback")
-        val fileTok = testSigner.issue(real, "file")
-        val expiredTok = testSigner.issue(real, "file", ttlMs = 1000L, nowMs = System.currentTimeMillis() - 60000L)
-
-        // Purpose mismatch: callback token on /file
-        val r1 = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(cbTok)}").get
-        assertEquals(r1.status, Status.Forbidden)
-        assertEquals(headerOf(r1, "X-Nf-Reason"), "purpose-mismatch")
-
-        // Purpose mismatch: file token on /callback
-        val r2 = postJson(
-          rt,
-          s"/api/nf-office/onlyoffice/callback?token=${nebflow.core.PathParamCodec.encode(fileTok)}",
-          """{"status":2}"""
-        )
-        assertEquals(r2.status, Status.Forbidden)
-        assertEquals(headerOf(r2, "X-Nf-Reason"), "purpose-mismatch")
-
-        // Expired token
-        val r3 = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(expiredTok)}").get
-        assertEquals(r3.status, Status.Forbidden)
-        assertEquals(headerOf(r3, "X-Nf-Reason"), "expired-token")
-
-        // Tampered token
-        val r4 = get(rt, "/api/nf-office/onlyoffice/file?token=tampered.token").get
-        assertEquals(r4.status, Status.Forbidden)
-        assertEquals(headerOf(r4, "X-Nf-Reason"), "invalid-token")
-      }
-
-      // Credential path containment check even with a valid signed token
-      withTempDir { credDir =>
-        val secretFile = credDir.resolve(".env")
-        Files.writeString(secretFile, "SECRET=1")
-        val tok = testSigner.issue(secretFile.toRealPath().toString, "file")
-        val r5 =
-          get(ooRoutes(cache), s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(tok)}").get
-        assertEquals(r5.status, Status.Forbidden)
+      val rt = officeOnlyRoutes(cache)
+      withSeedFile("meta.docx", "hello-docx".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val resp = get(rt, s"/api/office/meta?path=${url(f)}").get
+        assertEquals(resp.status, Status.Ok)
+        val json = io.circe.parser.parse(resp.as[String].unsafeRunSync()).toOption.get
+        assertEquals(json.hcursor.get[Long]("size").toOption, Some(10L))
+        assert(json.hcursor.get[Long]("mtimeMs").toOption.exists(_ > 0L))
       }
     }
   }
 
-  test(
-    "onlyoffice callback atomically writes back on status=2 and status=6, rejects disallowed download URLs and bad JWT"
-  ) {
+  test("docx/save patches word/document.xml, preserves styles and media, and enforces mtime optimistic lock") {
     withTempCache { cache =>
-      withSeedFile("sheet.xlsx", "PK-v1".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
-        val real = f.toRealPath().toString
-        val cbTok = testSigner.issue(real, "callback")
-        val encTok = nebflow.core.PathParamCodec.encode(cbTok)
-        val settings = OnlyOfficeConfig.Settings(
-          enabled = true,
-          configuredOrigin = Some("http://127.0.0.1:8080"),
-          effectiveOrigin = "http://127.0.0.1:8080",
-          jwtSecret = Some("cb-secret"),
-          callbackBaseUrl = Some("http://host.docker.internal:6138")
+      val initialDocXml =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          |  <w:body>
+          |    <w:p><w:r><w:t>Old</w:t></w:r></w:p>
+          |    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+          |  </w:body>
+          |</w:document>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val stylesBytes = "<w:styles/>".getBytes(StandardCharsets.UTF_8)
+      val mediaBytes = Array[Byte](1, 2, 3, 4)
+      val zipBytes = buildZipBytes(
+        List(
+          "word/document.xml" -> initialDocXml,
+          "word/styles.xml" -> stylesBytes,
+          "word/media/image1.png" -> mediaBytes
         )
-        var fetchedUrl = ""
-        val rt = ooRoutes(
-          cache,
-          settings = settings,
-          fetch = u => IO { fetchedUrl = u; "PK-v2-saved".getBytes(StandardCharsets.UTF_8) }
-        )
+      )
 
-        // Bad JWT -> 403
-        val badJwtResp = postJson(
+      withSeedFile("sample.docx", zipBytes) { (f, _) =>
+        val rt = officeOnlyRoutes(cache)
+        val mtime0 = Files.getLastModifiedTime(f).toMillis
+
+        // Stale mtime -> 409 Conflict
+        val conflictPayload = io.circe.Json.obj(
+          "path" := f.toRealPath().toString,
+          "expectedMtimeMs" := (mtime0 - 5000L),
+          "blocks" := List(
+            io.circe.Json.obj("kind" := "h1", "runs" := List(io.circe.Json.obj("text" := "ShouldFail")))
+          )
+        )
+        val conflictResp = postJson(rt, "/api/office/docx/save", conflictPayload.noSpaces)
+        assertEquals(conflictResp.status, Status.Conflict)
+
+        // Matching mtime -> 200 OK
+        val okPayload = io.circe.Json.obj(
+          "path" := f.toRealPath().toString,
+          "expectedMtimeMs" := mtime0,
+          "blocks" := List(
+            io.circe.Json.obj("kind" := "h1", "runs" := List(io.circe.Json.obj("text" := "Updated Title"))),
+            io.circe.Json.obj(
+              "kind" := "p",
+              "runs" := List(
+                io.circe.Json.obj("text" := "BoldText", "bold" := true, "highlight" := true)
+              )
+            )
+          )
+        )
+        val okResp = postJson(rt, "/api/office/docx/save", okPayload.noSpaces)
+        assertEquals(okResp.status, Status.Ok)
+
+        val updatedEntries = readZipEntries(Files.readAllBytes(f))
+        assertEquals(new String(updatedEntries("word/styles.xml"), StandardCharsets.UTF_8), "<w:styles/>")
+        assertEquals(updatedEntries("word/media/image1.png").toList, mediaBytes.toList)
+        val docStr = new String(updatedEntries("word/document.xml"), StandardCharsets.UTF_8)
+        assert(docStr.contains("Updated Title"), docStr)
+        assert(docStr.contains("BoldText"), docStr)
+        assert(docStr.contains("Heading1"), docStr)
+        assert(docStr.contains("sectPr"), docStr)
+      }
+    }
+  }
+
+  test("xlsx/save patches cell values while preserving styles and enforces mtime optimistic lock") {
+    withTempCache { cache =>
+      val wbXml =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          |  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+          |</workbook>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val wbRels =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          |  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+          |</Relationships>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val sheet1Xml =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          |  <sheetData>
+          |    <row r="1"><c r="A1" s="5" t="inlineStr"><is><t>Item</t></is></c><c r="B1"><v>10</v></c></row>
+          |  </sheetData>
+          |</worksheet>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+
+      val zipBytes = buildZipBytes(
+        List(
+          "xl/workbook.xml" -> wbXml,
+          "xl/_rels/workbook.xml.rels" -> wbRels,
+          "xl/worksheets/sheet1.xml" -> sheet1Xml
+        )
+      )
+
+      withSeedFile("budget.xlsx", zipBytes) { (f, _) =>
+        val rt = officeOnlyRoutes(cache)
+        val mtime0 = Files.getLastModifiedTime(f).toMillis
+
+        // Conflict check
+        val conflictResp = postJson(
           rt,
-          s"/api/nf-office/onlyoffice/callback?token=$encTok",
-          """{"status":2,"url":"http://127.0.0.1:8080/cache/files/out.xlsx"}""",
-          Some("Bearer wrong-jwt")
+          "/api/office/xlsx/save",
+          io.circe.Json
+            .obj(
+              "path" := f.toRealPath().toString,
+              "expectedMtimeMs" := (mtime0 - 1000L),
+              "edits" := List(io.circe.Json.obj("sheetIndex" := 0, "row" := 0, "col" := 0, "value" := "X"))
+            )
+            .noSpaces
         )
-        assertEquals(badJwtResp.status, Status.Forbidden)
+        assertEquals(conflictResp.status, Status.Conflict)
 
-        // Valid JWT + disallowed external download URL -> 403
-        val ssrfPayload = io.circe.Json.obj("status" := 2, "url" := "https://evil.example.com/steal.xlsx")
-        val ssrfJwt = OnlyOfficeConfig.Jwt.sign(ssrfPayload, "cb-secret")
-        val ssrfResp = postJson(
-          rt,
-          s"/api/nf-office/onlyoffice/callback?token=$encTok",
-          ssrfPayload.noSpaces,
-          Some(s"Bearer $ssrfJwt")
-        )
-        assertEquals(ssrfResp.status, Status.Forbidden)
-        assertEquals(headerOf(ssrfResp, "X-Nf-Reason"), "disallowed-download-url")
-        assertEquals(Files.readString(f), "PK-v1")
-
-        // Valid JWT + status=6 (force save) + local download URL -> atomic write-back
-        val savePayload = io.circe.Json.obj("status" := 6, "url" := "http://127.0.0.1:8080/cache/files/out.xlsx")
-        val saveJwt = OnlyOfficeConfig.Jwt.sign(savePayload, "cb-secret")
+        // Valid save
         val okResp = postJson(
           rt,
-          s"/api/nf-office/onlyoffice/callback?token=$encTok",
-          savePayload.noSpaces,
-          Some(s"Bearer $saveJwt")
+          "/api/office/xlsx/save",
+          io.circe.Json
+            .obj(
+              "path" := f.toRealPath().toString,
+              "expectedMtimeMs" := mtime0,
+              "edits" := List(
+                io.circe.Json
+                  .obj("sheetIndex" := 0, "row" := 0, "col" := 0, "value" := "UpdatedItem", "isNumber" := false),
+                io.circe.Json.obj("sheetIndex" := 0, "row" := 0, "col" := 1, "value" := "99", "isNumber" := true),
+                io.circe.Json.obj("sheetIndex" := 0, "row" := 1, "col" := 0, "value" := "NewRow", "isNumber" := false)
+              )
+            )
+            .noSpaces
         )
         assertEquals(okResp.status, Status.Ok)
-        assertEquals(fetchedUrl, "http://127.0.0.1:8080/cache/files/out.xlsx")
-        assertEquals(Files.readString(f), "PK-v2-saved")
+
+        val updatedEntries = readZipEntries(Files.readAllBytes(f))
+        val sheetStr = new String(updatedEntries("xl/worksheets/sheet1.xml"), StandardCharsets.UTF_8)
+        assert(sheetStr.contains("UpdatedItem"), sheetStr)
+        assert(sheetStr.contains("""s="5""""), sheetStr)
+        assert(sheetStr.contains("<v>99</v>"), sheetStr)
+        assert(sheetStr.contains("NewRow"), sheetStr)
+      }
+    }
+  }
+
+  test("pptx/save-notes creates or updates notesSlide xml and enforces mtime optimistic lock") {
+    withTempCache { cache =>
+      val ctXml =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          |  <Default Extension="xml" ContentType="application/xml"/>
+          |</Types>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val presXml =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          |  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+          |</p:presentation>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val presRels =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          |  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+          |</Relationships>""".stripMargin.getBytes(StandardCharsets.UTF_8)
+      val slide1 = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>""".getBytes(
+        StandardCharsets.UTF_8
+      )
+
+      val zipBytes = buildZipBytes(
+        List(
+          "[Content_Types].xml" -> ctXml,
+          "ppt/presentation.xml" -> presXml,
+          "ppt/_rels/presentation.xml.rels" -> presRels,
+          "ppt/slides/slide1.xml" -> slide1
+        )
+      )
+
+      withSeedFile("deck.pptx", zipBytes) { (f, _) =>
+        val rt = officeOnlyRoutes(cache)
+        val mtime0 = Files.getLastModifiedTime(f).toMillis
+
+        val conflictResp = postJson(
+          rt,
+          "/api/office/pptx/save-notes",
+          io.circe.Json
+            .obj(
+              "path" := f.toRealPath().toString,
+              "expectedMtimeMs" := (mtime0 - 2000L),
+              "notes" := io.circe.Json.obj("1" := "StaleNote")
+            )
+            .noSpaces
+        )
+        assertEquals(conflictResp.status, Status.Conflict)
+
+        val okResp = postJson(
+          rt,
+          "/api/office/pptx/save-notes",
+          io.circe.Json
+            .obj(
+              "path" := f.toRealPath().toString,
+              "expectedMtimeMs" := mtime0,
+              "notes" := io.circe.Json.obj("1" := "第一页演讲备注\n第二行")
+            )
+            .noSpaces
+        )
+        assertEquals(okResp.status, Status.Ok)
+
+        val updatedEntries = readZipEntries(Files.readAllBytes(f))
+        val notesXml = new String(updatedEntries("ppt/notesSlides/notesSlide1.xml"), StandardCharsets.UTF_8)
+        assert(notesXml.contains("第一页演讲备注"), notesXml)
+        assert(notesXml.contains("第二行"), notesXml)
+        val ctStr = new String(updatedEntries("[Content_Types].xml"), StandardCharsets.UTF_8)
+        assert(ctStr.contains("notesSlide1.xml"), ctStr)
       }
     }
   }
