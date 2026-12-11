@@ -3081,6 +3081,10 @@ export default {
   'canvas.saveTooLarge': '{name} 过大无法保存（超单帧 10MB 上限）——本次修改未保存',
   'canvas.saveTimeout': '保存 {name} 超时——本次修改未保存',
   'canvas.saveBlockedNotice': '文件过大无法保存（超 10MB）：编辑内容不会被持久化',
+  // === 大代码轻量模式与通知逃逸哨兵（2026-12-11）===
+  'canvas.largeCodeLiteTitle': '大文件已用轻量模式',
+  'canvas.largeCodeFullBtn': '切回全功能',
+  'canvas.escapeGuardNotice': '已拦截越权通知（{source} · {count}）',
   // === 大文本只读流式视图（textstream 批，2026-09-21）===
   'canvas.largeTextReadOnly': '大文件 · 只读',
   'canvas.largeTextReadOnlyHint': '超过 8MB 的文件以只读流式视图打开：只按需取可见窗口，整件不会进入编辑器。',

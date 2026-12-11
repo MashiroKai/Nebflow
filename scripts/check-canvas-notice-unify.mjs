@@ -58,7 +58,11 @@ export function runCanvasNoticeUnifyAudit(rootDir = DEFAULT_ROOT) {
 
   if (exists(notifyJsRel)) {
     const src = read(notifyJsRel);
-    for (const sym of ['publish', 'dismiss', 'dismissKind', 'hasNotice', 'renderCanvasError', 'initCanvasNotify']) {
+    for (const sym of [
+      'publish', 'dismiss', 'dismissKind', 'hasNotice',
+      'renderCanvasError', 'initCanvasNotify',
+      'watchPaneNotifyEscape', 'unwatchPaneNotifyEscape',
+    ]) {
       assert(src.includes(`export function ${sym}`), `CN1: ${notifyJsRel} 缺少导出 ${sym}`);
     }
   }
@@ -136,6 +140,15 @@ export function runCanvasNoticeUnifyAudit(rootDir = DEFAULT_ROOT) {
     const src = stripComments(read(pluginsRel));
     if (/data-cv-hint="loading"[^`\n]*plugins\.loadFailed/.test(src)) {
       violations.push(`CN4: ${pluginsRel} 的 plugins.loadFailed 禁止伪装为 data-cv-hint="loading"，必须改用 renderCanvasError`);
+    }
+  }
+
+  // CN5: fileViewers.js ViewerProtocol 协议注释声明「viewer 内禁自建通知面 + 哨兵兜底」
+  const fileViewersRel = 'src/main/resources/web/js/fileViewers.js';
+  if (exists(fileViewersRel)) {
+    const raw = read(fileViewersRel);
+    if (!raw.includes('ViewerProtocol') || !raw.includes('watchPaneNotifyEscape')) {
+      violations.push(`CN5: ${fileViewersRel} 缺少 ViewerProtocol 通知路径统一与逃逸哨兵约定注释`);
     }
   }
 

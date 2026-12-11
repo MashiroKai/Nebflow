@@ -55,6 +55,8 @@ import {
   dismissKind as dismissCanvasNoticeKind,
   hasNotice as hasCanvasNotice,
   renderCanvasError,
+  watchPaneNotifyEscape,
+  unwatchPaneNotifyEscape,
 } from './canvasNotify.js';
 // keyboard-first 三期：叠卡/胶囊环/卡窗的键位搬进规则表（keyRules.js），本模块
 // 提供三件事——① 状态 → 上下文键（派生，无推送）② 动作函数（deckKeyAction 等）
@@ -1886,6 +1888,7 @@ function syncCanvasPanelButtons() {
  *  (markdown source toggle) have no mounted handle; their cached model is
  *  released by path instead. Safe for panes that never had an editor. */
 function disposeTabEditor(entry) {
+  if (entry?.paneEl) unwatchPaneNotifyEscape(entry.paneEl);
   const pointerAbort = /** @type {any} */ (entry.paneEl)._remotePointerAbort;
   if (pointerAbort) pointerAbort.abort();
   const pointerUrls = /** @type {any} */ (entry.paneEl)._remotePointerObjectUrls;
@@ -2018,6 +2021,7 @@ export function openTab(id, title, opts = {}) {
   pane.dataset.tabId = id;
   pane.dataset.type = type;
   content.appendChild(pane);
+  watchPaneNotifyEscape(pane);
 
   // Create the tab button.
   const tab = document.createElement('div');

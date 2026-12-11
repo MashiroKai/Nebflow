@@ -3155,6 +3155,10 @@ export default {
   'canvas.saveTooLarge': '{name} is too large to save (over 10MB per WS frame) — the change is NOT saved',
   'canvas.saveTimeout': 'Save of {name} timed out — the change is NOT saved',
   'canvas.saveBlockedNotice': 'Too large to save (over 10MB): editing will not be persisted',
+  // === Large code lite mode & notify escape guard (2026-12-11) ===
+  'canvas.largeCodeLiteTitle': 'Large file opened in lite mode',
+  'canvas.largeCodeFullBtn': 'Full mode',
+  'canvas.escapeGuardNotice': 'Intercepted unrouted notice ({source} · {count})',
   // === Large text read-only streaming view (textstream batch, 2026-09-21) ===
   'canvas.largeTextReadOnly': 'Large file · read-only',
   'canvas.largeTextReadOnlyHint': 'Files over 8MB open in a read-only streaming view: only the visible window is fetched, so the whole file never enters the editor.',

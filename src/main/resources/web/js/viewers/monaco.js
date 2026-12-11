@@ -2,7 +2,9 @@
 // Migrated verbatim from fileViewers.js (viewMonaco). Full editing, not read-only.
 // Used for all text-based file types without a dedicated viewer.
 
-import { publish as publishCanvasNotice } from '../canvasNotify.js';
+import { publish as publishCanvasNotice, dismissKind as dismissCanvasNoticeKind } from '../canvasNotify.js';
+import { t } from '../i18n.js';
+import { resolveCodeTier, measureCodeByteSize, formatCodeByteSize } from '../codeTier.js';
 
 /** Monaco editor viewer — replaces read-only code viewer with full editing.
  *  Used for all text-based file types (code, markdown, json, csv, etc.) */
@@ -12,6 +14,8 @@ async function viewMonaco(pane, ctx) {
 
   const { createEditor } = await import('../monacoEditor.js');
   const isRemote = !!(ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath));
+  const liteMode = resolveCodeTier(ctx) === 'lite';
+  const byteSize = measureCodeByteSize(ctx);
   // Create a container for Monaco
   const container = document.createElement('div');
   // P0 §6 顶垫共享类（防胶囊遮挡；桌面常态零垫、手机层/环展开态垫）
@@ -20,6 +24,7 @@ async function viewMonaco(pane, ctx) {
   container.style.height = '100%';
   pane.innerHTML = '';
   pane.appendChild(container);
+  pane.dataset.codeTier = liteMode ? 'lite' : 'full';
   if (isRemote) {
     publishCanvasNotice({
       kind: 'remote-readonly',
@@ -34,11 +39,35 @@ async function viewMonaco(pane, ctx) {
     content: ctx.content || '',
     fileName: ctx.fileName,
     rootPath: ctx.rootPath || null,
+    size: byteSize,
+    liteMode,
     readOnly: ctx.readOnly === true || isRemote,
     remoteSaveDisabled: ctx.remoteSaveDisabled,
     device: ctx.device,
     remotePath: ctx.remotePath,
   });
+
+  if (liteMode) {
+    publishCanvasNotice({
+      kind: 'large-code-lite',
+      tone: 'info',
+      slot: 'top',
+      title: t('canvas.largeCodeLiteTitle'),
+      detail: formatCodeByteSize(byteSize),
+      paneEl: pane,
+      actions: [
+        {
+          label: t('canvas.largeCodeFullBtn'),
+          attrs: { 'data-nf-full-mode': '1' },
+          onClick: () => {
+            handle.setLiteMode(false);
+            pane.dataset.codeTier = 'full';
+            dismissCanvasNoticeKind('large-code-lite', pane);
+          },
+        },
+      ],
+    });
+  }
 
   // Store handle on the pane for canvas.js to access
   pane._editorHandle = handle;
