@@ -10,13 +10,12 @@ import nebflow.shared.*
 import scala.util.Try
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M3):原地混入 core 窄视图(消费面仅 get,签名镜像,行为保持)
-// Agent definitions: the four CONVERGED names (Nebula / project-dispatcher /
-// general / kernel) are CODE-DEFINED (builtin-def batch 2026-10-03, author
-// directive ① "all four agents hardcoded in code, no disk scan, code is the
-// single source of truth") — `BuiltinAgents` owns their defs; disk files under
-// `~/.nebflow/agents/<builtin>/` are dead letters (never read for the def face,
-// never deleted). Only NON-converged (custom) agents load from disk: deleting
-// their directory removes them. The panel is read-only for builtins.
+// Agent definitions: the four CONVERGED names (Nebula / nebflow / subagent /
+// subagent-worker) are CODE-DEFINED (builtin-def batch 2026-10-03;
+// `project-dispatcher` retired in Batch 1/2) — `BuiltinAgents` owns their defs;
+// disk files under `~/.nebflow/agents/<builtin>/` are dead letters (never read
+// for the def face, never deleted). Only NON-converged (custom) agents load
+// from disk: deleting their directory removes them. The panel is read-only for builtins.
 class AgentLibrary(
   agentsDir: os.Path,
   serviceConfig: Option[NebflowServiceConfig] = None
@@ -163,7 +162,7 @@ class AgentLibrary(
               // ── 收敛名 category 收敛（2026-09-11 agentdef-tidy 批，安全优先）──
               // 本行是全树**唯一**读 agent.json `category` 的位置（EntityLoader
               // 按路径推断、不读 JSON）。收敛集四定义（AgentCore.ConvergedAgentNames
-              // = Nebula / project-dispatcher / general / kernel）无视 JSON 声明，
+              // = Nebula / nebflow / subagent / subagent-worker）无视 JSON 声明，
               // category 恒 "standalone"。
               //
               // 不堵即后门：给任一 keeper 写 `"category":"team"` 后，per-turn

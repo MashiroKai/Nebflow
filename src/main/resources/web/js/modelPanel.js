@@ -148,7 +148,7 @@ export function modelSourceNoteKey(model) {
 // 原「执行 agent(nebflow)」不再是配置类——它的 sidecar 仍是 kernel/node/subagent
 // 槽为空时的兜底链（引擎面兼容），但面板不再提供入口。
 const PANEL_HIDDEN_ROLES = [];
-const ALL_ROLES = ['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent'];
+const ALL_ROLES = ['Nebula', 'kernel', 'node', 'subagent'];
 const ROLES = ALL_ROLES.filter((r) => !PANEL_HIDDEN_ROLES.includes(r));
 const SMALL_LLM = 'small-llm';
 const FOLLOWER_ROLES = ROLES.filter((r) => r !== 'Nebula');
@@ -157,7 +157,6 @@ export const SETTABLE_ROLES = new Set(ROLES);
 const ROLE_KEY = {
   'Nebula': 'model.roleNebula',
   'kernel': 'model.roleKernel',
-  'project-dispatcher': 'model.roleDispatcher',
   'node': 'model.roleNode',
   'subagent': 'model.roleSubagent',
 };

@@ -307,7 +307,7 @@ class DispatcherNotifyP0P1Spec extends CatsEffectSuite:
   // ══ D2 ═════════════════════════════════════════════════════════════════════
 
   test(
-    "D2 (P0 reverse / pre-change wiring): the project face keeps its legacy delivery — the same failure shape reaches ProjectActor.TriggerDispatcher exactly once and no delegate at all"
+    "D2 (Batch 2 root-notify routing): on the project face, the same failure shape routes to root session (Nebula/Bot) and sends ZERO ProjectActor.TriggerDispatcher and ZERO to unrelated delegates"
   ) {
     val ws = tempRoot / "ws-d2"
     os.makeDir.all(ws)
@@ -315,25 +315,35 @@ class DispatcherNotifyP0P1Spec extends CatsEffectSuite:
     for
       res <- SpecResources.mkResources(system, tempRoot, new StubLlm().handle)
       face <- mountProjectFace("p0p1-project-d2", ws, system, res)
+      rootRec <- registerDelegate(res, system, "nebula-root")
       decoy <- registerDelegate(res, system, "delegate-general-d2decoy")
       _ <- seedDeadRunning(face.rt.store, "n-p", "D2-node")
       node <- face.rt.store.getNode("n-p").map(_.getOrElse(fail("seed failed")))
       _ <- face.rt.engine.bootRecoveryClaim(node).void
+      _ <- face.rt.engine.flushRootNotify()
       texts <- triggers(face.commands)
+      rootImms <- awaitImms(rootRec, 1, timeoutMs = 5_000L)
       decoyImms <- imms(decoy)
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
       assertEquals(
-        texts.size,
-        1,
-        s"D2: the project dispatcher leg must fire exactly once (unchanged), got ${texts.size}"
+        texts,
+        Nil,
+        s"D2: ZERO TriggerDispatcher — project-dispatcher is retired, got $texts"
       )
-      assert(texts.head.contains("[dispatch-notify]"), s"D2: text must carry the marker, got: ${texts.head.take(200)}")
-      assert(texts.head.contains("D2-node"), "D2: text must name the node")
+      assert(rootImms.nonEmpty, "D2: root session (nebula-root) must receive the terminal notification")
+      assert(
+        rootImms.exists(_.text.contains("[dispatch-notify]")),
+        s"D2: root notification must carry [dispatch-notify], got: ${rootImms.map(_.text.take(200))}"
+      )
+      assert(
+        rootImms.exists(_.text.contains("D2-node")),
+        s"D2: root notification must name the node, got: ${rootImms.map(_.text.take(200))}"
+      )
       assertEquals(
         decoyImms,
         Nil,
-        s"D2: the project face must never deliver to a delegate, got ${decoyImms.map(_.text.take(80))}"
+        s"D2: the project face must never deliver to an unrelated delegate, got ${decoyImms.map(_.text.take(80))}"
       )
     end for
   }
@@ -421,7 +431,7 @@ class DispatcherNotifyP0P1Spec extends CatsEffectSuite:
   // ══ D4 ═════════════════════════════════════════════════════════════════════
 
   test(
-    "D4 (P2 text truth through the production path): the dispatcher notification that actually gets delivered names the two REAL escalation paths (AskUserQuestion / TaskBoard), states there is no messaging tool, and never re-promises auto-delivery to Nebula"
+    "D4 (P2 text truth through the production path): the root notification that actually gets delivered names the two REAL escalation paths (AskUserQuestion / TaskBoard), states there is no messaging tool, and never re-promises auto-delivery to Nebula"
   ) {
     val ws = tempRoot / "ws-d4"
     os.makeDir.all(ws)
@@ -429,17 +439,18 @@ class DispatcherNotifyP0P1Spec extends CatsEffectSuite:
     for
       res <- SpecResources.mkResources(system, tempRoot, new StubLlm().handle)
       face <- mountProjectFace("p0p1-project-d4", ws, system, res)
+      rootRec <- registerDelegate(res, system, "nebula-root")
       _ <- seedDeadRunning(face.rt.store, "n-t", "D4-node")
       node <- face.rt.store.getNode("n-t").map(_.getOrElse(fail("seed failed")))
       _ <- face.rt.engine.bootRecoveryClaim(node).void
+      _ <- face.rt.engine.flushRootNotify()
       texts <- triggers(face.commands)
+      rootImms <- awaitImms(rootRec, 1, timeoutMs = 5_000L)
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
-      assertEquals(texts.size, 1, "D4: exactly one notification to inspect")
-      val t = texts.head
-      // 真实工具集裁决者：9 件、无 Mail —— 下面两条路径断言的地基
-      assertEquals(nebflow.agent.AgentCore.DispatcherFixedTools.size, 9, "D4: DispatcherFixedTools is 9 tools")
-      assert(!nebflow.agent.AgentCore.DispatcherFixedTools.contains("Mail"), "D4: the dispatcher holds no Mail tool")
+      assertEquals(texts, Nil, "D4: zero TriggerDispatcher sent")
+      assert(rootImms.nonEmpty, "D4: root notification must be delivered")
+      val t = rootImms.map(_.text).mkString("\n")
       assert(
         t.contains("`AskUserQuestion`") && t.contains("`TaskBoard`"),
         s"D4: the delivered text must teach the two paths that actually exist, got: ${t.take(600)}"
@@ -449,8 +460,6 @@ class DispatcherNotifyP0P1Spec extends CatsEffectSuite:
         !t.contains("自动投递 Nebula"),
         s"D4: the text must NOT re-promise auto-delivery to Nebula (pre-change false promise), got: ${t.take(600)}"
       )
-      // ⑬ 断言的实证：改后 `prompt.contains("`AskUserQuestion`") && ...("`TaskBoard`")` 为真，
-      // 且 `!prompt.contains("自动投递 Nebula")` 为真 —— 两者都由本条生产路径文本机器验证。
       assert(t.contains("上报"), "D4: the escalate semantics survive (the ⑬ assertion's unchanged half)")
     end for
   }

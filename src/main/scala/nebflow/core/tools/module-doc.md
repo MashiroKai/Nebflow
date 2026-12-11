@@ -55,7 +55,7 @@
 | [`NodeCancelTool.scala`](NodeCancelTool.scala) | 定义: NodeCancelTool |
 | [`NodeEditTool.scala`](NodeEditTool.scala) | notifyDispatcher 参数载体：call() 解析的 （flag, provided）经 implicit 从 call() 词法作用域自动填入 createNode/proceed/ |
 | [`NodeListTool.scala`](NodeListTool.scala) | status 过滤参数解析（语义⑤a）：三形态宽容（单值 string / array / 逗号串， 复用 parseIn 语义），逐值对生命周期枚举校验——非法值给可行动错误（列出全部 |
-| [`NodeTools.scala`](NodeTools.scala) | Node 工具集（#28 阶段 0，方案 §2.2 —— 任务分发器用）。 全部走工具、0 文件写入（验收①）：拓扑变更经 FlowMapStore 单事务原子更新； |
+| [`NodeTools.scala`](NodeTools.scala) | Node 工具集（#28 阶段 0，方案 §2.2 —— Flow Map 节点拓扑与执行编排）。 全部走工具、0 文件写入（验收①）：拓扑变更经 FlowMapStore 单事务原子更新； |
 | [`PerceptionMailTool.scala`](PerceptionMailTool.scala) | `EmailSend` 工具（r2 §7 / §13 agent 工具面，r3+ 增强）：感知邮件发送的 拟稿入口。**工具只负责「落草稿 + 弹快照卡」**——发送动作永远由用户在 |
 | [`PointerPickup.scala`](PointerPickup.scala) | PointerPickup —— 浏览面单件取件的本地落盘（v2.1 阶段 1 §C.2「按需取件」的 落位单点；产物指针登记不迁移语义的本地读数端）。 |
 | [`PopTool.scala`](PopTool.scala) | Pop tool — shows finished artifacts to the user (pop-upgrade batch, 2026-10-03). == 2026-10-03 author ruling ( |

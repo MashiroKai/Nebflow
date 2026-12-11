@@ -167,7 +167,8 @@ object EntityLoader:
    * 仍按用户的定义解析（磁盘是用户面）；只有磁盘落空时才回落到内建执行器。
    */
   def loadAgent(name: String): IO[Option[AgentEntry]] =
-    if BuiltinAgents.isBuiltin(name) then IO.blocking { BuiltinAgents.entry(name) }
+    if BuiltinAgents.isRetiredRemoved(name) then IO.pure(None)
+    else if BuiltinAgents.isBuiltin(name) then IO.blocking { BuiltinAgents.entry(name) }
     else
       IO.blocking { loadAgentFromDir(agentsDir / name) }.flatMap {
         case some @ Some(_) => IO.pure(some)
@@ -179,13 +180,15 @@ object EntityLoader:
 
   /** Load flow-local agent: `flows/<flowName>/agents/<agentName>/` → fallback to global. */
   def loadFlowAgent(flowName: String, agentName: String): IO[Option[AgentEntry]] =
-    IO.blocking {
-      val flowAgentDir = flowsDir / flowName / "agents" / agentName
-      if os.exists(flowAgentDir / "agent.json") then loadAgentFromDir(flowAgentDir) else None
-    }.flatMap {
-      case Some(entry) => IO.pure(Some(entry))
-      case None => loadAgent(agentName) // fallback to global
-    }
+    if BuiltinAgents.isRetiredRemoved(agentName) then IO.pure(None)
+    else
+      IO.blocking {
+        val flowAgentDir = flowsDir / flowName / "agents" / agentName
+        if os.exists(flowAgentDir / "agent.json") then loadAgentFromDir(flowAgentDir) else None
+      }.flatMap {
+        case Some(entry) => IO.pure(Some(entry))
+        case None => loadAgent(agentName) // fallback to global
+      }
 
   /**
    * List all agents with runtime category inference.
@@ -199,8 +202,8 @@ object EntityLoader:
         else
           os.list(agentsDir)
             .filter(os.isDir)
-            // 收敛名不入扫盘面（代码单点，磁盘死信）
-            .filter(dir => !BuiltinAgents.isBuiltin(dir.last))
+            // 收敛名与已彻底退役名（如 project-dispatcher）不入扫盘面（磁盘死信）
+            .filter(dir => !BuiltinAgents.isBuiltin(dir.last) && !BuiltinAgents.isRetiredRemoved(dir.last))
             .flatMap { dir =>
               val name = dir.last
               loadAgentFromDir(dir).map(name -> _)

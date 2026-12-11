@@ -6,7 +6,7 @@ package nebflow.prompts
  *
  * 一个文件、四个分区（nested object）：
  *
- *  - [[PromptCatalog.Roles]]       角色正文 5 份（Nebula / dispatcher / node / delegate / subagent）
+ *  - [[PromptCatalog.Roles]]       角色正文 4 份（Nebula / nebflow / subagent / subagent-worker）
  *  - [[PromptCatalog.Shared]]      跨面共享片段（等待纪律 / 插件查询行 / output 块 / SendMessage 边界
  *                                  / KG 落地纪律）+ 压缩提示的头部判据（ReminderSignature）
  *  - [[PromptCatalog.Compact]]     压缩提示 8 份（preamble / epilogue / 5 份 profile 正文 / 续跑）
@@ -42,12 +42,11 @@ package nebflow.prompts
 object PromptCatalog:
 
   // ═══════════════════════════════════════════════════════════════════
-  // 分区一：角色正文（5 份；消费点 core/entity/BuiltinAgents.scala）
+  // 分区一：角色正文（4 份；消费点 core/entity/BuiltinAgents.scala）
   // ═══════════════════════════════════════════════════════════════════
   //
-  // 两份带 {{placeholder}} 模板（渲染在 BuiltinAgents 内完成，本文件不做替换）：
+  // 带 {{placeholder}} 模板（渲染在 BuiltinAgents 内完成，本文件不做替换）：
   //   - NebulaPromptTemplate     {{agent_display_name}}（用户给根 agent 起的显示名）
-  //   - DispatcherPromptTemplate {{collab_sync_line}}（collabSync.remoteUrl 存在时的同步句）
   //
   // NebflowNodePrompt / NebflowDelegatePrompt 的末段（KG 落地纪律，517 字符）实测**逐字相同**，
   // 已上收为 [[Shared.KgLandingDiscipline]] 单点；两份正文 = 前缀字面量 + 该常量。

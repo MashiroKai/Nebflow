@@ -1688,27 +1688,10 @@ object GatewayMain extends IOApp:
                                             // 早于 server listen）；普通会话启动/工具调用/TtlTick 扫描腿均无
                                             // 本入口。开关 nebflow.boot.dispatcherWake（默认 true）——false 时
                                             // 本步空转，完全回到本批前现状。
-                                            def startupProjectWake(remote: Boolean): IO[Unit] =
-                                              if nebflow.shared.Defaults.BootDispatcherWakeEnabled then
-                                                ProjectStore.list().flatMap { projects =>
-                                                  nebflow.core.project.BootDispatcherWake
-                                                    .wakeAll(projects =
-                                                      Some(
-                                                        projects
-                                                          .filter(pd =>
-                                                            ProjectStore.deviceOrigin(pd).isDefined == remote
-                                                          )
-                                                      )
-                                                    )
-                                                    .flatMap(r => logger.info(s"Boot dispatcher wake: ${r.summary}"))
-                                                }
-                                              else IO.unit
-                                            val projectBootWake: IO[Unit] =
-                                              startupProjectWake(remote = false).handleErrorWith(e =>
-                                                logger.warn(
-                                                  s"Boot dispatcher wake failed: ${Option(e.getMessage).getOrElse(e.toString)}"
-                                                )
-                                              )
+                                            // 启动自动唤醒分发器已随 project-dispatcher Batch 2 退役彻底关闭，
+                                            // 不再扫描 .nebflow/flow-map.json 唤醒分发器。
+                                            def startupProjectWake(remote: Boolean): IO[Unit] = IO.unit
+                                            val projectBootWake: IO[Unit] = IO.unit
                                             // The early sweep has already handled local runtimes. Recover only
                                             // newly mounted device runtimes, preserving the same exclusion and
                                             // fail-soft boundaries as recoverAll before their first boot wake.
@@ -1828,12 +1811,10 @@ object GatewayMain extends IOApp:
                                                 logger.warn(s"legacy workspace ledger listing failed: ${e.getMessage}")
                                               )
                                             // 冷启动播种（cold-start seed 批 2026-09-07）：fresh home
-                                            // 在 startupMount 前就绪默认最小集（project-dispatcher /
-                                            // general agents + 4 系统插件 +
-                                            // projects/general）——通用项目需于挂载前存在，干净 home
-                                            // 启动即自动挂载（史注：曾以 Mail(address="project:general")
-                                            // 直达分发器——该触发腿已随 project-trigger 拆除批
-                                            // 2026-10-18 退役，触发经 Delegate）
+                                            // 在 startupMount 前就绪默认最小集（系统插件 +
+                                            // projects/general；agent 定义已全部转为代码单点）——
+                                            // 通用项目需于挂载前存在，干净 home 启动即自动挂载
+                                            // （史注：project-dispatcher 及其 Mail/boot-wake 触发腿均已彻底退役）
                                             // （作者 2026-09-17 裁定①：撤销 09-16「移除内置 general
                                             // 项目」令；裁定②：既有 home 亦 add-only 补种——缺目录才建、绝不改既有内容）。
                                             // 幂等 + fail-soft（见 SeedService

@@ -122,16 +122,10 @@ private[gateway] object RegistryRoutes:
       // spec 钉死）。layer 字段保留恒 "global"（agentManager.js 的 layer 过滤
       // 兼容；scope 字段仅旧 team/flow 条目携带，随两层删除自然消失）。
       //
-      // builtin-def 批（2026-10-03 作者令①）：四件收敛 agent（Nebula /
-      // project-dispatcher / general / kernel）为**代码定义**，恒在册、磁盘死信
-      // （EntityLoader.listAgents 单点合并）；响应带 `builtin: true` = 面板只读
-      // 标记（写通道对 builtin 名显式拒绝）。
-      //
-      // 2026-10-07 14:13 作者令②：「任务分发器」面板隐藏——本 handler 是枚举链
-      // **第二过滤点**（判据单点 = BuiltinAgents.PanelHiddenNames / panelVisible，
-      // 第一过滤点在其定义处）。🔴 藏的是可见性不是生命：只过滤本**列表枚举**，
-      // 单取 GET /api/agents/:name、模型链读写、注册/旧轨/生命周期零触碰；
-      // #1229 物理删除仍候 S19③ 收口闸。
+      // builtin-def 批（2026-10-03）：四件收敛 agent（Nebula / nebflow /
+      // subagent / subagent-worker）为**代码定义**，恒在册、磁盘死信
+      // （EntityLoader.listAgents 单点合并）；`project-dispatcher` 已在 Batch 1/2
+      // 全面退役拦截，不再出现在列表中；响应带 `builtin: true` = 面板只读标记。
       case req @ GET -> Root / "agents" =>
         withAuth(req) {
           for

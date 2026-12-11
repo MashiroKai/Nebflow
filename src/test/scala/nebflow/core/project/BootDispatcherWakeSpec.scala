@@ -218,7 +218,13 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
     bootId: String,
     trig: Option[String => IO[Unit]]
   ): IO[BootDispatcherWake.WakeReport] =
-    BootDispatcherWake.wakeAll(trigger = trig, bootId = bootId, projects = Some(List(pd)), nowMs = () => nowMs)
+    BootDispatcherWake.wakeAll(
+      trigger = trig,
+      bootId = bootId,
+      enabled = true,
+      projects = Some(List(pd)),
+      nowMs = () => nowMs
+    )
 
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 50.millis)(cond: IO[Boolean]): IO[Unit] =
     def go(deadline: Long): IO[Unit] =
@@ -680,7 +686,7 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
 
   // ══ A5 可观测 + 可关（对照读数）═══════════════════════════════════════
 
-  test("A5: switch off = zero action / zero residue; default is on (author ruling 'ship A directly')") {
+  test("A5: switch off = zero action / zero residue; Batch 2 retired BootDispatcherWakeEnabled to false") {
     val ws = root / "ws-a5"
     val pd = pdOf("a5-switch", ws)
     val system = ActorSystem(s"bdw-a5-${scala.util.Random.nextInt(1000000)}")
@@ -693,7 +699,6 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
       off <- BootDispatcherWake.wakeAll(
         trigger = trigger,
         bootId = "boot-A5-off",
-        enabled = false,
         projects = Some(List(pd))
       )
       textsOff <- trig.get
@@ -703,25 +708,17 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
       textsOn <- trig.get
       eventsOn <- readEvents(pd)
       defaultProp <- IO(nebflow.shared.Defaults.BootDispatcherWakeEnabled)
-      hotProp <- IO {
-        val before = nebflow.shared.Defaults.BootDispatcherWakeEnabled
-        sys.props.update("nebflow.boot.dispatcherWake", "false")
-        val during = nebflow.shared.Defaults.BootDispatcherWakeEnabled
-        sys.props.remove("nebflow.boot.dispatcherWake")
-        (before, during, nebflow.shared.Defaults.BootDispatcherWakeEnabled)
-      }
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
-      assertEquals(off.projects, 0, "switch off = the leg does nothing at all")
+      assertEquals(off.projects, 0, "default disabled = the leg does nothing at all")
       assertEquals(off.outcomes, Nil)
       assertEquals(textsOff, Nil, "switch off: zero wake")
-      assertEquals(eventsOff, Nil, "switch off: zero events (status quo has no dispatcher-wake line)")
+      assertEquals(eventsOff, Nil, "switch off: zero events")
       assertEquals(markerOff, None, "switch off: zero residue (no marker file)")
-      assertEquals(on.woken, 1, "switch on: the same fixture does wake (control reading)")
+      assertEquals(on.woken, 1, "explicit enabled=true control reading")
       assertEquals(textsOn.size, 1)
       assertEquals(eventsOn.count(_.contains("dispatcher-wake")), 1)
-      assert(defaultProp, "default must be true (plan §2 A ⑤ recommended default + author ruling)")
-      assertEquals(hotProp, (true, false, true), "prop is hot-read (kill-switch precedent)")
+      assertEquals(defaultProp, false, "Batch 2 retired BootDispatcherWakeEnabled to false")
     end for
   }
 
@@ -784,6 +781,7 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
       report <- BootDispatcherWake.wakeAll(
         trigger = trigger,
         bootId = "boot-A7",
+        enabled = true,
         projects = Some(pds),
         nowMs = () => nowMs
       )
@@ -827,6 +825,7 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
       reportEx <- BootDispatcherWake.wakeAll(
         trigger = trigger,
         bootId = "boot-A8-excl",
+        enabled = true,
         projects = Some(List(pdEx, pdCtl)),
         nowMs = () => nowMs
       )
@@ -845,6 +844,7 @@ class BootDispatcherWakeSpec extends CatsEffectSuite:
       reportCtl <- BootDispatcherWake.wakeAll(
         trigger = trigger,
         bootId = "boot-A8-ctl",
+        enabled = true,
         projects = Some(List(pdEx)),
         nowMs = () => nowMs
       )

@@ -76,7 +76,7 @@ lightbox 与 toast。**归类例外**：`socialPanel.js` 的入口按钮在活�
 | 会话种类 | `Kind` | 会话的类别枚举：`Root` / `Team` / `Flow` / `Delegate` / `Ephemeral` / `Plan` / `SubTask`。 | `src/main/scala/nebflow/actor/AgentState.scala` |
 | 项目 | project | 工作区级任务容器，挂载后常驻。 | `src/main/scala/nebflow/core/project/ProjectActor.scala` |
 | 节点 | node | 流程地图里的一个执行单元（普通节点持主会话三字段；loop 节点另带 verify 会话）。 | `src/main/scala/nebflow/core/project/NodeEngineContract.scala` |
-| 分发器 | dispatcher | 负责把任务拆成流程地图的会话（会话标记 `isDispatcher`）。 | `src/main/scala/nebflow/actor/AgentState.scala`；`README.md` 的 Architecture 段 |
+| 分发器（已退役） | dispatcher | 历史上负责把任务拆成流程地图的会话（`project-dispatcher`，`isDispatcher`）；已于 Batch 1/2 全面退役拆除，现由 `Delegate`（`mode=kernel`）与根会话承担。 | `src/main/scala/nebflow/core/delegate/DispatcherSeal.scala`；`src/main/scala/nebflow/core/entity/BuiltinAgents.scala` |
 | 流程地图 | Flow Map | 项目任务的有向图视图，以 Canvas 标签（`flow-map-<项目>`）常驻展示。 | `js/flowMapTab.js` |
 | 链 | chain | 流程地图里按连通分量分组的节点集合（折叠状态按 `chainId` 记忆）。 | `js/flowMap/collapse.js` |
 | 流程运行 | flow-run | 运行态流程的标签类型；运行实例不随重启恢复。 | `js/canvas.js`（持久化排除项） |

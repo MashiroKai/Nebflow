@@ -746,17 +746,12 @@ object ProjectActor:
       ).mapN { (active, heldChainsLogged) =>
         lazy val behavior: Behavior[ProjectCommand] =
           Behaviors.receiveMessage {
-            case ProjectCommand.TriggerDispatcher(taskText, rootSessionId, source, attribution, taskId, revive) =>
-              // 热重启 draining 准入闸（hot-restart 批设计 §3.3 choke 点清单）：
-              // draining 期间拒绝新分发器会话/新节点派发（新工作准入关闭）；
-              // completion/failed 回流被拒时 notifySentAt 未标记 → 重启后
-              // redeliver 扫描补投（延迟触发非丢失）。非 draining 零开销旁路。
-              nebflow.core.hotrestart.HotRestart.admissionGate.flatMap {
-                case Right(()) =>
-                  dispatchTask(cfg, active, behavior, taskText, rootSessionId, source, attribution, taskId, revive)
-                case Left(reason) =>
-                  logger.warn(s"[hot-restart] dispatcher trigger refused during draining: $reason").as(behavior)
-              }
+            case ProjectCommand.TriggerDispatcher(_, _, source, _, _, _) =>
+              logger
+                .info(
+                  s"TriggerDispatcher ignored: project-dispatcher is retired (project='${cfg.project.name}', source=$source)"
+                )
+                .as(behavior)
             case ProjectCommand.AskAnswerReentry(nodeId, requestId, answerText) =>
               nebflow.core.hotrestart.HotRestart.admissionGate.flatMap {
                 case Right(()) =>
@@ -2063,189 +2058,10 @@ object ProjectActor:
     firstTaskText: String,
     source: String = SourceTask,
     attribution: Option[InjectionAttribution] = None,
-    /**
-     * **Task id** (taskunify batch 2026-09-24): the task this dispatcher was created to
-     * serve -- it lands in `ActiveDispatcher.taskId` and `SpawnParams.taskId` (→
-     * SessionContext → ToolContext, feeding `TaskInfo`'s zero-parameter attribution
-     * resolution).
-     */
     taskId: Option[String] = None
   ): IO[Behavior[ProjectCommand]] =
-    val project = cfg.project
-    EntityLoader.loadAgent(DispatcherAgentName).flatMap {
-      case None =>
-        logger.warn(s"Dispatcher agent '$DispatcherAgentName' not found — cannot trigger project '${project.name}'")
-        IO.pure(same)
-      case Some(entry) =>
-        val sessionId = s"$DispatcherSessionPrefix${java.util.UUID.randomUUID().toString.take(8)}"
-        for
-          // taskbadge batch 2026-09-27: the task title is resolved once at spawn
-          // time (single ledger read; degrades to None on failure -- attribution
-          // is display-only metadata, an unreadable title must never block the
-          // dispatcher spawn).
-          taskTitle <- IO.blocking(TaskLedgerStore.titleOfSync(taskId))
-          ref <- NodeRunner.spawnAgentActor(
-            cfg.system,
-            NodeRunner.SpawnParams(
-              agentDef = entry.toAgentDef,
-              resources = cfg.resources,
-              sessionId = sessionId,
-              sessionName = s"dispatcher/${project.name}",
-              depth = 1,
-              parentRef = None,
-              // #28 可观测接线：与节点同款路由包装——分发器事件注入
-              // rootSessionId/nodeSessionId 后在 subagent 面板可见
-              // （Processing 状态 + 工具调用过程，与 Delegate/SubTask 同标准）。
-              // project：agentStart 帧注入项目名（面板项目徽标，2026-09-06）。
-              // taskId/taskTitle: inject task attribution into the agentStart frame
-              // (panel task badge, taskbadge batch).
-              wsSend = NodeRunner.routeSubagentWsSend(
-                cfg.engine.wsSendFn,
-                rootSessionId,
-                sessionId,
-                Some(project.name),
-                taskId,
-                taskTitle
-              ),
-              // 座椅 = 引擎侧大脑根（跨设备批 2026-10-25）：本机项目 = workspace
-              // 本身（现状逐字节）；设备项目 = 本机 brain 根（设备路径不是本机
-              // 盘路径——「分发器会话 cd 进设备路径」即 G.12 假骨架事故的会话面，
-              // 禁）。设备上下文随 SpawnParams 透传：六件工具默认路由设备。
-              projectRoot = Some(ProjectStore.brainWorkspace(project)),
-              safetyMode = "confirm-edits",
-              rootSessionId = rootSessionId,
-              ruleKind = nebflow.actor.AgentKind.Flow,
-              isFlowNode = true,
-              // TaskBoard 批 2（§1d）：分发器引擎侧身份标记 + 项目上下文——经
-              // AgentCore 透传 ToolContext（flowNodeId/isDispatcher/projectName），
-              // 是 TaskBoard 权限矩阵（全权列）与 project 缺省解析的身份来源；
-              // 工具内不信客户端参数（安全红线）。
-              isDispatcher = true,
-              projectName = Some(project.name),
-              // 链级抽象 P2（20260910 spec §9.2 项 6）：分发器**不属任何链**——链是
-              // Flow Map 节点集上的弱连通分量，分发器会话不是节点、无 NodeDef.id。
-              // 显式置 None（口径显式化，非依赖默认值）：ProjectActor 是唯一非节点
-              // 的项目域 spawn 点，未来若有人在此误传链值，本节注释即口径锚点。
-              flowChainId = None,
-              // 阶段 2a 沙箱（H-5①）：分发器 root=project workspace——worktree
-              // 天然建在 <workspace>/.nebflow/ 内，git worktree add 写主仓 .git
-              // 亦在界内。
-              sandboxEnabled = true,
-              // 项目会话信号（沙箱拆围栏批 S1/R8 解耦）：分发器 = 项目作用域会话
-              // ⇒ AGENTS.md 注入判据置位（接收面 = 项目分发器 + 节点会话不变）。
-              projectSession = true,
-              // taskunify batch (2026-09-24, ruling e①): the dispatcher task attribution
-              // fingerprint is injected at spawn → SessionContext.taskId →
-              // ToolContext.taskId, feeding `TaskInfo`'s zero-parameter attribution
-              // resolution (a dispatcher resolves to "the task it was created to serve").
-              taskId = taskId,
-              // 跨设备批（2026-10-25）：设备项目的分发器会话默认设备上下文——
-              // origin 设备 + 设备盘 workspace（与节点/loop 会话同口径）。
-              sessionDevice = ProjectStore.deviceOrigin(project).map(o => o.device),
-              sessionDeviceWorkspace = ProjectStore.deviceOrigin(project).map(_.path)
-            )
-          )
-          // 单次会话观察桥（#28 可观测收尾）：分发器 turn 完成 → 清 registry +
-          // 停 agent。此前分发器无回报（replyTo=None）→ turn 后 agent 长期 idle、
-          // registry 条目永久滞留（kind=Flow 会被 getActiveAgents 快照当运行中
-          // 幽灵行上报）。桥复用 NodeEngine 同款 bridge 模式。
-          // 卡死处置接线（dispatcher 会话卡死修复）：bridge 先于注册 spawn，
-          // 以 supervisorRef=bridgeRef 注册——bridge 的 Cancelled 分支成为分发器
-          // 的取消通道（AgentControl cancel / 面板 cancelAgent / TaskStuckWatcher
-          // giveUp 三方共用同一条 AgentEvent.Cancelled → 清 registry + 停 agent
-          // 链路）。分发器单次会话无 BackoffSupervisor，桥就是它的监督终态载体。
-          // 单例化裁定（2026-09-02）：Completed 按 pendingInjected 延迟拆除——
-          // 注入任务（replyTo=桥）的 turn 尚未终结时保会话存活，计数归零后的
-          // 首个 Completed（=最后一 turn 终态）才清 registry+停 agent。Failed/
-          // Cancelled 不延迟：致命失败是一次性终态（排队任务随会话丢弃，与
-          // failed 语义一致），取消本就是立即终止语义。
-          bridgeRef <- cfg.system.spawn(
-            dispatcherBridge(cfg, active, ref, rootSessionId, sessionId),
-            s"dispatchbridge-${sessionId.take(8)}"
-          )
-          // 属主边槽写点（面板代际层级批 2026-11-06 · design 裁定 A②）：本项目
-          // 「当前分发器」会话 id 先于 registry 注册落槽——后续 startNode / loop
-          // 会话注册 AgentRecord.parentSessionId 从此读取（读点 =
-          // NodeStarter.startNode / NodeLoopRunner.spawnLoopSession）。分发器
-          // 单例化裁定（2026-09-02）保证同项目活分发器至多一个，槽覆写即
-          // 「当前分发器」；引擎重启自然归零（内存态），卸载面
-          // ProjectUnmount.removeMountFace 显式清 None。
-          _ <- cfg.engine.dispatcherSlot.set(Some(sessionId))
-          // 注册元数据对齐 DelegateTool 注册约定（AgentControl 注释原文）：
-          // startedAt/lastActivityMs 驱动 list 的 up/idle 列与卡死判定
-          // （lastActivityMs=now 从出生即可见——修复「turn 在首次 LLM touch 前
-          // 挂死则 watcher 永远看不见」的盲区）；supervisorRef 是 cancel 直达通道。
-          _ <- cfg.resources.agentRegistry.update { reg =>
-            val inheritedBotId = AgentRecord.resolveBotIdFromRegistry(sessionId, rootSessionId, rootSessionId, reg)
-            reg + (
-              sessionId -> AgentRecord(
-                sessionId,
-                ref,
-                AgentKind.Flow,
-                rootSessionId,
-                // 属主边（面板代际层级批 2026-11-06 · design 裁定 A①）：分发器行
-                // parent = 挂载 root/顶层会话（depth 1）——值即本函数 rootSessionId
-                // 参数（SpawnParams.rootSessionId 同源单值），单一真相 =
-                // AgentRecord.parentSessionId 注册写入（快照面已通零契约改动）。
-                parentSessionId = rootSessionId,
-                startedAt = System.currentTimeMillis(),
-                lastActivityMs = System.currentTimeMillis(),
-                supervisorRef = Some(bridgeRef),
-                // 恢复路径项目徽标：activeAgents 快照 → activeAgentEntryJson
-                // 输出 project（分发器行刷新后仍标注项目名）。
-                project = Some(cfg.project.name),
-                // Recovery-path task badge (taskbadge batch): this dispatcher
-                // slot's task id; after a refresh the activeAgents snapshot
-                // renders the task badge from it (same face as project).
-                taskId = taskId,
-                displayName = Some(s"dispatcher/${project.name}"),
-                ownerBotId = inheritedBotId
-              )
-            )
-          }
-          // mailmodel batch (2026-09-25) registration (the ordering iron law unchanged):
-          // claim the slot BEFORE sending the first prompt - the claim completes inside
-          // this actor's handler IO, so any same-numbered TriggerDispatcher /
-          // AskAnswerReentry arriving afterwards injects into this session; there is no
-          // spawn-race window.
-          // pendingTaskTexts 初始化为 [firstTaskText]：首 turn（spawn prompt）
-          // 终态时投递标注用（2026-09-05 接线）。
-          // Q3-a（2026-09-11）：pendingInjected 同置 1——「已注入本会话但 turn 尚未
-          // 终结的件数」首条 prompt 也是一件，**恒等式 pendingInjected ==
-          // pendingTaskTexts.size**（桥的消费计数 k 直接同减两者）；且首条 prompt
-          // 也打同源标签（source）：桥的消费增量按「历史里带源消息条数」判定，
-          // 首条缺标签会让增量恒差 1（批量场景下演变成少消费 → 会话滞留）。
-          _ <- active.update(m =>
-            m.updated(
-              slotKey(taskId),
-              ActiveDispatcher(
-                sessionId,
-                ref,
-                bridgeRef,
-                pendingInjected = 1,
-                pendingTaskTexts = List(firstTaskText),
-                taskId = taskId
-              )
-            )
-          )
-          _ <- (ref ! AgentCommand.UserInput(
-            text = prompt,
-            replyTo = Some(bridgeRef),
-            source = Some(source),
-            // spawn 首条 prompt 同源标注（与注入形态同一份 attribution；
-            // mailbadge 批：`intake` 同步透传——首个 Mail 触发的 spawn 与后续
-            // 注入形态的收件气泡顶栏因此同源，无「首件不提标签」缺口）。
-            sender = attribution.flatMap(_.sender),
-            senderTeam = attribution.flatMap(_.senderTeam),
-            eventType = attribution.flatMap(_.eventType),
-            intake = attribution.flatMap(_.intake),
-            // 气泡四段式统一批（2026-09-15）：PROJECT 段链首级 = 发送方所属项目（同上，
-            // r3：腿① 发射面取值 = leg1SenderProject）。
-            project = leg1SenderProject(attribution)
-          )).void
-          _ <- logger.info(s"Project '${project.name}' dispatcher session spawned: $sessionId$tag")
-        yield same
-        end for
-    }
+    logger
+      .info(s"spawnDispatcher skipped: project-dispatcher is retired (project='${cfg.project.name}', source=$source)")
+      .as(same)
   end spawnDispatcher
 end ProjectActor
