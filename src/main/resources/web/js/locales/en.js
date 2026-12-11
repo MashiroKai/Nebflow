@@ -8,6 +8,7 @@ export default {
   'card.imageFetchFailed': 'Could not fetch the image.',
   'card.imageEmpty': 'The image is empty or invalid.',
   'card.imageRetry': 'Retry',
+  'card.wideHint': 'Wide content · swipe sideways',
   'nav.newAgent': 'New Agent — add a new conversation agent',
   'nav.settings': 'Settings — configure providers, models, and preferences',
   'sidebar.sessions': 'Sessions',

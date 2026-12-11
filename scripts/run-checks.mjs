@@ -125,6 +125,12 @@ export const CHECKS = [
   // 已随该令整套退役，原 bg-panel-history-fold 闸由本闸取代）：R1–R7。
   { name: 'bg-panel-row-actions', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-row-actions.spec.mjs', '--workers=1'] },
+  // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
+  // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
+  // 393×852 / 1280 两档 M1–M7：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡
+  // 横滑并显形提示；判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
+  { name: 'card-mobile-fit', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/card-mobile-fit.spec.mjs'] },
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。

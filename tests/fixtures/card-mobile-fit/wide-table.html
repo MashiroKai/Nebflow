@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>fixture B · 6 列宽表</title>
+<style>
+  :root{--bg:#0a0c10;--panel:#12151c;--line:rgba(255,255,255,.12);--text:#e9edf5;--sub:#8b94a6}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:14px}
+  h3{font-size:13px;font-weight:600;color:var(--sub);margin:0 0 10px}
+  table{border-collapse:collapse;width:100%}
+  th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;white-space:nowrap}
+  th{color:var(--sub);font-weight:500}
+  .n{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<!-- 夹具 B（card-mobile-fit M3）：6 列不换行宽表 —— 卡的局部横滑路径必须
+     把内容做成可达（元素级 .nf-card-hscroll 或整卡横滑），并且父页显形提示。
+     列内容刻意不换行，表格固有宽 > 手机卡内容宽，与 permcard 的真实形态同族。 -->
+<h3>会话用量分布 · 6 列宽表</h3>
+<table>
+  <thead>
+    <tr><th>会话标识</th><th>Bot</th><th>输入 tokens</th><th>输出 tokens</th><th>缓存命中率</th><th>最后活动</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>sess-nebflow-a1b2c3d4e5</td><td>Nebula</td><td class="n">128,430</td><td class="n">47,219</td><td class="n">63.4%</td><td>2026-12-11 23:58</td></tr>
+    <tr><td>sess-nebflow-f6e5d4c3b2</td><td>Research</td><td class="n">92,104</td><td class="n">31,880</td><td class="n">58.1%</td><td>2026-12-11 22:14</td></tr>
+    <tr><td>sess-nebflow-0a1b2c3d4e</td><td>Ops</td><td class="n">74,552</td><td class="n">25,003</td><td class="n">49.7%</td><td>2026-12-11 20:41</td></tr>
+    <tr><td>sess-nebflow-9f8e7d6c5b</td><td>Design</td><td class="n">51,038</td><td class="n">19,442</td><td class="n">71.2%</td><td>2026-12-10 18:07</td></tr>
+  </tbody>
+</table>
+</body>
+</html>

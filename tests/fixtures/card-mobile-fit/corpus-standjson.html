@@ -1,0 +1,71 @@
+<div class="demo"><style>
+.demo{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#f2f2f7;border-radius:20px;padding:18px;color:#111;max-width:620px}
+.demo .card{background:#fff;border:1px solid #e5e5ea;border-radius:16px;padding:14px;margin-bottom:12px}
+.demo .ct{font-size:15px;font-weight:600;margin-bottom:12px}
+.demo .cap{font-size:12px;color:#8e8e93;margin-top:10px;line-height:1.5}
+.demo .hrow{display:flex;align-items:stretch;gap:4px}
+.demo .hbox{flex:1;background:#f2f2f4;border-radius:12px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
+.demo .hbox svg{width:20px;height:20px}
+.demo .hbox b{font-size:13px;font-weight:600}
+.demo .arr{color:#b8b8bd;font-size:14px;flex:none;display:flex;align-items:center;padding:0 2px}
+.demo .vbox{background:#f2f2f4;border-radius:12px;padding:12px 14px;text-align:center}
+.demo .vbox b{font-size:14px;font-weight:600;display:block}
+.demo .vbox span{font-size:11.5px;color:#77777c;display:block;margin-top:3px;line-height:1.45}
+.demo .varr{text-align:center;color:#b8b8bd;font-size:13px;line-height:1;padding:5px 0}
+.demo .lead{background:#e9f0fb;border-radius:12px;padding:12px;text-align:center;margin-bottom:10px}
+.demo .lead b{font-size:15px;font-weight:700;display:block}
+.demo .lead em{font-style:normal;font-size:11px;color:#6b7280;display:block;margin-top:2px}
+.demo .lead span{font-size:12px;color:#374151;display:block;margin-top:6px;line-height:1.5}
+.demo .grid{display:flex;gap:8px}
+.demo .cell{flex:1;background:#f2f2f4;border-radius:12px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center}
+.demo .cell svg{width:18px;height:18px}
+.demo .cell b{font-size:13px;font-weight:600}
+.demo .cell span{font-size:10.5px;color:#8e8e93}
+.demo pre{background:#1c1c1e;color:#c7d2fe;border-radius:12px;padding:11px 13px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.6;overflow-x:auto;margin:0;white-space:pre}
+.demo .note{font-size:11px;color:#8e8e93;margin:10px 2px 0;line-height:1.5}
+</style>
+<div class="note" style="margin-top:0;margin-bottom:12px">模型只输出语义 JSON(见底部)· 布局、圆角、配色、图标全部由客户端 design token 锁定</div>
+
+<div class="card">
+<div class="ct">传统 FPGA 数据流</div>
+<div class="hrow">
+<div class="hbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="M20.5 15.5 15 10 5.5 19.5"/></svg><b>ADC</b></div>
+<div class="arr">→</div>
+<div class="hbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3"/></svg><b>FPGA 逻辑</b></div>
+<div class="arr">→</div>
+<div class="hbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-13"/><path d="M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8"/></svg><b>FIFO</b></div>
+</div>
+<div class="cap">输入信号触发逻辑，逻辑处理数据，再写入 FIFO。</div>
+</div>
+
+<div class="card">
+<div class="ct">SoC DMA 数据流</div>
+<div class="vbox"><b>CPU 配置 DMA</b><span>设置源地址、目的地址、长度、启动位</span></div>
+<div class="varr">↓</div>
+<div class="vbox"><b>DMA 发起总线请求</b><span>通过 AXI 等接口访问系统内存</span></div>
+<div class="varr">↓</div>
+<div class="vbox"><b>DRAM → DMA → UART FIFO</b><span>由 DMA 自动搬运数据，CPU 不必逐字节参与</span></div>
+<div class="varr">↓</div>
+<div class="vbox"><b>UART TX</b><span>从 FIFO 取出数据，按照波特率发送</span></div>
+</div>
+
+<div class="card">
+<div class="lead"><b>Chief of Staff</b><em>总协调 Agent</em><span>负责理解需求、拆解任务、分配工作、汇总结果</span></div>
+<div class="grid">
+<div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5"/></svg><b>Developer</b><span>编程开发</span></div>
+<div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg><b>Researcher</b><span>资料研究</span></div>
+<div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 18.5 6v5.2c0 4.3-2.8 7.4-6.5 8.8-3.7-1.4-6.5-4.5-6.5-8.8V6Z"/><path d="M9.3 11.8l1.9 1.9 3.6-3.8"/></svg><b>Reviewer</b><span>代码审查</span></div>
+</div>
+<div class="cap" style="text-align:center">各 Agent 可以独立工作，也可以相互委派任务</div>
+</div>
+
+<pre>```uicard
+{ "type": "flow-v", "title": "SoC DMA 数据流",
+  "steps": [
+    { "t": "CPU 配置 DMA",      "s": "设置源地址、目的地址、长度、启动位" },
+    { "t": "DMA 发起总线请求",   "s": "通过 AXI 等接口访问系统内存" },
+    { "t": "DRAM → DMA → UART FIFO", "s": "由 DMA 自动搬运数据，CPU 不必逐字节参与" },
+    { "t": "UART TX",           "s": "从 FIFO 取出数据，按照波特率发送" } ] }
+```</pre>
+<div class="note">模型输出的全部内容就这么多 —— 图标是白名单引用，样式零自由度，所以永远不会丑。</div>
+</div>

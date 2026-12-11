@@ -1,0 +1,122 @@
+<div style="padding:16px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Helvetica Neue',sans-serif;font-size:13px;line-height:1.55;color:var(--color-text);background:var(--color-bg)">
+<style>
+:root{--bd:color-mix(in srgb,var(--color-text-muted) 28%,transparent);--bd2:color-mix(in srgb,var(--color-text-muted) 14%,transparent)}
+.h1{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+.sub{color:var(--color-text-muted);font-size:12px;margin-bottom:14px}
+h2{font-size:15.5px;font-weight:600;letter-spacing:-.01em;margin:22px 0 10px;display:flex;align-items:center;gap:8px}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;color:var(--color-bg);background:var(--color-primary)}
+.tag.m{background:var(--color-text-muted)}
+.box{background:var(--color-surface);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}
+.p{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;color:var(--color-bg);white-space:nowrap}
+.p.r{background:var(--color-error)}
+.p.g{background:var(--color-success)}
+.p.m{background:var(--color-text-muted)}
+.p.w{background:var(--color-warning)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.muted{color:var(--color-text-muted)}
+/* decision tree */
+.gate{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center}
+.gq{background:var(--color-surface);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;font-size:12.5px}
+.ga{color:var(--color-text-muted);font-size:11.5px;white-space:nowrap}
+.ge{border-radius:10px;padding:8px 10px;font-size:12px;border:1px dashed var(--bd);color:var(--color-text-muted)}
+.down{color:var(--color-text-muted);font-size:11.5px;padding:2px 0 6px 14px}
+.final{border-radius:12px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--color-success) 50%,transparent);background:color-mix(in srgb,var(--color-success) 8%,transparent);font-size:12.5px}
+/* frame flow */
+.path{margin-bottom:12px}
+.ph{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:600;font-size:12.5px}
+.flow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.fh{font-size:11px;color:var(--color-text-muted);letter-spacing:.04em;padding:0 2px 4px}
+.fc{background:var(--color-surface);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;font-size:12px}
+.fc.zero{border-style:dashed;color:var(--color-text-muted)}
+/* matrix */
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--bd2)}
+th{color:var(--color-text-muted);font-weight:600;font-size:11.5px;letter-spacing:.03em}
+.cad{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.foot{margin-top:18px;font-size:11.5px;color:var(--color-text-muted)}
+</style>
+
+<div class="h1">修复机制与验证矩阵（续）</div>
+<div class="sub">承接上张「问题 → 修法」汇报：这张讲<b>修完之后帧怎么流、判定怎么走、每条测试钉的是哪一处</b> · 来源同一终报 §改动清单 / §红绿与负控证据</div>
+
+<h2><span class="tag">判定</span><code>isAskCertainlyClosed</code> —— 唯一判定面怎么走</h2>
+<div class="box">
+  <div class="gate"><div class="gq"><b>① 拿到快照了吗？</b></div><div class="ga">否 →</div><div class="ge">不下结论 · false（没有权威面就不说话）</div></div>
+  <div class="down">是 ↓</div>
+  <div class="gate"><div class="gq"><b>② <code>covers</code> 含 <code>askPermission</code>？</b></div><div class="ga">否 →</div><div class="ge">权威对权限卡沉默 · <b>恒 false</b>（旧后端走这条，不劣化）</div></div>
+  <div class="down">是 ↓</div>
+  <div class="gate"><div class="gq"><b>③ rid 在权威集？</b></div><div class="ga">是 →</div><div class="ge">活 · false</div></div>
+  <div class="down">否 ↓</div>
+  <div class="gate"><div class="gq"><b>④ 快照之后来过活帧？</b>（race 闸）</div><div class="ga">是 →</div><div class="ge">活 · false</div></div>
+  <div class="down">否 ↓</div>
+  <div class="final"><b>确定关闭 · true</b> → 三个消费点：<code>closeStaleAskCards</code> 补锁「已超时关闭，未执行」＋终态行 · <code>chat.js</code> 点击闸拦截（零出站）· <code>interactionAnswerRejected</code> unknown-request-id 补锁</div>
+</div>
+
+<h2><span class="tag">帧流</span>修复后：引擎 → WS → 前端 的 8 条路径</h2>
+<div class="path"><div class="ph">首发 / 重放 <span class="p m">重放腿</span></div>
+<div class="flow"><div class="fh">引擎 · Scala</div><div class="fh">WS 帧 / 事件</div><div class="fh">前端 · JS</div>
+<div class="fc">Permission 进 <code>snapshotFrames</code>；重放帧 = byte-identical 首发帧 + replayed / replaces 标</div>
+<div class="fc"><code>askPermission{requestId}</code>（replayed / replaces 可选）</div>
+<div class="fc"><code>main.js</code> 重放/替代腿：同 id 先摘再挂；<code>notePermissionAskSeen</code> 登记 rid；卡贴 <code>data-request-id</code></div></div></div>
+
+<div class="path"><div class="ph">600s 超时 <span class="p r">单帧 · 错过即无</span></div>
+<div class="flow">
+<div class="fc"><code>handleCloseRequest</code> 只发一帧</div>
+<div class="fc"><code>askUserClosed{caller-withdrew}</code></div>
+<div class="fc">收到 → 映射 <code>askUser.timeoutClosed</code>（旧映射「节点已取消」是误读）；错过 → 靠下一行快照兜底</div></div></div>
+
+<div class="path"><div class="ph">快照节拍 <span class="p g">兜底 · 错帧端 ≤5min 补锁</span></div>
+<div class="flow">
+<div class="fc"><code>listAllPendingAsks</code> → <code>pendingAsksSnapshot{asks, covers}</code></div>
+<div class="fc"><code>pendingAsksSnapshot</code>，<code>covers</code> 含 Permission kind</div>
+<div class="fc">透传 <code>covers</code> → 走上面判定树 → <code>closeStaleAskCards</code> 补锁「已超时关闭，未执行」+ 终态行</div></div>
+<div class="cad" style="margin-top:6px"><span class="muted">节拍：</span><span class="p m">重连即同步</span><span>→</span><span class="p m">可见期补账 60s 节流</span><span>→</span><span class="p m">常驻 5min</span><span class="muted">（askPending 既有 SYNC 参数）</span></div></div>
+
+<div class="path"><div class="ph">死卡被点击（竞态窗：权威已判关闭、卡面未及清扫） <span class="p g">点击闸 · 零出站</span></div>
+<div class="flow">
+<div class="fc zero">不应收到任何帧</div>
+<div class="fc zero">零出站</div>
+<div class="fc"><code>chat.js</code> confirm / cancel 顶部：<code>requestId &amp;&amp; isAskCertainlyClosed</code> → 锁卡 + toast + attention off + return；<b>不发帧不摘行</b></div></div></div>
+
+<div class="path"><div class="ph">迟到答复（卡还活着） <span class="p m">T4 守卫钉</span></div>
+<div class="flow">
+<div class="fc">正常接收</div>
+<div class="fc"><code>permissionAnswer</code> →</div>
+<div class="fc">活卡不在关闭集 → 照常出帧</div></div></div>
+
+<div class="path"><div class="ph">引擎拒答 <span class="p m">补锁</span></div>
+<div class="flow">
+<div class="fc"><code>interactionAnswerRejected</code>（unknown-request-id）</div>
+<div class="fc"><code>interactionAnswerRejected</code> →</div>
+<div class="fc">对确定已关闭的卡补锁</div></div></div>
+
+<div class="path"><div class="ph">旧后端 <span class="p m">T5 守卫钉 · 不劣化</span></div>
+<div class="flow">
+<div class="fc zero">旧引擎快照无 Permission 条目、不发 covers</div>
+<div class="fc zero"><code>pendingAsksSnapshot</code>（无 <code>covers</code> 键）</div>
+<div class="fc">判定树②走「否」→ 恒不判关闭 → 不清扫、不拦；行为与现状逐字节一致</div></div></div>
+
+<div class="path"><div class="ph">重载 / 重连（历史页） <span class="p m">T3</span></div>
+<div class="flow">
+<div class="fc"><code>AskPermission</code> 历史行落 <code>requestId</code>（旧行不落键，逐字节不变）</div>
+<div class="fc"><code>historyPage</code> 重放</div>
+<div class="fc"><code>historyReplay.js</code> 初载重建闸（判据同源）；<code>persistence.permissionClosedWithoutAnswer</code>：同 input 的 isError=true tool 行 = 引擎终态落盘证据（窗 ≤40 行）→ 卡贴 <code>data-request-id</code> + 超时终态行</div></div></div>
+
+<h2><span class="tag w">证</span>验证矩阵：每条用例钉的是哪一处</h2>
+<div class="box" style="padding:4px 6px"><table>
+<tr><th style="width:18%">用例</th><th style="width:28%">钉住的改动</th><th>红腿 · 树 <code>225d2e194</code>（断言缺陷在场）</th><th>绿腿 · 本工作树</th><th style="width:14%">负控②<br><span class="muted" style="font-weight:400">判定面 return false</span></th></tr>
+<tr><td><b>T1</b> 错帧端快照补锁</td><td>snapshotFrames 纳入 Permission ＋ closeStaleAskCards ＋ covers 消费</td><td><span class="p r">清扫 0</span></td><td><span class="p g">终态行 ＋ 全钮 disabled</span></td><td><span class="p r">红</span></td></tr>
+<tr><td><b>T2</b> 死卡点击闸</td><td>chat.js 点击闸 ＋ isAskCertainlyClosed</td><td><span class="p r">照发 permissionAnswer 且摘行</span></td><td><span class="p g">零出站 ＋ 锁卡 ＋ toast ＋ 行不摘</span>（允许/拒绝双腿）</td><td><span class="p r">红</span></td></tr>
+<tr><td><b>T3</b> 重载 rid 可寻址</td><td>protocol requestId ＋ persistence 落盘证据 ＋ historyReplay 重建闸</td><td><span class="p r">无 rid 寻址、无终态行</span></td><td><span class="p g">有</span>（批准行不带、旧行不贴标）</td><td><span class="p m">不红</span> 走落盘证据面</td></tr>
+<tr><td><b>T4</b> 迟到答复可达</td><td>活卡不被误锁（race 闸）</td><td><span class="p m">过</span></td><td><span class="p g">过</span></td><td><span class="p m">不红</span> 不消费判据</td></tr>
+<tr><td><b>T5</b> 旧后端不劣化</td><td>covers 消费面</td><td><span class="p m">过</span>（无 covers ⇒ 不误锁）</td><td><span class="p g">过</span></td><td><span class="p m">不红</span> 恰依赖不判关闭</td></tr>
+<tr><td colspan="5" style="padding:4px 10px"><span class="muted" style="font-size:11.5px">E2E：Playwright 1.62.0 ＋ chromium，viewport 375×812（07:26 手机现场同码路径），每测录屏；红腿 5/5 过、绿腿 5/5 过；负控②还原后 5/5 绿。</span></td></tr>
+<tr><td>Scala · McpPermissionReplaySpec A1-7</td><td>snapshotFrames 口径</td><td><span class="p r">size 2≠3</span>（:149）</td><td><span class="p g">绿</span></td><td><span class="p r">负控① 红</span></td></tr>
+<tr><td>Scala · permcard 新测</td><td>snapshotFrames 口径</td><td><span class="p r">0≠1</span>（:178）</td><td><span class="p g">绿</span></td><td><span class="p r">负控① 红</span></td></tr>
+<tr><td>Scala · InteractionHubReplaySpec (c)</td><td>翻新口径</td><td><span class="p r">09:09 轮旧口径一红</span></td><td><span class="p g">绿</span></td><td><span class="p m">—</span></td></tr>
+<tr><td>Scala · PendingDbWiringSpec</td><td class="muted">—</td><td><span class="p m">不红</span></td><td><span class="p g">4 绿</span>（1 ignored 既有）</td><td><span class="p m">—</span></td></tr>
+<tr><td colspan="5" style="padding:4px 10px"><span class="muted" style="font-size:11.5px">Scala 汇总：红 <span class="p r">Failed 2 / Passed 4</span>（Total 6）→ 绿 <span class="p g">10/10</span>。负控① = stash 三后端文件、新 spec 对旧实现，快照纳入 Permission 一处被还原即口径钉全红；A1-5×3、A1-7 只读、PendingDbWiring 不红。</span></td></tr>
+</table></div>
+
+<div class="foot">来源：文件《permcard卡生命周期与守卫__20261201_094056.md》§改动清单 / §红绿与负控证据 / §旧后端不劣化线 / §未做与待裁定（对账节拍）</div>
+</div>

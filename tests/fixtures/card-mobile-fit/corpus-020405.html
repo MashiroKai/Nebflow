@@ -1,0 +1,74 @@
+<div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue','Microsoft YaHei',sans-serif;font-size:13.5px;line-height:1.6;color:var(--color-text);padding:4px 2px;">
+<style>
+  .rc-table{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0 16px}
+  .rc-table th{text-align:left;font-weight:600;color:var(--color-text-muted);font-size:12px;padding:6px 8px;border-bottom:1px solid var(--color-border,rgba(128,128,128,.3));white-space:nowrap}
+  .rc-table td{padding:7px 8px;border-bottom:1px solid var(--color-border,rgba(128,128,128,.18));vertical-align:top}
+  .rc-table td:first-child{white-space:nowrap;font-weight:600}
+  .badge{display:inline-block;padding:1px 9px;border-radius:9999px;font-size:11px;font-weight:600;white-space:nowrap;line-height:1.6}
+  .ok{background:var(--color-success);color:var(--color-bg)}
+  .warn{background:var(--color-warning);color:var(--color-bg)}
+  .err{background:var(--color-error);color:var(--color-bg)}
+  .mut{background:var(--color-text-muted);color:var(--color-bg)}
+  .pri{background:var(--color-primary);color:var(--color-bg)}
+  .fig{background:var(--color-surface);border-radius:12px;padding:8px;margin:8px 0 16px;overflow:hidden}
+  .fig img{width:100%;height:auto;display:block}
+  .h{font-size:17px;font-weight:600;letter-spacing:-.01em;margin:0 0 6px}
+  .sub{font-size:12px;color:var(--color-text-muted);margin:0 0 8px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;background:var(--color-surface);padding:1px 5px;border-radius:5px}
+  .box{border:1px solid var(--color-border,rgba(128,128,128,.3));background:var(--color-surface);border-radius:16px;padding:14px 16px;margin-bottom:18px}
+  .box .lbl{font-size:12px;color:var(--color-text-muted);margin-bottom:4px;letter-spacing:.02em}
+  .box .main{font-size:15.5px;font-weight:600;line-height:1.55}
+  .box .note{font-size:12.5px;color:var(--color-text-muted);margin-top:6px;font-weight:400}
+  .exp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:6px 0 14px}
+  .exp div{background:var(--color-surface);border-radius:10px;padding:8px 10px;font-size:12px;line-height:1.5}
+  .exp b{display:block;font-size:15px;margin-bottom:2px}
+</style>
+
+<div class="box">
+  <div class="lbl">一句话结论</div>
+  <div class="main">12-01 执行派发的真实中继占比 ≈91%（7403/8157），报表 49.5% 是审计口径假象；机制 = <span class="badge warn">环境触发</span> tailnet 数据面全天劣化 × <span class="badge err">产品放大</span> 负缓存被失败拨号续期钉死在 15min 封顶、窗口内不复探。</div>
+  <div class="note">本文件是<b>只读诊断</b>（未构建、未起实例、零字节改动）：它解决的是「归因」；修复由 6 条修法承接，截至报告（12-01）均未落地，F1 为零代码、重启即生效。</div>
+</div>
+
+<div class="h">① 啥问题</div>
+<div style="margin-bottom:4px;">执行派发 <code>executeViaBestPath</code> 落到中继的比例，四天内从 ~5% 飙到 ~91%。分布报表只显示 49.5%，是因为 <code>RemoteExecutor.scala:2463-2467</code> 在拨号决策前就写了 p2p 审计行，把 0ms 旁路也数成了 p2p（E5）。唯一 tailnet 对端 DESKTOP-V7EUCHT 当日 ~98% 派发走 relay。</div>
+<div class="fig"><img src="D:/stand-data/plots/direct-leg-diag-data.svg" alt="四日两口径对照与 12-01 逐小时旁路量"/></div>
+
+<div class="h">② 为什么会这样：机制</div>
+<div class="sub">左：环境触发；右：两个产品放大器（E3 钉死、E4 恢复不可发现）形成自锁回路。E2 校园网抖动在 09–13 点中继隧道 0 错误时执行照样 100% relay，已排除为直接机制。</div>
+<div class="fig"><img src="D:/stand-data/plots/direct-leg-diag-mechanism.svg" alt="机制：环境触发 × 产品放大器"/></div>
+
+<div class="h">③ 根因排序（§3）</div>
+<table class="rc-table">
+<tr><th>#</th><th>根因</th><th>关键证据（文件）</th><th>置信</th><th>性质</th></tr>
+<tr><td>E1</td><td>tailnet 数据面对 V7EUCHT 全天劣化（07–19 点）：每次真拨 3000ms 超时，netmap/服务正常 → UDP 数据面/打洞/DERP 层故障</td><td>超时 ×75、no-answer 迁移 314、negative# 爬到 363（18:24）；拨通仅 71 次；三档门 0 次拦截</td><td><span class="badge ok">已证实</span></td><td>环境</td></tr>
+<tr><td>E2</td><td>校园网出境抖动 16 窗/3.6h → 中继隧道（跨境 TCP）中断</td><td>与 exec 落中继解耦：09–13 点隧道 0 错误时执行仍 100% relay</td><td><span class="badge ok">已证实</span></td><td>环境</td></tr>
+<tr><td>E3</td><td>负缓存「失败续回满窗」钉死 15min：每次失败 atMs=now、n+1</td><td>exec 旁路 7041 次，剩余窗 p50=899.9s（99% &gt;8min）；13:20→13:21 折叠窗 858s→877s 反弹</td><td><span class="badge ok">已证实</span></td><td>产品</td></tr>
+<tr><td>E4</td><td>恢复不可发现：窗口内 presence 折叠 dialed=0，exec 零复探 → 路径恢复后滞留 ~15min</td><td>探测成功/全败全天 0 行；presence 成功 71 次未转化为 exec 恢复</td><td><span class="badge ok">已证实</span></td><td>产品</td></tr>
+<tr><td>E5</td><td>审计口径假象：p2p 行拨号前写入 → relay% 被低估一半</td><td><code>RemoteExecutor.scala:2463-2467</code> + §2 两口径对照</td><td><span class="badge ok">已证实</span></td><td>产品</td></tr>
+<tr><td>E6</td><td>探测预算 1200ms 对「慢但在」的 DERP 路径过紧</td><td>今日 0 次探测，未暴露</td><td><span class="badge warn">推断</span></td><td>产品</td></tr>
+<tr><td>E7</td><td>tailnet 劣化归属：本机出口 UDP / 对端侧 / DERP</td><td>探针 CSV 无 tailnet 目标</td><td><span class="badge mut">未知</span></td><td>环境</td></tr>
+<tr><td>E8</td><td>09–13 点 tailnet 是否「全程真死」（决定修复收益）</td><td>需 F6 观测补盲</td><td><span class="badge mut">未知</span></td><td>环境</td></tr>
+</table>
+
+<div class="h">④ 怎么解决：修法清单（§4，报告时均未落地）</div>
+<table class="rc-table">
+<tr><th>#</th><th>修法</th><th>改动范围</th><th>预期效果</th><th>状态</th></tr>
+<tr><td>F1</td><td><b>重启引擎</b>加载已合入修复：条目1 在线证据打断（3e838750b）+ D8 presence 退出折叠（cf5079769）</td><td>零代码（运维动作）</td><td>恢复发现 15min→秒级；占大头</td><td><span class="badge pri">零代码 · 待重启</span></td></tr>
+<tr><td>F2</td><td>负缓存失败不回满窗：续期改「剩余窗＋增量」，或 cap 15min→2min</td><td><code>P2pReachability.scala:311-319</code></td><td>钉死消除；真实失败时段外 &lt;10%</td><td><span class="badge mut">未落地</span></td></tr>
+<tr><td>F3</td><td>exec 侧保底复探：连续 skip N 次或剩余窗 &lt;X 时强制付一次探测</td><td><code>RemoteExecutor.scala:2300-2307</code></td><td>presence 失效时 exec 自愈</td><td><span class="badge mut">未落地</span></td></tr>
+<tr><td>F4</td><td>审计行口径修正：p2p 行加 attempted / skipReason，或移到真拨后写</td><td><code>RemoteExecutor.scala:2463-2467</code> + auditDispatch</td><td>报表恢复真实（降误读，不降占比）</td><td><span class="badge mut">未落地</span></td></tr>
+<tr><td>F5</td><td>无路由候选短窗压制：v6 unreachable/refused 即败，不再计入失败与拨号时间</td><td><code>P2pReachability.scala</code> 探测臂</td><td>省拨号时间与噪声计数</td><td><span class="badge mut">未落地</span></td></tr>
+<tr><td>F6</td><td>观测补盲：常驻探针加 tailnet 目标；conn-event 覆盖率核对</td><td>watch 脚本（数据根外）</td><td>归因 E7/E8</td><td><span class="badge mut">未落地</span></td></tr>
+</table>
+<div class="sub" style="margin-bottom:6px;">文件建议：修复批先落 <b>F1 + F2 + F4</b>（小改、高确定性），F3 / F5 / F6 随批。修复拆除的是放大器，占比预期按环境分三种情形：</div>
+<div class="exp">
+<div><b>~5%</b>路径健康如 11-28 → 回基线</div>
+<div><b>20–40%</b>今日形态重演，且 E8 = 间歇可用被放大</div>
+<div><b>该时段仍 relay</b>E8 = 时段真死 → 合理代价，但恢复延迟 15min→秒级</div>
+</div>
+
+<div class="h">⑤ 边界</div>
+<div class="sub" style="margin-bottom:0;">全程只读：未构建/起实例/发测量流量/碰在役进程与端口；数据根与主检出零字节改动。E7/E8 需 F6 补盲后才能定论。</div>
+<div style="font-size:11.5px;color:var(--color-text-muted);margin-top:12px;border-top:1px solid var(--color-border,rgba(128,128,128,.25));padding-top:8px;">来源：直连腿掉中继原因__20261201_222420.md §0–§5 · 图表按 §2/§3 数据绘制；11–13 点与 14–18 点文件仅给区间（斜纹柱）；真实占比为剔除「p2p 行未拨号」配对重复后的近似值。</div>
+</div>

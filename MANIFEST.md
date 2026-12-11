@@ -1,32 +1,37 @@
-# Worktree Manifest — cross-device-console-cache-20261208
+# Worktree Manifest — card-mobile-fit-20261212
 
-- Branch: `feat/cross-device-console-cache-20261208`
-- Base: `409bb1dfb` (`feat/base`)
-- Spec: `D:\stand\stand\Stand跨设备控制台缓存实施规格__20261208_154645.md`
-- Stage: P0 (Entry Matrix & Baseline) + P1 (Private File Cross-Device Persistent Cache: Image & PDF) + P2 (Per-Domain Message Persistent Cache: Bot / Friend / Dropbox)
+- Branch: `fix/card-mobile-fit-20261212`
+- Base: `1d202424a` (local `feat/base`), worktree `task-4637-e278df0a`
+- Task: `C:\Users\admin\.stand\projects\_diag_card\TASK-card-mobile-fit.md` (author ruling: ① write-card spec + ② platform card shell together)
+- Scope: phone-width card fit — writing spec for card authors, sandboxed-frame self-fit (native → `.nf-narrow` relief → zoom ≥ 0.8 → whole-card swipe + hint), regression gate. Payload protocol untouched.
 
 ## Modified / Added Files
 
-### Backend (Scala)
-- `src/main/scala/nebflow/shared/CrossDeviceCacheConfig.scala` (new): feature flags (`privateFileCacheEnabled=false`, `messageCacheEnabled=false`), disk budget (512 MiB, independent from `FileOpenCache` 512 MiB, combined cap 1024 MiB), `maxEntryBytes` (64 MiB), `allowedOrigins`
-- `src/main/scala/nebflow/shared/config.scala`: `crossDeviceCache` field
-- `src/main/scala/nebflow/gateway/StaticRoutes.scala`: inject `window.__CROSS_DEVICE_CACHE__`
-- `src/main/scala/nebflow/gateway/NfObjStore.scala`: store full 64-hex `fullSha256`, `registerWithHash(..., forceRehash)`
-- `src/main/scala/nebflow/gateway/NfFileRoutes.scala`: `POST /api/nf-cache/describe`, `GET /api/nf-cache/metrics`, `sha256` / `authorityId` / `accountSub` / `resourceId` on `nf-ticket`, outbound body byte counters
-- `src/main/scala/nebflow/gateway/LocalPrivateCacheStore.scala` (new): `<dataRoot>/cache/cross-device/v1/` 5-tuple keyed persistent store, streaming write + SHA-256 verification + `ATOMIC_MOVE`, `Deferred` write coalescing, LRU eviction, 0600 perms, orphan cleanup, `purgeAccount` / `purgeAll`
-- `src/main/scala/nebflow/gateway/LocalMessageCacheStore.scala` (new): P2 message-domain persistent store (`bot`/`friend`/`dropbox`)
-- `src/main/scala/nebflow/gateway/LocalPrivateCacheRoutes.scala` (new): `/api/local-cache/{grant,check,object,purge,metrics}` + `/api/local-cache/messages/{get,put,purge}` with loopback + Host + Origin + PNA + HMAC-SHA256 scoped grant + epoch revocation
-- `src/main/scala/nebflow/gateway/WebSocketRoutes.scala`: mount `LocalPrivateCacheRoutes` & `NfFileRoutes.nfCacheDescribeRoutes` / `nfCacheMetricsRoutes`
+### Platform (card shell — no payload protocol change)
+- `src/main/resources/web/js/cardRegistry.js` (+240/−2): `buildFitScript(id)` — overflow probe (`#nf-wrap` visual right edge as boundary, clip/scroll ancestors skipped, self-clipping elements use box edge), `setNarrow(on)` → `.nf-narrow`, fit ladder (relief → zoom iterations ≤3 floor 0.8 → `overflow-x:auto` whole-card swipe, relief reverted on the scroll branch), `report()` → `{_nfCardWide,id}` on resize/load/fonts.ready/ResizeObserver/`_nfCardRemeasure`; srcdoc head `#nf-wrap{min-width:0;max-width:100%}` + on-demand `.nf-narrow :where(*){min-width:0}`; srcdoc tail appends the fit script; parent-page `_nfCardWide` → `.html-card-wrap.is-wide`; render appends `.html-card-wide-hint`; `buildHeightScript` exposes `window.__nfCardResend` / `window.__nfCardScanLayout` (the 2 replaced lines).
+- `src/main/resources/web/css/chat.css` (+39): `.html-card-wrap{--card-wide-hint-h:26px}`, `.html-card-wide-hint{display:none}`, `.is-wide::after` right-edge fade, `.is-wide .html-card-wide-hint` reveal.
+- `src/main/resources/web/js/locales/zh-CN.js` / `en.js` (+1 each): `card.wideHint` = `内容较宽 · 可左右滑动` / `Wide content · swipe sideways`.
 
-### Frontend (Web JS)
-- `src/main/resources/web/js/localPrivateCache.js` (new): LNA gate, scoped grant cache, logout/purge helpers, `describeAuthorityObjects`, `readObjectFromLocalEngine`, `writeObjectToLocalEngine`, `withCrossTabObjectLock` (`navigator.locks`)
-- `src/main/resources/web/js/nfFileCache.js`: P1 authoritative describe -> browser cache (`cid` match) -> `withCrossTabObjectLock` B-engine disk lookup -> A fetch + B stream write; `nfCacheReset` purges B-engine account partition
-- `src/main/resources/web/js/sessionGate.js`: notify B-engine logout revocation on auth rejection
+### Write-card spec (author-facing, byte-identical in both places)
+- `src/main/scala/nebflow/core/tools/CardTool.scala` (+10, `### Phone width is the hard constraint` section after the desktop-sizing guidance)
+- `C:\Users\admin\.stand\card-design-prompt.md` (+10, same section, verbatim equal — 817 bytes each)
 
-### Tests & Evidence
-- `src/test/scala/nebflow/gateway/nf/LocalPrivateCacheSpec.scala` (updated): 6/6 PASS (`sbt "testOnly nebflow.gateway.nf.LocalPrivateCacheSpec"`) — covers store/routes/describe/message-store/config-gate + A-endorsed capability mint/verify, replay guard, binding check & authority-unreachable degradation
-- `tests/cross-device-cache-p1-e2e.spec.mjs` (updated): isolated dual-engine + Playwright E2E (15/15 PASS: 12 P1 checks + S1 spoofed-Origin no-capability / S2 capability replay / S3 A-unreachable degradation; rerun: `node tests/cross-device-cache-p1-e2e.spec.mjs`)
-- `tests/cross-device-cache-p2-e2e.spec.mjs`: isolated dual-engine + Playwright E2E (9/9 PASS: Bot / Friend / Dropbox domains & `messageCacheEnabled=false` gate; rerun: `node tests/cross-device-cache-p2-e2e.spec.mjs`)
-- `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\P0-entry-matrix-and-baseline.md`
-- `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\p1-e2e-results.json`
-- `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\p2-e2e-results.json`
+### Tests & Gate
+- `tests/card-mobile-fit-probe.mjs` (new): single-source-of-truth fit probe (`probeCardFrame()`), run inside the card frame; boundary/clip rules documented in-file.
+- `tests/card-mobile-fit.spec.mjs` (new): M1–M7 + M5e, 25 assertions — M1 real shell geometry, M2 native, M3 element-level scroll + hint text, M4 zoom, M5 rotation recompute, M5e desktop reset, M6 desktop zero-change, M7 corpus.
+- `tests/fixtures/card-mobile-fit/`: `wide-table.html`, `phone-mockup.html` (400px fixed), `corpus-*.html` (author-data copies: bot / d11 / permcard / StandJSON / 020405).
+- `scripts/run-checks.mjs` (+6): gate `card-mobile-fit` (frontend profile, 300 s).
+
+## Verification
+
+- `node tests/card-mobile-fit.spec.mjs`: **CARD MOBILE FIT: 25 pass / 0 fail**.
+- Historical corpus sweep (149 cards, `C:\Users\admin\.stand\cards`, 393×852, real registry + real chat.css): unreachable overflow **baseline 10 → 0**; relief modes after = native 142 / whole-card swipe 5 / zoom 2 (k 0.923–0.975); `.is-wide` hint 38; pageerror 0.
+- Desktop 1280 control: 3 cards show core-pixel diffs that reproduce identically baseline-vs-baseline (render jitter; after-vs-after = 0).
+- `sbt -batch "testOnly *CardTool*"`: 8/8 passed.
+- Static gates + `npm run build`: see the delivery report (same worktree).
+- Pre-existing red outside this batch's files: `scalafmtCheckAll` flags `BotDefaultSlotMigration.scala` + `BotDefaultSlotMigrationSpec.scala` (introduced by `c81d84f57` on `feat/base`); the card specs `card-image-zoom` (47/55), `card-ticket-credential` (52/54), `card-persist-fe-search` (3/13), `cardwin-content-only` (22/23), `cardwin-local-direct` fail **identically on the unmodified baseline** (verified by stash-and-rerun).
+
+## Evidence
+
+- `D:\stand\stand\.stand\tmp\task-4637-e278df0a\evidence\` — `sweep-baseline-393x852.json`, `sweep-after-393x852.json`, `compare\` (before/after + diff composites), `compare-ctl\` (baseline-vs-baseline control), `phone-before|after\`, `desk-before|after*\`, `spec-shots\`.
+- Process scripts: `sweep.mjs`, `diff.mjs`, `diffbox.mjs` (same dir).

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0a0c10; --panel:#12151c; --line:rgba(255,255,255,.09);
+    --text:#e9edf5; --sub:#8b94a6; --accent:#4f7cff; --accent-soft:rgba(79,124,255,.16);
+    --green:#1fbf6b; --bubble-ai:#1a1e27;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:22px}
+  .wrap{max-width:1040px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:26px}
+  @media(max-width:820px){.wrap{grid-template-columns:1fr}}
+  h3{font-size:13px;font-weight:600;letter-spacing:.04em;color:var(--sub);margin:0 0 10px}
+  h3 b{color:var(--text);font-weight:600}
+  .phone{border:1px solid var(--line);border-radius:20px;background:var(--panel);padding:14px 12px 18px;position:relative}
+  .phone::after{content:"";position:absolute;inset:0;border-radius:20px;pointer-events:none;
+    box-shadow:inset 0 0 60px rgba(79,124,255,.05)}
+  .msg{display:grid;grid-template-columns:30px 1fr;gap:9px;margin-bottom:16px}
+  .msg.me{grid-template-columns:1fr;justify-items:end}
+  .av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;
+    background:linear-gradient(135deg,#5b8cff,#7b5bff);color:#fff;margin-top:2px}
+  .nm{font-size:11.5px;color:var(--sub);margin:0 0 4px 2px;display:flex;align-items:center;gap:6px}
+  .nm b{color:#c9d5ee;font-weight:600}
+  .tag{font-size:10px;padding:1px 6px;border-radius:999px;background:var(--accent-soft);color:#9fb8ff;border:1px solid rgba(79,124,255,.3)}
+  .bub{background:var(--bubble-ai);border:1px solid var(--line);border-radius:14px;padding:9px 12px;
+    font-size:13px;color:#dfe6f2;max-width:100%}
+  .bub.me{background:rgba(31,191,107,.16);border-color:rgba(31,191,107,.28);color:#c9f2dc}
+  .fc{display:flex;align-items:center;gap:10px;background:#171b24;border:1px solid var(--line);
+    border-radius:12px;padding:9px 10px;margin-top:8px}
+  .fc-ic{width:34px;height:34px;border-radius:8px;background:#5b6bff;color:#fff;display:grid;place-items:center;
+    font-size:10px;font-weight:700;letter-spacing:.02em;flex:0 0 auto}
+  .fc-mid{min-width:0;flex:1}
+  .fc-n{font-size:12px;color:#dbe3f2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fc-s{font-size:10.5px;color:var(--sub);margin-top:2px}
+  .fwd{width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:#1e2431;
+    color:#a9b6cd;display:grid;place-items:center;flex:0 0 auto;position:relative}
+  .fwd .tip{position:absolute;bottom:130%;right:-4px;white-space:nowrap;font-size:10px;color:#cfd8ea;
+    background:#232a38;border:1px solid var(--line);border-radius:6px;padding:2px 7px;opacity:.95}
+  .foot{display:inline-flex;align-items:center;gap:7px;margin-top:7px;padding:3px 8px;border-radius:999px;
+    background:rgba(255,255,255,.045);border:1px solid var(--line);font-size:10.5px;color:var(--sub)}
+  .foot .b{color:#9fb8ff}
+  .sep{width:1px;height:9px;background:currentColor;opacity:.25}
+  .acts{display:flex;gap:8px;color:#8b94a6;font-size:11px}
+  .note{grid-column:1/-1;border:1px dashed rgba(255,255,255,.14);border-radius:12px;padding:10px 13px;
+    font-size:12px;color:var(--sub);line-height:1.75}
+  .note b{color:#c9d5ee}
+  .k{display:inline-block;width:15px;height:15px;border-radius:50%;background:var(--accent);color:#fff;
+    font-size:9.5px;line-height:15px;text-align:center;font-weight:700;margin-right:4px}
+  .chg{display:inline-block;font-size:10px;color:#ffd08a;background:rgba(255,208,138,.12);
+    border:1px solid rgba(255,208,138,.3);border-radius:5px;padding:0 5px;margin-left:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h3><b>统一后</b> · 好友/群会话窗（手机同款形态）</h3>
+    <div class="phone">
+      <div class="msg">
+        <div class="av">N</div>
+        <div>
+          <div class="nm"><b>Nova</b><span class="tag">Agent 代发</span></div>
+          <div class="bub">来自 Nova（Liu 看项目）：转发 P0「A7 迁移引脚/信号映射与缺口清单」。<br>要点：300 条参考信号中 98 条可直接对应…</div>
+          <div class="foot"><span class="b">Agent 代发</span><span class="sep"></span>1:24 AM<span class="sep"></span><span class="acts">复制 ↪ 引用</span></div>
+        </div>
+      </div>
+
+      <div class="msg">
+        <div class="av">N</div>
+        <div>
+          <div class="nm"><b>Nova</b><span class="tag">Agent 代发</span></div>
+          <div class="fc">
+            <div class="fc-ic">MD</div>
+            <div class="fc-mid">
+              <div class="fc-n">A7迁移_P0_引脚信号映射与缺口清单__20…</div>
+              <div class="fc-s">MD · 70 KB</div>
+            </div>
+            <div class="fwd">↗<span class="tip">在 Canvas 打开</span></div>
+          </div>
+          <div class="foot">1:25 AM<span class="sep"></span><span class="acts">复制 ↪ 引用</span></div>
+        </div>
+      </div>
+
+      <div class="msg me">
+        <div class="bub me">比较稍微简单一点 参考代码只有 UDDP…</div>
+        <div class="foot">1:31 AM · 已发送</div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <h3><b>当前问题</b> · 三处差异</h3>
+    <div class="phone" style="padding-bottom:14px">
+      <div class="msg">
+        <div class="av" style="background:#2a3040;color:#7d8798">?</div>
+        <div>
+          <div class="nm">（无头像 / 无名字）<span class="chg">缺</span></div>
+          <div class="bub">来自 Nova（Liu 看项目）：转发 P0「A7 迁移引脚/信号映射与缺口清单」…</div>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av" style="background:#2a3040;color:#7d8798">?</div>
+        <div>
+          <div class="nm">（无头像 / 无名字）<span class="chg">缺</span></div>
+          <div class="fc">
+            <div class="fc-ic">MD</div>
+            <div class="fc-mid">
+              <div class="fc-n">A7迁移_P0_引脚信号映射与缺口清单__20…</div>
+              <div class="fc-s">MD · 70 KB</div>
+            </div>
+            <div class="fwd" style="color:#ff9f9f">↓<span class="tip">下载</span></div>
+          </div>
+          <div class="foot" style="opacity:.45;border-style:dashed">1:25 AM（与上一条粘连 / 缺 footer）<span class="chg">缺</span></div>
+        </div>
+      </div>
+      <div class="note" style="margin-top:6px">
+        现状根因（已核对源码）：<br>
+        · 文件卡卡尾 = 下载键（<code>buildFileAttachmentCard</code> 传 <code>trailing</code> + <code>onOpen:null</code>），
+        bot 窗同卡默认卡尾 = 「在 Canvas 打开」圆键；<br>
+        · 头像只走 <code>buildInboundMessageAvatar</code>（按 senderId 找 bot），agent 代发消息 **wire 上无 bot 身份**
+        （<code>MessageSummary</code> 只有 <code>origin:"agent"</code> / <code>senderId</code>），故降级为通用徽章；<br>
+        · footer 每行一枚由 <code>resolveLineFooterPlan</code> 决定，转发块与相邻行合并时 footer 退场。
+      </div>
+    </div>
+  </div>
+
+  <div class="note">
+    <span class="k">1</span><b>每段 bot 消息头</b>：头像 + 名字（+ Agent 代发 标签），与 bot 窗一致
+    — 需要消息带 bot 身份，一种是从 wire 补加性字段，一种是前端按会话对端 Bot 兜底。
+    <br>
+    <span class="k">2</span><b>文件卡统一</b>：卡尾主键 = 「在 Canvas 打开」（与 bot 窗同几何、同 hover 提示），
+    整卡点击同样进 Canvas；下载入口位置待你定。
+    <br>
+    <span class="k">3</span><b>footer 分隔</b>：每个可见消息行恰好一枚 footer（时间 / 徽章 / 复制·转发·引用），
+    连续 bot 消息之间不再粘连。
+  </div>
+</div>
+</body>
+</html>
