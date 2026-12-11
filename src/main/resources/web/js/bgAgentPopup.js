@@ -2061,13 +2061,22 @@ function bgThinkSnapshot(sessionId) {
 }
 
 function bgModelSnapshot(sessionId) {
-  const selected = state.sessionModelSelections?.[sessionId];
+  const selected = sessionId ? state.sessionModelSelections?.[sessionId] : '';
   const explicit = selected !== undefined ? selected : '';
   const live = sessionId ? state.sessionModelInfo[sessionId]?.model : '';
+  const botDefault = (sessionId && state.botModelDefaults?.[sessionId]) || '';
   const cfg = popupModelCfg || {};
-  const effective = explicit || live || cfg.current || cfg.preferred || '';
-  const text = explicit ? modelNameOf(explicit) : (effective ? modelNameOf(effective) : t('delegate.modelFollowSlot'));
-  return { explicit, effective, text };
+  const globalDefault = (state.defaultModelRef || '').trim() || (state.parsedConfig?.llm?.fallback?.preferred || '').trim();
+  const firstRef = (Array.isArray(state.allModelRefs) && state.allModelRefs[0]) || '';
+  const inherited = live || cfg.current || cfg.preferred || botDefault || globalDefault || firstRef || '';
+  const effective = explicit || inherited;
+  let text = '...';
+  if (explicit) text = modelNameOf(explicit);
+  else if (effective) text = modelNameOf(effective);
+  else if (popupModelCfg !== null || state.parsedConfig !== null || (Array.isArray(state.allModelRefs) && state.allModelRefs.length === 0)) {
+    text = t('composer.modelChip.noModel');
+  }
+  return { explicit, inherited, effective, text };
 }
 
 function makeCapsuleMenuRow({ text, sub = '', current = false, ref = '' }) {
@@ -2106,7 +2115,7 @@ function renderBgModelChip(sessionId) {
   if (!chip) return;
   const snap = bgModelSnapshot(sessionId);
   chip.textContent = snap.text;
-  chip.title = snap.effective || t('delegate.modelFollowSlot');
+  chip.title = snap.effective || t('composer.modelChip.title');
 }
 
 function renderBgThinkMenu(sessionId) {
@@ -2149,6 +2158,7 @@ function renderBgModelMenu(sessionId) {
   bgModelMenuEl.appendChild(makeCapsuleMenuRow({
     ref: '',
     text: t('delegate.modelFollowSlot'),
+    sub: snap.inherited ? modelNameOf(snap.inherited) : '',
     current: !currentRef,
   }));
   const seen = new Set();

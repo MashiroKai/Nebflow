@@ -157,7 +157,7 @@ async function runViewport(browser, { name, width, height }) {
     mainText === 'gemini-4-neon' && !mainText.includes('默认'),
     { mainText });
 
-  // 打开下拉检查：无「默认模型」项，且高亮服务商 irical 与具体模型 gemini-4-neon
+  // 打开下拉检查：包含「跟随类别（默认）」选项且处于选中态，且不包含在按钮文案中
   await page.click('#composer-model-chip');
   await waitFor(page, () => { const m = document.getElementById('composer-model-menu'); return !!m && !m.hidden; }, 5000, 'menu open');
   const lvl1 = await page.evaluate(() => {
@@ -169,13 +169,13 @@ async function runViewport(browser, { name, width, height }) {
       selected: el.getAttribute('aria-selected') === 'true',
     }));
   });
-  rec(`[${name}] 一级服务商列表无「默认模型」项且当前默认模型服务商高亮`,
-    lvl1.length === 2
-      && !lvl1.some(i => i.action === 'follow' || i.text.includes('默认'))
-      && lvl1.some(i => i.ref === 'irical' && i.selected),
+  rec(`[${name}] 一级列表包含「跟随类别（默认）」且处于选中态`,
+    lvl1.length === 3
+      && lvl1.some(i => i.ref === '' && i.text.includes('跟随类别') && i.selected)
+      && lvl1.some(i => i.ref === 'irical' && !i.selected),
     { lvl1 });
 
-  // 进入 irical 二级列表，验证 gemini-4-neon 高亮选中
+  // 进入 irical 二级列表，验证模型列表不含「默认」项
   await page.evaluate(() => {
     const row = [...document.querySelectorAll('#composer-model-menu .composer-model-item')].find(r => r.getAttribute('data-ref') === 'irical');
     if (row) /** @type {HTMLElement} */ (row).click();
@@ -185,12 +185,12 @@ async function runViewport(browser, { name, width, height }) {
     const items = [...document.querySelectorAll('#composer-model-menu .composer-model-item')];
     return items.map(el => ({
       ref: el.getAttribute('data-ref') || '',
-      text: (el.textContent || '').trim(),
+      text: (el.querySelector('.composer-model-item-name')?.textContent || el.textContent || '').trim(),
       selected: el.getAttribute('aria-selected') === 'true',
     }));
   });
-  rec(`[${name}] 二级模型列表高亮当前生效默认模型 gemini-4-neon`,
-    lvl2.some(i => i.ref === 'irical/gemini-4-neon' && i.selected) && !lvl2.some(i => i.text.includes('默认')),
+  rec(`[${name}] 二级模型列表包含 gemini-4-neon 且不含「默认」项`,
+    lvl2.some(i => i.ref === 'irical/gemini-4-neon') && !lvl2.some(i => i.text.includes('默认')),
     { lvl2 });
 
   // 退回一级 → 选 zhipu → 选 glm-5.3-flash
@@ -210,6 +210,19 @@ async function runViewport(browser, { name, width, height }) {
   rec(`[${name}] 切换模型后胶囊显示新模型名 glm-5.3-flash`,
     switchedText === 'glm-5.3-flash' && engine.current[SID] === 'zhipu/glm-5.3-flash',
     { switchedText, engineCurrent: engine.current[SID] });
+
+  // 重新打开菜单并切回「跟随类别（默认）」→ 按钮立即恢复显示实际默认模型名
+  await page.click('#composer-model-chip');
+  await waitFor(page, () => { const m = document.getElementById('composer-model-menu'); return !!m && !m.hidden; }, 5000, 'menu reopen');
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#composer-model-menu .composer-model-item')].find(r => (r.getAttribute('data-ref') || '') === '');
+    if (row) /** @type {HTMLElement} */ (row).click();
+  });
+  await waitFor(page, () => document.getElementById('composer-model-chip')?.textContent === 'gemini-4-neon', 6000, 'restore follow default');
+  const restoredText = await page.evaluate(() => document.getElementById('composer-model-chip')?.textContent || '');
+  rec(`[${name}] 切回「跟随类别（默认）」后按钮立即恢复显示实际默认模型名 gemini-4-neon`,
+    restoredText === 'gemini-4-neon' && !engine.current[SID],
+    { restoredText, engineCurrent: engine.current[SID] || null });
 
   // 切换到 Bot 会话（未设置 override / 使用默认模型）
   await page.evaluate(async (botSid) => {
