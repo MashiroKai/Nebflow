@@ -221,7 +221,17 @@ case class ToolContext(
   /** Parent session's effective allowed tool set for one-way subagent permission tightening. */
   parentAllowedTools: Option[Set[String]] = None,
   /** Resolved Bot ID when this tool executes inside a Bot session. */
-  botId: Option[String] = None
+  botId: Option[String] = None,
+  /**
+   * **会话生效模型覆盖**（小 LLM 档门批 2026-12-11，作者裁定 ④ 方案 A 的数据面）：
+   * `/model` 面板给**这个会话**显式切换后的模型引用 `"provider/model"`，由引擎从
+   * `SharedResources.sessionModelOverrides` 现读取值与 `sessionId` 一起注入
+   * （引擎侧身份，**不信模型参数**）。None = 无会话级覆盖。
+   *
+   * 消费单点 = [[nebflow.core.browser.BrowserSmallLlmGate]]（浏览器九动词的小 LLM 档
+   * 门）：`override 优先 > 会话槽链` 的解析链在那一处，本字段只提供原始读数。
+   */
+  sessionModelOverride: Option[String] = None
 ):
   def hasTrustedExecutionIdentity: Boolean = executionIdentity.exists(ToolExecutionIdentity.isAuthentic)
 
