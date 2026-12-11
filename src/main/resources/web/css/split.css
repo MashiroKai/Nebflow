@@ -4838,13 +4838,9 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
 .cn-note-composer-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   margin-top: 8px;
   gap: 8px;
-}
-.cn-note-composer-hint {
-  font-size: 11px;
-  color: var(--color-text-sub);
 }
 .cn-note-composer-btns {
   display: flex;
@@ -4897,9 +4893,9 @@ body.mobile-layer .cn-notes-fab {
   right: var(--fab-corner-right, 14px);
   bottom: calc(var(--fab-corner-bottom, 24px) + var(--fab-size, 40px) + 10px);
   z-index: 860;
-  width: 344px;
+  width: 320px;
   max-width: calc(100vw - 24px);
-  max-height: min(460px, calc(100dvh - 120px));
+  max-height: min(420px, calc(100dvh - 120px));
   border-radius: var(--ds-radius-xl, 12px);
   display: flex;
   flex-direction: column;
@@ -4911,18 +4907,18 @@ body.mobile-layer .cn-notes-popover {
   width: auto;
   max-width: none;
   bottom: calc(var(--mobile-dock-top, 56px) + var(--fab-size-mobile, 48px) + 24px);
-  max-height: min(440px, calc(100dvh - 160px));
+  max-height: min(380px, calc(100dvh - 160px));
 }
 .cn-notes-pop-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px 8px;
-  border-bottom: 1px solid var(--color-border);
+  padding: 10px 12px 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .cn-notes-pop-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -4931,20 +4927,16 @@ body.mobile-layer .cn-notes-popover {
 .cn-notes-pop-count {
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--ctl-neutral-bg);
-  color: var(--color-text-sub);
-}
-.cn-notes-pop-hint {
-  font-size: 11px;
   color: var(--color-text-sub);
 }
 .cn-notes-filter-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 0 12px 8px;
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
@@ -4988,12 +4980,12 @@ body.mobile-layer .cn-notes-popover {
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .cn-note-item {
   position: relative;
-  padding: 9px 10px 9px 13px;
-  border-radius: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 9px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   cursor: pointer;
@@ -5054,36 +5046,43 @@ body.mobile-layer .cn-notes-popover {
   background: var(--ctl-neutral-bg);
   color: var(--color-text);
 }
-.cn-notes-pop-foot {
-  padding: 7px 14px;
-  border-top: 1px solid var(--color-border);
-  font-size: 11px;
-  color: var(--color-text-sub);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-}
 .cn-export-md-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 0;
   background: var(--ctl-neutral-bg);
   color: var(--color-text);
   font-size: 11px;
   font-weight: 500;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: var(--ds-radius-pill, 999px);
   cursor: pointer;
   white-space: nowrap;
+}
+.cn-export-md-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 .cn-export-md-btn:hover {
   background: var(--ctl-neutral-bg-hover);
 }
 .cn-notes-empty {
-  padding: 24px 12px;
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--color-text-sub);
+}
+.cn-notes-empty svg {
+  width: 20px;
+  height: 20px;
+  opacity: 0.55;
 }
 @media (max-width: 767px) {
   .document-term-open,

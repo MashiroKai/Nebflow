@@ -225,22 +225,22 @@ function ensureToolbar() {
   bar.innerHTML = `
     <div class="cn-sel-colors" role="group" aria-label="高亮颜色">${colorsHtml}</div>
     <span class="cn-sel-sep"></span>
-    <button type="button" class="cn-sel-btn" data-act="note" title="写批注">
+    <button type="button" class="cn-sel-btn" data-act="note" title="批注">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
       <span class="cn-lbl-hide-sm">批注</span>
     </button>
-    <button type="button" class="cn-sel-btn canvas-selection-ask-btn" data-act="ask" title="Ask 解释选区">
+    <button type="button" class="cn-sel-btn canvas-selection-ask-btn" data-act="ask" title="Ask">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
       <span class="cn-lbl-hide-sm">Ask</span>
     </button>
-    <button type="button" class="cn-sel-btn" data-act="term" title="建词条">
+    <button type="button" class="cn-sel-btn" data-act="term" title="词条">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
       <span class="cn-lbl-hide-sm">词条</span>
     </button>
     <button type="button" class="cn-sel-btn" data-act="copy" title="复制">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
     </button>
-    <button type="button" class="cn-sel-btn is-danger" data-act="remove" title="移除高亮" hidden>
+    <button type="button" class="cn-sel-btn is-danger" data-act="remove" title="移除" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
     </button>
   `;
@@ -273,7 +273,7 @@ function ensureToolbar() {
     } else if (act === 'copy') {
       if (pendingSel?.text) {
         try { await navigator.clipboard.writeText(pendingSel.text); } catch { /* noop */ }
-        showToast('已复制选中文字');
+        showToast('已复制');
       }
       hideToolbar();
     } else if (act === 'remove') {
@@ -293,9 +293,8 @@ function ensureComposer() {
   card.hidden = true;
   card.innerHTML = `
     <div class="cn-note-composer-quote"></div>
-    <textarea class="cn-note-composer-input" placeholder="输入批注内容… (Enter 保存，Shift+Enter 换行)"></textarea>
+    <textarea class="cn-note-composer-input" placeholder="添加批注…"></textarea>
     <div class="cn-note-composer-foot">
-      <span class="cn-note-composer-hint">侧车 JSON 独立保存</span>
       <div class="cn-note-composer-btns">
         <button type="button" class="cn-mini-btn cn-mini-btn-ghost" data-act="cancel">取消</button>
         <button type="button" class="cn-mini-btn cn-mini-btn-primary" data-act="save">保存</button>
@@ -387,7 +386,7 @@ function openComposer() {
 async function handleColorPick(color) {
   const docPath = pendingSel?.absPath || currentDocPath;
   if (!docPath) {
-    showToast('当前文档路径未就绪，无法保存笔记');
+    showToast('无法保存');
     hideToolbar();
     return;
   }
@@ -397,7 +396,7 @@ async function handleColorPick(color) {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已更换高亮颜色');
+      showToast('已更新');
     } else if (pendingSel?.text) {
       const { notes } = await apiCreateNote(docPath, {
         color,
@@ -415,10 +414,10 @@ async function handleColorPick(color) {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已添加荧光高亮');
+      showToast('已高亮');
     }
   } catch {
-    showToast('保存高亮失败');
+    showToast('保存失败');
   }
   hideToolbar();
 }
@@ -436,7 +435,7 @@ async function saveComposerNote() {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast('已更新批注');
+      showToast('已保存');
     } else if (pendingSel?.text) {
       const { notes } = await apiCreateNote(docPath, {
         color: 'yellow',
@@ -455,10 +454,10 @@ async function saveComposerNote() {
       hydratePane(currentPane, notes);
       renderPopoverList();
       updateFabBadge(notes.length);
-      showToast(text ? '已高亮并保存批注' : '已添加荧光高亮');
+      showToast(text ? '已保存' : '已高亮');
     }
   } catch {
-    showToast('保存批注失败');
+    showToast('保存失败');
   }
   hideComposer();
 }
@@ -474,7 +473,7 @@ async function handleRemoveHighlight() {
     hydratePane(currentPane, notes);
     renderPopoverList();
     updateFabBadge(notes.length);
-    showToast('已移除高亮与批注');
+    showToast('已移除');
   } catch {
     showToast('移除失败');
   }
@@ -500,17 +499,16 @@ function ensurePopover() {
         <span>文档笔记</span>
         <span class="cn-notes-pop-count">0</span>
       </div>
-      <span class="cn-notes-pop-hint">点击空白即关</span>
+      <button type="button" class="cn-export-md-btn" data-act="export-md" title="导出">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+        <span>导出</span>
+      </button>
     </div>
     <div class="cn-notes-filter-row">
       <button type="button" class="cn-filter-chip is-active" data-filter="all">全部</button>
       ${dotsHtml}
     </div>
     <div class="cn-notes-list"></div>
-    <div class="cn-notes-pop-foot">
-      <span class="cn-notes-foot-meta">侧车 JSON 独立保存</span>
-      <button type="button" class="cn-export-md-btn" data-act="export-md">导出带批注 Markdown</button>
-    </div>
   `;
 
   popCountEl = pop.querySelector('.cn-notes-pop-count');
@@ -543,7 +541,7 @@ function renderPopoverList() {
 
   const list = activeFilter === 'all' ? all : all.filter((x) => x.color === activeFilter);
   if (!list.length) {
-    notesListEl.innerHTML = '<div class="cn-notes-empty">当前筛选下暂无高亮或批注<br/>在正文中划选文字即可添加</div>';
+    notesListEl.innerHTML = '<div class="cn-notes-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>暂无笔记</span></div>';
     return;
   }
 
@@ -605,7 +603,7 @@ function scrollToHighlight(id) {
 async function exportAnnotatedMarkdown() {
   const all = notesCache.get(currentDocPath) || [];
   if (!all.length) {
-    showToast('当前文档暂无可导出的高亮与批注');
+    showToast('暂无笔记');
     return;
   }
   const { title } = getActiveDocInfo();
@@ -641,7 +639,7 @@ async function exportAnnotatedMarkdown() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch { /* noop */ }
-  showToast('已导出带批注 Markdown 并复制到剪贴板');
+  showToast('已导出并复制');
 }
 
 // ── Viewport FAB Mounting ─────────────────────────────────────────────────────
@@ -676,7 +674,7 @@ function ensureFabMounted() {
         id: 'canvas-notes-fab',
         icon: 'sticky-note',
         label: '文档笔记',
-        title: '文档笔记（高亮与批注）',
+        title: '文档笔记',
         className: 'cn-notes-fab',
         onClick: (e) => {
           e.stopPropagation();
@@ -805,6 +803,11 @@ export function initCanvasNotes() {
     hideToolbar();
     hideComposer();
     syncActiveDocument();
+  });
+  document.addEventListener('nf:mobile-nav', (e) => {
+    if (e.detail?.top === 'canvas') {
+      ensureFabMounted();
+    }
   });
   document.addEventListener('nf-pdf-textlayer-rendered', (e) => {
     const pane = e.detail?.pane;
