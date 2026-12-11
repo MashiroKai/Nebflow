@@ -149,7 +149,7 @@ class ResumeHandoffSpec extends FunSuite:
       instruction = "also update the changelog",
       legacyText = "[system] legacy"
     )
-    assertEquals(p.transcript, List(userText("go")))
+    assertEquals(p.transcript, transcript.take(1))
     assertEquals(p.droppedCount, 1)
     assertEquals(p.injectText, "also update the changelog")
     val cmd = ResumeHandoff.dispatchCommand(p)

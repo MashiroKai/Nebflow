@@ -41,6 +41,9 @@ class StdioTransport private (
   @volatile private var exitCode: Option[Int] = None
 
   private[mcp] def startupDiagnostics: String =
+    if exitCode.isEmpty && !proc.isAlive then
+      try exitCode = Some(proc.exitValue())
+      catch case _: IllegalThreadStateException => ()
     val tail = stderrTail.toArray(new Array[String](0)).mkString(" | ")
     s"exitCode=${exitCode.map(_.toString).getOrElse("running/unknown")}, stderrTail=${
         if tail.isEmpty then "<empty>" else tail
@@ -57,8 +60,7 @@ class StdioTransport private (
     val exitThread = new Thread(
       () =>
         try exitCode = Some(proc.waitFor())
-        catch case _: InterruptedException => (),
-      "mcp-process-exit"
+        catch case _: InterruptedException => (), "mcp-process-exit"
     )
     exitThread.setDaemon(true)
     exitThread.start()
@@ -71,13 +73,14 @@ class StdioTransport private (
             new InputStreamReader(proc.getErrorStream, java.nio.charset.StandardCharsets.UTF_8)
           )
           var line: String = null
-          while running do
+          var stderrOpen = true
+          while running && stderrOpen do
             line = errReader.readLine()
             if line != null then
               stderrTail.addLast(line.take(1000))
               while stderrTail.size() > stderrTailLimit do stderrTail.pollFirst()
               logger.info(s"[stderr] $line")
-            else running = false
+            else stderrOpen = false
         catch case _: Exception => () // stderr closed, that's fine
       ,
       "mcp-stderr-reader"
@@ -101,6 +104,13 @@ class StdioTransport private (
                   if hasId then dispatchResponse(json) else dispatchNotification(json)
             else
               running = false
+              // Wait briefly for the exiting subprocess to finish terminating and flushing stderr
+              // so startupDiagnostics captures the real exitCode and stderrTail instead of "running/unknown".
+              try
+                if exitCode.isEmpty then proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if exitCode.isEmpty && !proc.isAlive then exitCode = Some(proc.exitValue())
+                stderrThread.join(200)
+              catch case _: InterruptedException => ()
               val remaining = new java.util.ArrayList(pending.values())
               pending.clear()
               remaining.forEach(_.failure(new RuntimeException(s"MCP subprocess stdout closed; ${startupDiagnostics}")))
