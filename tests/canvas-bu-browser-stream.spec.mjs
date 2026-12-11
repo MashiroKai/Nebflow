@@ -5,16 +5,45 @@ import { loadPlaywright, createSession, settle } from '../scripts/lib/visual-har
 
 const evidenceDir = resolve(
   process.env.CANVAS_BU_EVIDENCE ||
-    resolve(import.meta.dirname, '..', '.stand', 'tmp', 'canvas-bu-browser-stream-20261209', 'evidence')
+    'D:/stand/stand/.stand/tmp/task-bu-cu-canvas-adapt-20261211/evidence'
 );
 mkdirSync(evidenceDir, { recursive: true });
 
-// Valid 1x1 JPEG base64 (or generated via OffscreenCanvas in browser; we use a real 1x1 JPEG)
-// Better: valid 128x80 SVG-backed or real 1x1 JPEG so naturalWidth > 0 is guaranteed.
-const SAMPLE_JPEG_B64 =
+// Fallback 1x1 JPEG; replaced at runtime with a crisp 640x400 (16:10) frame when canvas is available.
+const FALLBACK_JPEG_B64 =
   '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
 
-async function installMocks(page, { failOpen = false } = {}) {
+async function makeMockFrameB64(page, label = 'Built-in Browser Stream') {
+  return page.evaluate((text) => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 400;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 640, 400);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(24, 24, 592, 48);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(52, 48, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(text, 76, 55);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(24, 92, 592, 284);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '15px sans-serif';
+      ctx.fillText('16:10 Canvas Adapted Viewport', 48, 136);
+      return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    } catch {
+      return null;
+    }
+  }, label);
+}
+
+async function installMocks(page, { failOpen = false, frames = { bu: FALLBACK_JPEG_B64, cu: FALLBACK_JPEG_B64 } } = {}) {
   const state = {
     openCalls: [],
     closeCalls: [],
@@ -75,7 +104,7 @@ async function installMocks(page, { failOpen = false } = {}) {
           JSON.stringify({
             type: 'frame',
             frame: {
-              data: SAMPLE_JPEG_B64,
+              data: frames.bu,
               metadata: { deviceWidth: 1280, deviceHeight: 800 },
             },
           })
@@ -87,6 +116,29 @@ async function installMocks(page, { failOpen = false } = {}) {
             url: 'https://example.com/next-page',
             canGoBack: msg.action !== 'back',
             canGoForward: msg.action === 'back',
+          })
+        );
+      }
+    });
+  });
+
+  await page.routeWebSocket('**/ws/cu-watch**', (ws) => {
+    ws.onMessage((raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (msg.type === 'start') {
+        ws.send(JSON.stringify({ type: 'status', ready: true }));
+        ws.send(
+          JSON.stringify({
+            type: 'frame',
+            frame: {
+              data: frames.cu,
+              metadata: { width: 1280, height: 800 },
+            },
           })
         );
       }
@@ -122,90 +174,121 @@ async function openUrlTab(page, url = 'https://example.com/docs') {
   await settle(page);
 }
 
+async function openCuTab(page) {
+  await page.evaluate(async () => {
+    window.dispatchEvent(
+      new CustomEvent('workspace-open-item', {
+        detail: {
+          id: 'cu-watch:demo-win',
+          itemType: 'cu-watch',
+          ticket: 'mock-cu-ticket-1',
+          title: 'Desktop Window (CU)',
+          pinned: true,
+        },
+      })
+    );
+  });
+  await page.waitForSelector('.canvas-tab-pane[data-type="cu-watch"] .takeover-image', { timeout: 10000 });
+  await settle(page);
+}
+
 const { mod } = loadPlaywright();
 const browser = await mod.chromium.launch({ headless: true });
 
 try {
-  // ── 1. Desktop (1440x900): Light + Dark + Nav + Input + Close ──
+  // ── 1. BU Desktop (1280x800): Light + Dark + Capsules + No Legacy Bar/Hint + Nav + Input + Close ──
   for (const theme of ['light', 'dark']) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const { page, boot } = await createSession(
       { newPage: () => context.newPage() },
-      { width: 1440, height: 900, baseURL: 'https://stand.test/' }
+      { width: 1280, height: 800, baseURL: 'https://stand.test/' }
     );
-    const mockState = await installMocks(page);
+    const frames = { bu: FALLBACK_JPEG_B64, cu: FALLBACK_JPEG_B64 };
+    const mockState = await installMocks(page, { frames });
     await boot();
+    frames.bu = (await makeMockFrameB64(page, 'BU Built-in Browser')) || FALLBACK_JPEG_B64;
     await setTheme(page, theme);
+
+    // Open a markdown tab first to prove #canvas-notes-fab does NOT leak onto BU tab
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent('workspace-open-item', {
+          detail: {
+            id: 'file:/tmp/sample.md',
+            itemType: 'markdown',
+            title: 'Sample.md',
+            content: '# Sample',
+            pinned: true,
+            absPath: '/tmp/sample.md',
+          },
+        })
+      );
+    });
+    await settle(page);
     await openUrlTab(page);
 
     const check = await page.evaluate(() => {
       const pane = document.querySelector('.canvas-tab-pane[data-type="url"]');
-      const bar = pane.querySelector('.canvas-url-bar');
-      const backBtn = pane.querySelector('.canvas-url-nav-btn[data-nav="back"]');
-      const addr = pane.querySelector('.canvas-url-address');
-      const openLink = pane.querySelector('.canvas-url-open');
-      const hint = pane.querySelector('.canvas-url-hint');
+      const vp = pane.querySelector('.takeover-viewport');
       const img = pane.querySelector('img.takeover-image');
-
-      const headerEls = [
-        ...document.querySelectorAll('.canvas-header, .canvas-header button, .canvas-header [role="button"], .canvas-header .canvas-tab, .canvas-corner-close, #canvas-close-btn'),
-      ].filter((el) => {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
-      });
-      const headerBottom = headerEls.length ? Math.max(...headerEls.map((el) => el.getBoundingClientRect().bottom)) : 0;
-
-      const barRect = bar.getBoundingClientRect();
-      const backRect = backBtn.getBoundingClientRect();
+      const leftPills = pane.querySelector('.live-viewer-pills-left');
+      const rightPills = pane.querySelector('.live-viewer-pills');
+      const reloadBtn = pane.querySelector('.canvas-url-nav-btn[data-nav="reload"]');
+      const openLink = pane.querySelector('.canvas-url-open-btn');
+      const zoomBtn = pane.querySelector('.takeover-zoom');
+      const paneRect = pane.getBoundingClientRect();
+      const vpRect = vp.getBoundingClientRect();
+      const imgRect = img.getBoundingClientRect();
+      const leftRect = leftPills.getBoundingClientRect();
+      const rightRect = rightPills.getBoundingClientRect();
+      const reloadRect = reloadBtn.getBoundingClientRect();
       const openRect = openLink.getBoundingClientRect();
-      const hitBack = document.elementFromPoint(backRect.left + backRect.width / 2, backRect.top + backRect.height / 2);
+      const zoomRect = zoomBtn.getBoundingClientRect();
+      const hitReload = document.elementFromPoint(reloadRect.left + reloadRect.width / 2, reloadRect.top + reloadRect.height / 2);
       const hitOpen = document.elementFromPoint(openRect.left + openRect.width / 2, openRect.top + openRect.height / 2);
-
+      const hitZoom = document.elementFromPoint(zoomRect.left + zoomRect.width / 2, zoomRect.top + zoomRect.height / 2);
       return {
         overflowX: document.documentElement.scrollWidth - window.innerWidth,
-        barVisible: !!bar && barRect.height > 0,
-        barTop: barRect.top,
-        headerBottom,
-        backHittable: hitBack === backBtn || backBtn.contains(hitBack),
-        openLinkHittable: hitOpen === openLink || openLink.contains(hitOpen),
-        addrText: addr?.textContent || '',
-        openLinkText: openLink?.textContent || '',
-        hintVisible: !!hint && hint.getBoundingClientRect().height > 0,
-        imgWidth: img?.naturalWidth || 0,
-        imgBox: img?.getBoundingClientRect().toJSON(),
+        hasLegacyBar: !!pane.querySelector('.canvas-url-bar'),
+        hasLegacyHint: !!pane.querySelector('.canvas-url-hint'),
+        hasLegacyText: pane.textContent.includes('内置浏览器实时流') || pane.textContent.includes('可点击、滚动与输入'),
+        hasNotesFab: !!document.querySelector('#canvas-notes-fab'),
+        imgWidth: img.naturalWidth,
+        imgHeight: imgRect.height,
+        vpHeight: vpRect.height,
+        paneMidX: paneRect.left + paneRect.width / 2,
+        leftRight: leftRect.right,
+        rightLeft: rightRect.left,
+        imgBottom: imgRect.bottom,
+        pillsTop: Math.min(leftRect.top, rightRect.top),
+        reloadHittable: hitReload === reloadBtn || reloadBtn.contains(hitReload),
+        openHittable: hitOpen === openLink || openLink.contains(hitOpen),
+        zoomHittable: hitZoom === zoomBtn || zoomBtn.contains(hitZoom),
+        imgBox: imgRect.toJSON(),
       };
     });
 
-    console.log(`desktop ${theme} geometry:`, {
-      barTop: check.barTop,
-      headerBottom: check.headerBottom,
-      backHittable: check.backHittable,
-      openLinkHittable: check.openLinkHittable,
-      overflowX: check.overflowX,
-    });
-
-    assert.equal(check.overflowX, 0, `desktop ${theme}: overflowX must be 0`);
-    assert.ok(check.barVisible, `desktop ${theme}: url bar visible`);
-    assert.ok(
-      check.barTop >= check.headerBottom - 1,
-      `desktop ${theme}: url bar (${check.barTop}) must clear desktop floating header (${check.headerBottom})`
-    );
-    assert.ok(check.backHittable, `desktop ${theme}: back button must be hittable (not occluded)`);
-    assert.ok(check.openLinkHittable, `desktop ${theme}: "在新窗口打开" link must be hittable (not occluded)`);
-    assert.ok(check.addrText.includes('example.com'), `desktop ${theme}: address shown`);
-    assert.equal(check.openLinkText, '在新窗口打开');
-    assert.ok(check.hintVisible, `desktop ${theme}: hint visible`);
-    assert.ok(check.imgWidth > 0, `desktop ${theme}: stream frame rendered`);
+    console.log(`BU desktop ${theme}:`, check);
+    assert.equal(check.overflowX, 0, `BU desktop ${theme}: overflowX must be 0`);
+    assert.equal(check.hasLegacyBar, false, `BU desktop ${theme}: no double top bar (.canvas-url-bar)`);
+    assert.equal(check.hasLegacyHint, false, `BU desktop ${theme}: no .canvas-url-hint`);
+    assert.equal(check.hasLegacyText, false, `BU desktop ${theme}: no explanatory copy`);
+    assert.equal(check.hasNotesFab, false, `BU desktop ${theme}: #canvas-notes-fab must not leak`);
+    assert.ok(check.imgWidth > 0 && check.imgHeight >= 180, `BU desktop ${theme}: stream image not collapsed (${check.imgHeight}px)`);
+    assert.ok(check.vpHeight >= 300, `BU desktop ${theme}: viewport height normal (${check.vpHeight}px)`);
+    assert.ok(check.leftRight <= check.paneMidX + 1, `BU desktop ${theme}: left capsule in left half`);
+    assert.ok(check.rightLeft >= check.paneMidX - 1, `BU desktop ${theme}: right capsule in right half`);
+    assert.ok(check.pillsTop >= check.imgBottom - 1, `BU desktop ${theme}: bottom capsules must not occlude stream image`);
+    assert.ok(check.reloadHittable && check.openHittable && check.zoomHittable, `BU desktop ${theme}: capsule buttons hittable`);
 
     if (theme === 'light') {
-      // Test reload/nav + mouse click forwarding + tab close cleanup
       await page.click('.canvas-tab-pane[data-type="url"] .canvas-url-nav-btn[data-nav="reload"]');
       await settle(page);
       const afterNav = await page.evaluate(() => ({
-        addr: document.querySelector('.canvas-tab-pane[data-type="url"] .canvas-url-address')?.textContent,
+        title: document.querySelector('#canvas-title-name')?.textContent || '',
         backDisabled: document.querySelector('.canvas-tab-pane[data-type="url"] .canvas-url-nav-btn[data-nav="back"]')?.disabled,
       }));
-      assert.ok(afterNav.addr.includes('next-page'), 'nav updates address');
+      assert.ok(afterNav.title.includes('next-page'), 'nav updates Canvas header title');
       assert.equal(afterNav.backDisabled, false, 'nav updates canGoBack');
 
       const imgBox = check.imgBox;
@@ -217,9 +300,8 @@ try {
       );
     }
 
-    await page.screenshot({ path: `${evidenceDir}/desktop-${theme}.png`, animations: 'disabled' });
+    await page.screenshot({ path: `${evidenceDir}/bu-desktop-1280-${theme}.png`, animations: 'disabled' });
 
-    // Close tab and verify browser-close called
     await page.evaluate(async () => {
       const { closeTab } = await import('/js/canvas.js');
       closeTab('url:https://example.com/docs');
@@ -227,18 +309,18 @@ try {
     await settle(page);
     assert.ok(
       mockState.closeCalls.some((c) => c.tabId === 'tab-demo-1'),
-      `desktop ${theme}: closing url tab calls /api/canvas/browser-close`
+      `BU desktop ${theme}: closing url tab calls /api/canvas/browser-close`
     );
 
     await context.close();
   }
 
-  // ── 2. Desktop Degradation (Chrome unavailable -> fallback card, no black screen) ──
+  // ── 2. BU Desktop Degradation (Chrome unavailable -> fallback card) ──
   {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const { page, boot } = await createSession(
       { newPage: () => context.newPage() },
-      { width: 1440, height: 900, baseURL: 'https://stand.test/' }
+      { width: 1280, height: 800, baseURL: 'https://stand.test/' }
     );
     await installMocks(page, { failOpen: true });
     await boot();
@@ -257,7 +339,6 @@ try {
     });
     await page.waitForSelector('.canvas-tab-pane[data-type="url"] .canvas-url-fallback', { timeout: 10000 });
     await settle(page);
-
     const fb = await page.evaluate(() => ({
       title: document.querySelector('.canvas-url-fallback-title')?.textContent,
       reason: document.querySelector('.canvas-url-fallback-reason')?.textContent,
@@ -272,16 +353,18 @@ try {
     await context.close();
   }
 
-  // ── 3. Mobile (390x844): Light + Dark + Top/Bottom Capsule Clearance + overflowX === 0 ──
+  // ── 3. BU Mobile (390x844): Light + Dark + <=3 Pills/Side + Zero mf-dots/dock Collision ──
   for (const theme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
     const { page, boot } = await createSession(
       { newPage: () => context.newPage() },
       { width: 390, height: 844, baseURL: 'https://stand.test/' }
     );
-    await installMocks(page);
+    const frames = { bu: FALLBACK_JPEG_B64, cu: FALLBACK_JPEG_B64 };
+    await installMocks(page, { frames });
     await boot();
     await page.waitForSelector('body.mobile-layer');
+    frames.bu = (await makeMockFrameB64(page, 'BU Built-in Browser')) || FALLBACK_JPEG_B64;
     await setTheme(page, theme);
 
     await page.evaluate(async () => {
@@ -310,66 +393,169 @@ try {
       );
       (await import('/js/mobile/navController.js')).dockTo('canvas');
     });
-    await page.waitForSelector('.mf-cv-host > .canvas-tab-pane[data-type="url"].active .takeover-image', {
-      timeout: 10000,
-    });
+    await page.waitForSelector('.mf-cv-host > .canvas-tab-pane[data-type="url"].active .takeover-image', { timeout: 10000 });
     await settle(page);
 
     const mCheck = await page.evaluate(() => {
+      const vis = (e) => {
+        if (!e) return false;
+        const s = getComputedStyle(e);
+        return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible';
+      };
       const pane = document.querySelector('.mf-cv-host > .canvas-tab-pane[data-type="url"].active');
-      const bar = pane.querySelector('.canvas-url-bar');
-      const openLink = pane.querySelector('.canvas-url-open');
-      const hint = pane.querySelector('.canvas-url-hint');
+      const vp = pane.querySelector('.takeover-viewport');
       const img = pane.querySelector('img.takeover-image');
-      const strip = document.querySelector('.mf-strip');
+      const leftPills = pane.querySelector('.live-viewer-pills-left');
+      const rightPills = pane.querySelector('.live-viewer-pills');
       const dots = document.querySelector('.mf-dots');
       const dock = document.querySelector('#mobile-dock');
-
-      const barRect = bar.getBoundingClientRect();
-      const openRect = openLink.getBoundingClientRect();
-      const hintRect = hint.getBoundingClientRect();
-      const stripRect = strip?.getBoundingClientRect();
+      const leftRect = leftPills.getBoundingClientRect();
+      const rightRect = rightPills.getBoundingClientRect();
       const dotsRect = dots?.getBoundingClientRect();
       const dockRect = dock?.getBoundingClientRect();
-
-      const hitOpen = document.elementFromPoint(
-        openRect.left + openRect.width / 2,
-        openRect.top + openRect.height / 2
-      );
-
+      const imgRect = img.getBoundingClientRect();
       return {
         overflowX: document.documentElement.scrollWidth - window.innerWidth,
-        imgWidth: img?.naturalWidth || 0,
-        barTop: barRect.top,
-        stripBottom: stripRect ? stripRect.bottom : 0,
-        hintBottom: hintRect.bottom,
-        dotsTop: dotsRect && dotsRect.height > 0 ? dotsRect.top : window.innerHeight,
+        hasLegacyBar: !!pane.querySelector('.canvas-url-bar'),
+        hasLegacyHint: !!pane.querySelector('.canvas-url-hint'),
+        hasLegacyText: pane.textContent.includes('内置浏览器实时流') || pane.textContent.includes('可点击、滚动与输入'),
+        hasNotesFab: !!document.querySelector('#canvas-notes-fab'),
+        imgWidth: img.naturalWidth,
+        imgHeight: imgRect.height,
+        vpHeight: vp.getBoundingClientRect().height,
+        leftCount: [...leftPills.querySelectorAll('.ui-pill-btn')].filter(vis).length,
+        rightCount: [...rightPills.querySelectorAll('.ui-pill-btn')].filter(vis).length,
+        leftRight: leftRect.right,
+        rightLeft: rightRect.left,
+        dotsLeft: dotsRect ? dotsRect.left : 0,
+        dotsRight: dotsRect ? dotsRect.right : 0,
+        dotsVisible: !!dotsRect && dotsRect.height > 0,
+        pillsBottom: Math.max(leftRect.bottom, rightRect.bottom),
+        pillsTop: Math.min(leftRect.top, rightRect.top),
+        imgBottom: imgRect.bottom,
         dockTop: dockRect && dockRect.height > 0 ? dockRect.top : window.innerHeight,
-        openLinkHittable: hitOpen === openLink || openLink.contains(hitOpen),
       };
     });
 
-    assert.equal(mCheck.overflowX, 0, `mobile ${theme}: overflowX must be 0`);
-    assert.ok(mCheck.imgWidth > 0, `mobile ${theme}: stream frame rendered`);
-    assert.ok(
-      mCheck.barTop >= mCheck.stripBottom - 1,
-      `mobile ${theme}: url bar (${mCheck.barTop}) must clear top .mf-strip (${mCheck.stripBottom})`
-    );
-    assert.ok(mCheck.openLinkHittable, `mobile ${theme}: "在新窗口打开" link must be hittable (not occluded)`);
-    assert.ok(
-      mCheck.hintBottom <= mCheck.dotsTop + 1,
-      `mobile ${theme}: bottom hint (${mCheck.hintBottom}) must clear .mf-dots (${mCheck.dotsTop})`
-    );
-    assert.ok(
-      mCheck.hintBottom <= mCheck.dockTop + 1,
-      `mobile ${theme}: bottom hint (${mCheck.hintBottom}) must clear #mobile-dock (${mCheck.dockTop})`
-    );
+    assert.equal(mCheck.overflowX, 0, `BU mobile ${theme}: overflowX must be 0`);
+    assert.equal(mCheck.hasLegacyBar, false, `BU mobile ${theme}: no double top bar`);
+    assert.equal(mCheck.hasLegacyHint, false, `BU mobile ${theme}: no .canvas-url-hint`);
+    assert.equal(mCheck.hasLegacyText, false, `BU mobile ${theme}: no explanatory copy`);
+    assert.equal(mCheck.hasNotesFab, false, `BU mobile ${theme}: #canvas-notes-fab must not leak`);
+    assert.ok(mCheck.imgWidth > 0 && mCheck.imgHeight >= 150, `BU mobile ${theme}: stream image not collapsed (${mCheck.imgHeight}px)`);
+    assert.ok(mCheck.vpHeight >= 240, `BU mobile ${theme}: viewport height normal (${mCheck.vpHeight}px)`);
+    assert.ok(mCheck.leftCount <= 3 && mCheck.rightCount <= 3, `BU mobile ${theme}: <=3 buttons per side (L=${mCheck.leftCount}, R=${mCheck.rightCount})`);
+    if (mCheck.dotsVisible) {
+      assert.ok(mCheck.leftRight <= mCheck.dotsLeft + 1 && mCheck.dotsRight <= mCheck.rightLeft + 1, `BU mobile ${theme}: zero .mf-dots collision`);
+    }
+    assert.ok(mCheck.pillsBottom <= mCheck.dockTop + 1, `BU mobile ${theme}: pills clear #mobile-dock`);
+    assert.ok(mCheck.pillsTop >= mCheck.imgBottom - 1, `BU mobile ${theme}: pills must not occlude stream image`);
 
-    await page.screenshot({ path: `${evidenceDir}/mobile-${theme}.png`, animations: 'disabled' });
+    await page.screenshot({ path: `${evidenceDir}/bu-mobile-390-${theme}.png`, animations: 'disabled' });
     await context.close();
   }
 
-  console.log('ALL PLAYWRIGHT CHECKS PASSED. Screenshots saved to:', evidenceDir);
+  // ── 4. CU Desktop (1280x800) & Mobile (390x844): Light + Dark ──
+  for (const vp of [
+    { tag: 'desktop-1280', width: 1280, height: 800, hasTouch: false },
+    { tag: 'mobile-390', width: 390, height: 844, hasTouch: true },
+  ]) {
+    for (const theme of ['light', 'dark']) {
+      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.hasTouch });
+      const { page, boot } = await createSession(
+        { newPage: () => context.newPage() },
+        { width: vp.width, height: vp.height, baseURL: 'https://stand.test/' }
+      );
+      const frames = { bu: FALLBACK_JPEG_B64, cu: FALLBACK_JPEG_B64 };
+      await installMocks(page, { frames });
+      await boot();
+      if (vp.hasTouch) await page.waitForSelector('body.mobile-layer');
+      frames.cu = (await makeMockFrameB64(page, 'CU Window Live Stream')) || FALLBACK_JPEG_B64;
+      await setTheme(page, theme);
+
+      if (vp.hasTouch) {
+        await page.evaluate(async () => {
+          window.dispatchEvent(
+            new CustomEvent('workspace-open-item', {
+              detail: {
+                id: 'file:/tmp/sample.md',
+                itemType: 'markdown',
+                title: 'Sample',
+                content: '# Sample',
+                pinned: true,
+                absPath: '/tmp/sample.md',
+              },
+            })
+          );
+          (await import('/js/mobile/navController.js')).dockTo('canvas');
+        });
+        await settle(page);
+      }
+      await openCuTab(page);
+
+      const cuCheck = await page.evaluate(() => {
+        const vis = (e) => {
+          if (!e) return false;
+          const s = getComputedStyle(e);
+          return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible';
+        };
+        const pane = document.querySelector('.canvas-tab-pane[data-type="cu-watch"]');
+        const vpEl = pane.querySelector('.takeover-viewport');
+        const img = pane.querySelector('img.takeover-image');
+        const leftPills = pane.querySelector('.live-viewer-pills-left');
+        const rightPills = pane.querySelector('.live-viewer-pills');
+        const paneRect = pane.getBoundingClientRect();
+        const leftRect = leftPills.getBoundingClientRect();
+        const rightRect = rightPills.getBoundingClientRect();
+        const imgRect = img.getBoundingClientRect();
+        const dots = document.querySelector('.mf-dots');
+        const dock = document.querySelector('#mobile-dock');
+        const dotsRect = dots?.getBoundingClientRect();
+        const dockRect = dock?.getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          hasNotesFab: !!document.querySelector('#canvas-notes-fab'),
+          hasInputControls: pane.querySelectorAll('input, textarea, .takeover-finish, .takeover-keyboard, .takeover-pan, .takeover-select').length > 0,
+          imgWidth: img.naturalWidth,
+          imgHeight: imgRect.height,
+          vpHeight: vpEl.getBoundingClientRect().height,
+          paneMidX: paneRect.left + paneRect.width / 2,
+          leftCount: [...leftPills.querySelectorAll('.ui-pill-btn')].filter(vis).length,
+          rightCount: [...rightPills.querySelectorAll('.ui-pill-btn')].filter(vis).length,
+          leftRight: leftRect.right,
+          rightLeft: rightRect.left,
+          dotsLeft: dotsRect ? dotsRect.left : 0,
+          dotsRight: dotsRect ? dotsRect.right : 0,
+          dotsVisible: !!dotsRect && dotsRect.height > 0,
+          pillsBottom: Math.max(leftRect.bottom, rightRect.bottom),
+          pillsTop: Math.min(leftRect.top, rightRect.top),
+          imgBottom: imgRect.bottom,
+          dockTop: dockRect && dockRect.height > 0 ? dockRect.top : window.innerHeight,
+        };
+      });
+
+      assert.equal(cuCheck.overflowX, 0, `CU ${vp.tag} ${theme}: overflowX must be 0`);
+      assert.equal(cuCheck.hasNotesFab, false, `CU ${vp.tag} ${theme}: #canvas-notes-fab must not leak`);
+      assert.equal(cuCheck.hasInputControls, false, `CU ${vp.tag} ${theme}: strictly readonly`);
+      assert.ok(cuCheck.imgWidth > 0 && cuCheck.imgHeight >= 150, `CU ${vp.tag} ${theme}: stream image not collapsed (${cuCheck.imgHeight}px)`);
+      assert.ok(cuCheck.vpHeight >= 240, `CU ${vp.tag} ${theme}: viewport height normal (${cuCheck.vpHeight}px)`);
+      assert.ok(cuCheck.leftRight <= cuCheck.paneMidX + 1, `CU ${vp.tag} ${theme}: left capsule in left half`);
+      assert.ok(cuCheck.rightLeft >= cuCheck.paneMidX - 1, `CU ${vp.tag} ${theme}: right capsule in right half`);
+      assert.ok(cuCheck.pillsTop >= cuCheck.imgBottom - 1, `CU ${vp.tag} ${theme}: bottom capsules must not occlude stream image`);
+      if (vp.hasTouch) {
+        assert.ok(cuCheck.leftCount <= 3 && cuCheck.rightCount <= 3, `CU mobile ${theme}: <=3 buttons per side`);
+        if (cuCheck.dotsVisible) {
+          assert.ok(cuCheck.leftRight <= cuCheck.dotsLeft + 1 && cuCheck.dotsRight <= cuCheck.rightLeft + 1, `CU mobile ${theme}: zero .mf-dots collision`);
+        }
+        assert.ok(cuCheck.pillsBottom <= cuCheck.dockTop + 1, `CU mobile ${theme}: pills clear #mobile-dock`);
+      }
+
+      await page.screenshot({ path: `${evidenceDir}/cu-${vp.tag}-${theme}.png`, animations: 'disabled' });
+      await context.close();
+    }
+  }
+
+  console.log('ALL BU + CU PLAYWRIGHT CHECKS PASSED. Screenshots saved to:', evidenceDir);
 } finally {
   await browser.close();
 }

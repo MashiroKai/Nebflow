@@ -1,5 +1,6 @@
 // CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
 import { viewerControlIcon } from './shared.js';
+import { createIconsIn } from '../utils.js';
 
 const disposers = new WeakMap();
 
@@ -110,31 +111,74 @@ function mountCuWatch(pane, ctx) {
   stage.append(image);
   viewport.append(stage);
 
-  // 仅保留缩放控制胶囊，绝不挂载鼠标/键盘/输入监听或接管按钮
+  // 底部左胶囊（切换窗口 / 刷新画面），严格只读
+  const leftPills = document.createElement('div');
+  leftPills.className = 'ui-pill-group nf-glass live-viewer-pills-left';
+  leftPills.setAttribute('role', 'group');
+  leftPills.setAttribute('aria-label', '窗口控制');
+
+  const switchWindowBtn = document.createElement('button');
+  switchWindowBtn.type = 'button';
+  switchWindowBtn.className = 'ui-pill-btn cu-switch-window-btn';
+  switchWindowBtn.title = '切换窗口';
+  switchWindowBtn.setAttribute('aria-label', '切换窗口');
+  switchWindowBtn.innerHTML = '<i data-lucide="monitor"></i>';
+  switchWindowBtn.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('stand:open-live-sessions', { detail: { preferCuPicker: true } }));
+  });
+
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'ui-pill-btn cu-refresh-btn';
+  refreshBtn.title = '刷新画面';
+  refreshBtn.setAttribute('aria-label', '刷新画面');
+  refreshBtn.innerHTML = '<i data-lucide="refresh-cw"></i>';
+
+  leftPills.append(switchWindowBtn, refreshBtn);
+
+  // 底部右胶囊：缩放与全屏控制，绝不挂载鼠标/键盘/输入监听或接管按钮
   const pills = document.createElement('div');
   pills.className = 'ui-pill-group nf-glass live-viewer-pills';
+  pills.setAttribute('role', 'group');
+  pills.setAttribute('aria-label', '视图缩放');
+
   const zoomInBtn = document.createElement('button');
   zoomInBtn.type = 'button';
-  zoomInBtn.className = 'ui-icon-btn takeover-zoom-in';
+  zoomInBtn.className = 'ui-pill-btn takeover-zoom-in';
   zoomInBtn.title = '放大画面';
   zoomInBtn.setAttribute('aria-label', '放大画面');
   zoomInBtn.innerHTML = viewerControlIcon('plus');
 
   const zoomResetBtn = document.createElement('button');
   zoomResetBtn.type = 'button';
-  zoomResetBtn.className = 'ui-icon-btn takeover-zoom';
+  zoomResetBtn.className = 'ui-pill-btn takeover-zoom';
   zoomResetBtn.title = '适应窗口';
   zoomResetBtn.setAttribute('aria-label', '适应窗口');
   zoomResetBtn.innerHTML = viewerControlIcon('maximize');
-  pills.append(zoomInBtn, zoomResetBtn);
+
+  const fullscreenBtn = document.createElement('button');
+  fullscreenBtn.type = 'button';
+  fullscreenBtn.className = 'ui-pill-btn cu-fullscreen-btn';
+  fullscreenBtn.title = '全屏';
+  fullscreenBtn.setAttribute('aria-label', '全屏');
+  fullscreenBtn.innerHTML = '<i data-lucide="expand"></i>';
+  fullscreenBtn.addEventListener('click', () => {
+    if (document.fullscreenElement === root) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      root.requestFullscreen?.().catch(() => {});
+    }
+  });
+
+  pills.append(zoomInBtn, zoomResetBtn, fullscreenBtn);
 
   let zoomMode = 'fit';
   let scale = 1;
   const applyZoom = () => {
     if (zoomMode === 'fit') {
       scale = 1;
-      image.style.maxWidth = '100%';
-      image.style.maxHeight = '100%';
+      image.style.maxWidth = '';
+      image.style.maxHeight = '';
       image.style.transform = '';
       zoomResetBtn.classList.add('is-active');
       zoomInBtn.classList.remove('is-active');
@@ -158,8 +202,9 @@ function mountCuWatch(pane, ctx) {
   });
   applyZoom();
 
-  root.append(banner, viewport, pills, closedOverlay);
+  root.append(banner, viewport, leftPills, pills, closedOverlay);
   pane.append(root);
+  createIconsIn(root);
 
   let disposed = false;
   let terminalClosed = false;
@@ -233,6 +278,16 @@ function mountCuWatch(pane, ctx) {
   };
 
   connect();
+
+  refreshBtn.addEventListener('click', () => {
+    if (disposed || terminalClosed) return;
+    if (socket) {
+      try { socket.close(1000); } catch { /* ignore */ }
+      socket = null;
+    }
+    image.classList.remove('cu-last-frame-locked');
+    connect();
+  });
 
   const cleanup = () => {
     disposed = true;

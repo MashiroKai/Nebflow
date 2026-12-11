@@ -16,6 +16,7 @@
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
 import { nfIconHtml } from './iconButtons.js';
+import { createIconsIn } from './utils.js';
 // 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer
 // 「画布是否用户钉宽」——钉在 documentElement 的 --canvas-width 上且 inline flex 被
 // 显式清空，旧守卫只认 inline flex，永不命中 ⇒ 每次合成 resize（社交切换的 header
@@ -2885,8 +2886,7 @@ function formatUrlDisplay(raw) {
  *  @param {HTMLElement} pane — The tab content pane.
  *  @param {string} url      — The http(s) URL to open. */
 function renderUrlPane(pane, url) {
-  pane.classList.add('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
-  void import('./viewers/shared.js').then(({ observeBottomClearance }) => observeBottomClearance(pane)).catch(() => {});
+  pane.classList.add('canvas-viewer-safe-top');
   if (!/^https?:\/\//i.test(url)) {
     const err = document.createElement('div');
     err.className = 'canvas-url-invalid';
@@ -2914,16 +2914,22 @@ function renderUrlPane(pane, url) {
     }).catch(() => {});
   };
 
-  // ── Top toolbar: back / forward / reload + address + "open in new window" ──
-  const bar = document.createElement('div');
-  bar.className = 'canvas-url-bar';
+  // ── Main body: stream host / loading / fallback card ──
+  const body = document.createElement('div');
+  body.className = 'canvas-url-body';
 
-  const makeNavBtn = (label, title, action) => {
+  // ── Bottom-left Canvas capsule: back / forward / reload / open in new window ──
+  const navPills = document.createElement('div');
+  navPills.className = 'ui-pill-group nf-glass live-viewer-pills-left';
+  navPills.setAttribute('role', 'group');
+  navPills.setAttribute('aria-label', '页面导航');
+
+  const makeNavBtn = (iconName, title, action, extraClass = '') => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'canvas-url-nav-btn';
+    btn.className = `ui-pill-btn canvas-url-nav-btn${extraClass ? ` ${extraClass}` : ''}`;
     btn.dataset.nav = action;
-    btn.textContent = label;
+    btn.innerHTML = `<i data-lucide="${iconName}"></i>`;
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.disabled = true;
@@ -2935,48 +2941,78 @@ function renderUrlPane(pane, url) {
     return btn;
   };
 
-  const backBtn = makeNavBtn('←', '后退', 'back');
-  const fwdBtn = makeNavBtn('→', '前进', 'forward');
-  const reloadBtn = makeNavBtn('↻', '刷新', 'reload');
-
-  const addr = document.createElement('span');
-  addr.className = 'canvas-url-address';
-  addr.textContent = formatUrlDisplay(currentUrl);
-  addr.title = currentUrl;
+  const backBtn = makeNavBtn('arrow-left', '后退', 'back');
+  const fwdBtn = makeNavBtn('arrow-right', '前进', 'forward', 'is-desktop-only-pill');
+  const reloadBtn = makeNavBtn('rotate-cw', '刷新', 'reload');
 
   const openLink = document.createElement('a');
-  openLink.className = 'canvas-url-open';
+  openLink.className = 'ui-pill-btn canvas-url-open-btn is-desktop-only-pill';
   openLink.href = currentUrl;
   openLink.target = '_blank';
   openLink.rel = 'noopener noreferrer';
-  openLink.textContent = '在新窗口打开';
+  openLink.title = '在新窗口打开';
+  openLink.setAttribute('aria-label', '在新窗口打开');
+  openLink.innerHTML = '<i data-lucide="external-link"></i>';
 
-  bar.append(backBtn, fwdBtn, reloadBtn, addr, openLink);
+  const navMoreBtn = document.createElement('button');
+  navMoreBtn.type = 'button';
+  navMoreBtn.className = 'ui-pill-btn canvas-url-more-btn is-mobile-only-pill';
+  navMoreBtn.title = '更多导航';
+  navMoreBtn.setAttribute('aria-label', '更多导航');
+  navMoreBtn.setAttribute('aria-expanded', 'false');
+  navMoreBtn.innerHTML = '<i data-lucide="ellipsis"></i>';
 
-  // ── Main body: stream host / loading / fallback card ──
-  const body = document.createElement('div');
-  body.className = 'canvas-url-body';
+  const navMoreMenu = document.createElement('div');
+  navMoreMenu.className = 'live-viewer-more-menu live-viewer-more-menu--left nf-glass';
+  navMoreMenu.setAttribute('role', 'menu');
+  navMoreMenu.hidden = true;
 
-  // ── Bottom status strip ──
-  const hint = document.createElement('div');
-  hint.className = 'canvas-url-hint';
-  const hintText = document.createElement('span');
-  hintText.textContent = '正在启动内置浏览器流…';
-  const hintLink = document.createElement('a');
-  hintLink.className = 'canvas-url-hint-link';
-  hintLink.href = currentUrl;
-  hintLink.target = '_blank';
-  hintLink.rel = 'noopener noreferrer';
-  hintLink.textContent = '在新窗口打开';
-  hint.append(hintText, hintLink);
+  const mFwd = document.createElement('button');
+  mFwd.type = 'button';
+  mFwd.className = 'live-viewer-more-item';
+  mFwd.setAttribute('role', 'menuitem');
+  mFwd.textContent = '前进';
+  mFwd.disabled = true;
+  mFwd.onclick = () => {
+    navMoreMenu.hidden = true;
+    navMoreBtn.setAttribute('aria-expanded', 'false');
+    if (streamHandle && typeof streamHandle.nav === 'function') streamHandle.nav('forward');
+  };
+
+  const mOpen = document.createElement('a');
+  mOpen.className = 'live-viewer-more-item';
+  mOpen.setAttribute('role', 'menuitem');
+  mOpen.href = currentUrl;
+  mOpen.target = '_blank';
+  mOpen.rel = 'noopener noreferrer';
+  mOpen.textContent = '在新窗口打开';
+  mOpen.onclick = () => {
+    navMoreMenu.hidden = true;
+    navMoreBtn.setAttribute('aria-expanded', 'false');
+  };
+
+  navMoreMenu.append(mFwd, mOpen);
+  navMoreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = navMoreMenu.hidden;
+    navMoreMenu.hidden = !willOpen;
+    navMoreBtn.setAttribute('aria-expanded', String(willOpen));
+    mFwd.disabled = fwdBtn.disabled;
+  });
+
+  navPills.append(backBtn, fwdBtn, reloadBtn, openLink, navMoreBtn);
 
   const syncUrlUi = (nextUrl) => {
     if (!nextUrl || !/^https?:\/\//i.test(nextUrl)) return;
     currentUrl = nextUrl;
-    addr.textContent = formatUrlDisplay(nextUrl);
-    addr.title = nextUrl;
     openLink.href = nextUrl;
-    hintLink.href = nextUrl;
+    mOpen.href = nextUrl;
+    const tabId = pane.dataset.tabId;
+    const entry = tabId ? tabs.get(tabId) : null;
+    if (entry && entry.type === 'url') {
+      entry.title = formatUrlDisplay(nextUrl);
+      if (tabId === activeTabId) renderCanvasHeader();
+    }
   };
 
   const showLoading = () => {
@@ -3002,8 +3038,8 @@ function renderUrlPane(pane, url) {
     closeServerTab();
     backBtn.disabled = true;
     fwdBtn.disabled = true;
+    mFwd.disabled = true;
     reloadBtn.disabled = true;
-    hintText.textContent = '内置浏览器未就绪 · 可点击右侧在新窗口打开';
 
     const card = document.createElement('div');
     card.className = 'canvas-url-fallback';
@@ -3045,7 +3081,6 @@ function renderUrlPane(pane, url) {
     if (abortCtrl) abortCtrl.abort();
     abortCtrl = new AbortController();
     showLoading();
-    hintText.textContent = '正在启动内置浏览器流…';
 
     try {
       const resp = await fetch('/api/canvas/browser-open', {
@@ -3075,7 +3110,6 @@ function renderUrlPane(pane, url) {
         return;
       }
       reloadBtn.disabled = false;
-      hintText.textContent = '内置浏览器实时流 · 可点击、滚动与输入';
 
       streamHandle = mountCanvasBrowserStream(streamHost, {
         ticket: data.ticket,
@@ -3084,13 +3118,15 @@ function renderUrlPane(pane, url) {
         onReady: () => {
           if (disposed) return;
           reloadBtn.disabled = false;
-          hintText.textContent = '内置浏览器实时流 · 可点击、滚动与输入';
         },
         onUrlChange: (msg) => {
           if (disposed || !msg) return;
           if (msg.url) syncUrlUi(msg.url);
           if (typeof msg.canGoBack === 'boolean') backBtn.disabled = !msg.canGoBack;
-          if (typeof msg.canGoForward === 'boolean') fwdBtn.disabled = !msg.canGoForward;
+          if (typeof msg.canGoForward === 'boolean') {
+            fwdBtn.disabled = !msg.canGoForward;
+            mFwd.disabled = !msg.canGoForward;
+          }
         },
         onFallback: (reason) => {
           showFallback(reason);
@@ -3112,7 +3148,8 @@ function renderUrlPane(pane, url) {
     closeServerTab();
   };
 
-  pane.append(bar, body, hint);
+  pane.append(body, navMoreMenu, navPills);
+  createIconsIn(pane);
   startStream();
 }
 
