@@ -1,10 +1,12 @@
 // conv-list-avatar-left-inset.spec.mjs — 回归测试：消息列表头像左移收紧 + 严格几何对齐
 //
 // 断言（桌面端 1280×800 与手机端 390×844，deviceScaleFactor: 1）：
-//   1. Bot、临时会话、文字头像好友、真实 <img> 头像好友、群聊五类行的头像与状态胶囊
-//      严格垂直中轴居中对齐（maxDiff === 0）。
+//   1. Bot、临时会话、文字头像好友、真实 <img> 头像好友、群聊五类行的头像严格垂直中轴
+//      居中对齐（maxDiff === 0）；Bot 与临时会话头像按方案 D（作者 2026-12-12）与好友
+//      行同档 40px。
 //   2. 所有行的名称与预览严格左对齐（maxDiff === 0）。
-//   3. 状态胶囊（● 工作中 / ● 后台中 / ● 空闲）不贴边、不裁切、不换行。
+//   3. 状态读数改挂头像右下无边框角标：17px、零描边、锚点 right/bottom −3px、
+//      不贴行边、不裁切；空闲行不渲染角标且状态词不出现（读数面靠 sr-only 文本保留）。
 //   4. 拍摄桌面局部特写图与手机整图到 evidence 目录。
 
 import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
@@ -131,6 +133,8 @@ async function measureAndAssert(page, label) {
         const hasImg = Boolean(avEl?.querySelector('img') || avEl?.tagName === 'IMG');
         const chipEl = row.querySelector('.bot-conv-status');
         const chipTextEl = chipEl?.querySelector('.bot-status-text');
+        const glyphEl = chipEl?.querySelector('.bot-status-glyph');
+        const wordEl = row.querySelector('.bot-conv-state-word');
         const nameEl = row.querySelector('.bot-conv-name, .fm-row-name');
         const previewEl = row.querySelector('.bot-conv-sub, .fm-conv-summary');
 
@@ -139,6 +143,7 @@ async function measureAndAssert(page, label) {
         const avR = avEl.getBoundingClientRect();
         const chipR = chipEl ? chipEl.getBoundingClientRect() : null;
         const chipTextR = chipTextEl ? chipTextEl.getBoundingClientRect() : null;
+        const chipCs = chipEl ? getComputedStyle(chipEl) : null;
         const nameR = nameEl.getBoundingClientRect();
         const previewR = previewEl.getBoundingClientRect();
         const cs = getComputedStyle(content);
@@ -151,21 +156,32 @@ async function measureAndAssert(page, label) {
           padLeft: cs.paddingLeft,
           gap: cs.gap,
           rowLeft: rowR.left,
+          rowRight: rowR.right,
           colLeft: colR.left,
           colWidth: colR.width,
           avLeft: avR.left,
           avWidth: avR.width,
+          avHeight: avR.height,
+          avRight: avR.right,
+          avBottom: avR.bottom,
           avCenterX: avR.left + avR.width / 2,
           chipText: chipTextEl?.textContent || null,
-          chipLeft: chipR ? chipR.left : null,
+          chipDisplay: chipCs ? chipCs.display : null,
+          glyph: glyphEl?.textContent ?? null,
+          stateWord: wordEl?.textContent ?? null,
+          chipRight: chipR ? chipR.right : null,
+          chipBottom: chipR ? chipR.bottom : null,
           chipWidth: chipR ? chipR.width : null,
           chipHeight: chipR ? chipR.height : null,
-          chipCenterX: chipR ? chipR.left + chipR.width / 2 : null,
+          chipShadow: chipCs ? chipCs.boxShadow : null,
           chipScrollW: chipEl ? chipEl.scrollWidth : null,
           chipClientW: chipEl ? chipEl.clientWidth : null,
           chipTextHeight: chipTextR ? chipTextR.height : null,
           nameLeft: nameR.left,
-          previewLeft: previewR.left,
+          // 方案 D：摘要行首个可读块是状态词（有状态词时摘要正文必然右移），
+          // 左对齐读点因此取「状态词优先、否则摘要本体」——两者都是摘要行的起点。
+          previewLeft: wordEl ? wordEl.getBoundingClientRect().left : previewR.left,
+          previewBodyLeft: previewR.left,
         };
       }),
     };
@@ -180,27 +196,48 @@ async function measureAndAssert(page, label) {
   ok(`${label}: all 5 avatar/row kinds present`, hasBot && hasTemp && hasTextFriend && hasImgFriend && hasGroup,
     `bot=${hasBot} temp=${hasTemp} textFriend=${hasTextFriend} imgFriend=${hasImgFriend} group=${hasGroup}`);
 
-  // 1. Avatar & status pill vertical center-axis alignment (maxDiff = 0)
+  // 1. Avatar center-axis alignment (maxDiff = 0) + 40px for Bot / temp rows (方案 D)
   const avCenters = data.rows.map((r) => r.avCenterX);
   const avMaxDiff = Math.max(...avCenters) - Math.min(...avCenters);
   ok(`${label}: avatar centerX maxDiff === 0`, avMaxDiff === 0,
     `maxDiff=${avMaxDiff} centers=${JSON.stringify(avCenters)}`);
 
-  const chipRows = data.rows.filter((r) => r.chipCenterX !== null);
+  for (const r of data.rows.filter((x) => x.kind === 'bot' || x.kind === 'temp')) {
+    ok(`${label} [${r.sessionId} ${r.kind}]: avatar 40px (parity with friend rows)`,
+      Math.round(r.avWidth) === 40 && Math.round(r.avHeight) === 40, `w=${r.avWidth} h=${r.avHeight}`);
+  }
+
+  const chipRows = data.rows.filter((r) => r.chipText !== null);
   ok(`${label}: all 3 status labels rendered (工作中/后台1个/空闲)`,
     ['工作中', '后台1个', '空闲'].every((lbl) => chipRows.some((r) => r.chipText === lbl)),
     `labels=${chipRows.map((r) => r.chipText).join(',')}`);
 
   for (const r of chipRows) {
-    const diff = Math.abs(r.chipCenterX - r.avCenterX);
-    ok(`${label} [${r.sessionId} ${r.chipText}]: pill centerX === avatar centerX (maxDiff=0)`,
-      diff === 0, `diff=${diff} chip=${r.chipCenterX} av=${r.avCenterX}`);
-    ok(`${label} [${r.sessionId} ${r.chipText}]: pill not touching row edge`,
-      r.chipLeft - r.rowLeft >= 3, `chipLeft-rowLeft=${r.chipLeft - r.rowLeft}`);
-    ok(`${label} [${r.sessionId} ${r.chipText}]: pill not clipped`,
-      r.chipScrollW <= r.chipClientW, `scrollW=${r.chipScrollW} clientW=${r.chipClientW}`);
-    ok(`${label} [${r.sessionId} ${r.chipText}]: pill single-line no wrap`,
-      r.chipHeight <= 22 && r.chipTextHeight <= 18, `h=${r.chipHeight} textH=${r.chipTextHeight}`);
+    // 空闲：角标不渲染、状态词不出现（sr-only 真文本仍承载「空闲」）
+    if (r.chipDisplay === 'none') {
+      ok(`${label} [${r.sessionId} ${r.chipText}]: idle renders no corner badge`,
+        r.chipText === '空闲' && r.stateWord === null, `stateWord=${r.stateWord}`);
+      continue;
+    }
+    const rightGap = r.chipRight - r.avRight;
+    const bottomGap = r.chipBottom - r.avBottom;
+    ok(`${label} [${r.sessionId} ${r.chipText}]: badge anchored to avatar bottom-right (-3px both axes)`,
+      rightGap >= 1 && rightGap <= 3.5 && bottomGap >= 1 && bottomGap <= 3.5,
+      `rightGap=${rightGap} bottomGap=${bottomGap}`);
+    ok(`${label} [${r.sessionId} ${r.chipText}]: badge is a 17px borderless circle`,
+      Math.round(r.chipWidth) === 17 && Math.round(r.chipHeight) === 17, `w=${r.chipWidth} h=${r.chipHeight}`);
+    ok(`${label} [${r.sessionId} ${r.chipText}]: badge keeps its drop shadow`,
+      /rgba\(0, 0, 0, .+\) 0px 1px 3px/.test(r.chipShadow || ''), `shadow=${r.chipShadow}`);
+    ok(`${label} [${r.sessionId} ${r.chipText}]: summary row leads with the state word`,
+      r.stateWord === r.chipText, `word=${r.stateWord} label=${r.chipText}`);
+    ok(`${label} [${r.sessionId} ${r.chipText}]: badge stays inside the row box`,
+      r.chipRight <= r.rowRight + 0.5 && r.chipRight - r.rowLeft > 0,
+      `chipRight=${r.chipRight} rowRight=${r.rowRight} rowLeft=${r.rowLeft}`);
+    // 呼吸环按设计向角标外扩 2px/边，其余溢出必须为零
+    ok(`${label} [${r.sessionId} ${r.chipText}]: badge not clipped`,
+      r.chipScrollW <= r.chipClientW + 4, `scrollW=${r.chipScrollW} clientW=${r.chipClientW}`);
+    ok(`${label} [${r.sessionId} ${r.chipText}]: sr-only label stays single-line`,
+      r.chipTextHeight <= 18, `textH=${r.chipTextHeight}`);
   }
 
   // 2. Name & preview left alignment (maxDiff = 0)

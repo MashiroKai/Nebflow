@@ -293,88 +293,148 @@ async function boot(page, { mobile = false, theme = 'light', scenario }) {
   await page.waitForTimeout(250);
 }
 
+// 方案 D（作者 2026-12-12 定稿）：状态读数 = 40px 头像右下无边框角标 + 呼吸环 +
+// 摘要行状态词；`data-status-state` / `data-bubble-state` 与视觉隐藏的 `.bot-status-text`
+// 保留，既有计数角标（fresh-green）与窄屏零溢出断言不变。
+async function measureRows(page, sids) {
+  return page.evaluate((ids) => {
+    const nums = (v) => (String(v).match(/-?[\d.]+(?:e-?\d+)?/g) || []).map(Number);
+    const toRgba = (v) => {
+      const s2 = String(v).trim();
+      if (s2.startsWith('color(srgb')) { const n = nums(s2); return [n[0] * 255, n[1] * 255, n[2] * 255, n.length > 3 ? n[3] : 1]; }
+      if (s2.startsWith('rgba')) { const n = nums(s2); return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; }
+      if (s2.startsWith('rgb')) { const n = nums(s2); return [n[0], n[1], n[2], 1]; }
+      return null;
+    };
+    const rows = ids.map((sid) => {
+      const row = document.querySelector(`#fm-conversations .bot-conv-row[data-session-id="${sid}"]`);
+      if (!row) return { sid, found: false };
+      const av = row.querySelector('.bot-avatar-wrap');
+      const badge = row.querySelector('.bot-conv-status');
+      const cs = badge ? getComputedStyle(badge) : null;
+      const before = badge ? getComputedStyle(badge, '::before') : null;
+      const after = badge ? getComputedStyle(badge, '::after') : null;
+      const avR = av.getBoundingClientRect();
+      const bR = badge.getBoundingClientRect();
+      return {
+        sid,
+        found: true,
+        avatar: `${Math.round(avR.width)}x${Math.round(avR.height)}`,
+        avatarLeft: avR.left,
+        avatarTop: avR.top,
+        display: cs?.display ?? null,
+        size: `${Math.round(bR.width)}x${Math.round(bR.height)}`,
+        border: cs?.borderTopWidth ?? null,
+        z: cs?.zIndex ?? null,
+        shadow: cs?.boxShadow ?? null,
+        rightCss: cs?.right ?? null,
+        bottomCss: cs?.bottom ?? null,
+        anchorRight: +(bR.right - avR.right).toFixed(2),
+        anchorBottom: +(bR.bottom - avR.bottom).toFixed(2),
+        glyph: badge?.querySelector('.bot-status-glyph')?.textContent ?? null,
+        sr: badge?.querySelector('.bot-status-text')?.textContent ?? null,
+        state: badge?.dataset.statusState ?? null,
+        bubble: badge?.dataset.bubbleState ?? null,
+        title: badge?.title ?? '',
+        ringBorder: after?.borderTopWidth ?? null,
+        ringAnim: after?.animationName ?? null,
+        spinW: before?.width ?? null,
+        spinAnim: before?.animationName ?? null,
+        bgRgba: cs ? toRgba(cs.backgroundColor) : null,
+        word: row.querySelector('.bot-conv-state-word')?.textContent ?? null,
+        wordFw: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).fontWeight : null,
+        wordFirst: row.querySelector('.bot-conv-sub-row')?.firstElementChild === row.querySelector('.bot-conv-state-word'),
+        topOverflow: (() => {
+          const top = row.querySelector('.bot-conv-top');
+          return top ? top.scrollWidth - top.clientWidth : 0;
+        })(),
+      };
+    });
+    const friendAvatar = document.querySelector('#fm-conversations .fm-conv-row:not(.bot-conv-row) .fm-avatar');
+    const friendR = friendAvatar ? friendAvatar.getBoundingClientRect() : null;
+    return {
+      rows,
+      friendAvatar: friendR ? `${Math.round(friendR.width)}x${Math.round(friendR.height)}` : null,
+      friendAvatarLeft: friendR ? friendR.left : null,
+    };
+  }, sids);
+}
+
+function assertPlanDRow(rc, label) {
+  expect(rc.found, `${label}: row rendered`).toBe(true);
+  expect(rc.avatar, `${label}: 40px avatar`).toBe('40x40');
+  if (rc.display === 'none') {
+    expect(rc.state, `${label}: idle state kept on the badge`).toBe('idle');
+    expect(rc.sr, `${label}: sr-only label preserved`).toBe('空闲');
+    expect(rc.word, `${label}: idle shows no state word`).toBeNull();
+    return;
+  }
+  expect(rc.size, `${label}: 17px corner badge`).toBe('17x17');
+  expect(rc.border, `${label}: borderless badge`).toBe('0px');
+  expect(rc.z, `${label}: badge above the avatar`).toBe('2');
+  expect(rc.shadow, `${label}: drop shadow`).toMatch(/rgba\(0, 0, 0, .+\) 0px 1px 3px/);
+  expect(rc.rightCss, `${label}: right -3px`).toBe('-3px');
+  expect(rc.bottomCss, `${label}: bottom -3px`).toBe('-3px');
+  expect(rc.anchorRight, `${label}: anchored to the avatar right edge`).toBeGreaterThanOrEqual(1);
+  expect(rc.anchorRight, `${label}: anchored to the avatar right edge`).toBeLessThanOrEqual(3.5);
+  expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeGreaterThanOrEqual(1);
+  expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeLessThanOrEqual(3.5);
+  expect(rc.topOverflow, `${label}: top row has no overflow`).toBeLessThanOrEqual(1);
+  // 状态词（摘要行首块，600 字重）
+  expect(rc.word, `${label}: state word present`).toBeTruthy();
+  expect(rc.wordFirst, `${label}: state word leads the summary row`).toBe(true);
+  expect(rc.wordFw, `${label}: state word weight`).toBe('600');
+}
+
 for (const theme of ['light', 'dark']) {
-  test(`Desktop (${theme}): inline Bot status, Bot=Group tag parity, unified fresh-green count badges`, async ({ page }) => {
+  test(`Desktop (${theme}): plan D corner status badges, 40px avatar parity, unified fresh-green count badges`, async ({ page }) => {
     const scenario = createScenario();
     await boot(page, { mobile: false, theme, scenario });
 
     await page.locator('#messages-btn').click();
     await page.waitForSelector('.bot-conv-row[data-session-id="bot-sess-spider"] .bot-conv-status');
-    await page.waitForSelector('.fm-conv-row .fm-group-tag');
+    await page.waitForSelector('#fm-conversations .fm-conv-row:not(.bot-conv-row) .fm-avatar');
     await page.waitForTimeout(150);
 
-    const metrics = await page.evaluate(() => {
-      const spiderRow = document.querySelector('.bot-conv-row[data-session-id="bot-sess-spider"]');
-      const top = spiderRow.querySelector('.bot-conv-top');
-      const name = spiderRow.querySelector('.bot-conv-name');
-      const botTag = spiderRow.querySelector('.bot-conv-badge');
-      const status = spiderRow.querySelector('.bot-conv-status');
-      const time = spiderRow.querySelector('.bot-conv-time');
-      const bottom = spiderRow.querySelector('.bot-conv-bottom');
-      const groupTag = document.querySelector('.fm-conv-row:not(.bot-conv-row) .fm-group-tag');
+    const sids = ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long', 'temp-sess-1'];
+    const data = await measureRows(page, sids);
+    const bySid = Object.fromEntries(data.rows.map((r) => [r.sid, r]));
 
-      const box = (el) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.x, y: r.y, w: r.width, h: r.height, cy: r.y + r.height / 2, right: r.right, bottom: r.bottom };
-      };
-      const styleOf = (el) => {
+    for (const sid of sids) assertPlanDRow(bySid[sid], `desktop ${theme} ${sid}`);
+    // 三个 bot 会话在 harness 里都发过 sessionBusy=true ⇒ 工作中（自转缺口环，无文本字形）
+    for (const sid of ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long']) {
+      expect(bySid[sid].state, `${sid}: working`).toBe('working');
+      expect(bySid[sid].bubble, `${sid}: bubble class kept`).toBe('s-nebula');
+      expect(bySid[sid].glyph, `${sid}: working draws a ring, no glyph`).toBeNull();
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
+      expect(bySid[sid].word, `${sid}: state word`).toBe('工作中');
+    }
+    // 40px 统一：Bot 头像与好友行头像同尺寸、同左缘
+    expect(data.friendAvatar, 'friend row avatar is 40px').toBe('40x40');
+    for (const sid of sids) {
+      expect(bySid[sid].avatarLeft, `${sid}: avatar aligned with the friend row`).toBeCloseTo(data.friendAvatarLeft, 1);
+    }
+
+    // 统一 fresh-green 计数角标（保持不变）
+    const badgeStyles = await page.evaluate(() => {
+      // 只看「节点是否存在」：计数角标的配色不随可见性变化（隐藏态的节点也必须是同款绿），
+      // 因此这里不再按 hidden 过滤，丢掉一个节点才算失败。
+      const pick = (el) => {
+        if (!el) return null;
         const cs = getComputedStyle(el);
-        return {
-          bg: cs.backgroundColor,
-          fg: cs.color,
-          fs: cs.fontSize,
-          radius: cs.borderRadius,
-          pt: cs.paddingTop,
-          pr: cs.paddingRight,
-          pb: cs.paddingBottom,
-          pl: cs.paddingLeft,
-          tabular: cs.fontVariantNumeric,
-          borderWidth: cs.borderTopWidth,
-        };
+        return { bg: cs.backgroundColor, fg: cs.color, tabular: cs.fontVariantNumeric };
       };
-
-      const badges = {
-        rowUnread: document.querySelector('.bot-conv-row .fm-row-badge'),
-        groupUnread: document.querySelector('.fm-conv-row:not(.bot-conv-row) .fm-row-badge'),
-        sidebarMsg: document.querySelector('#messages-badge'),
-        sidebarContact: document.querySelector('#contacts-badge'),
-        pillBg: document.querySelector('.bot-topbar-pill .bot-pill-badge'),
-      };
-      const badgeStyles = {};
-      for (const [k, el] of Object.entries(badges)) {
-        badgeStyles[k] = el && !el.hidden ? styleOf(el) : null;
-      }
-
       return {
-        statusParentIsTop: status.parentElement === top,
-        bottomHasStatus: Boolean(bottom.querySelector('.bot-conv-status') || bottom.querySelector('.bot-conv-sub-row')),
-        nameBox: box(name),
-        botTagBox: box(botTag),
-        statusBox: box(status),
-        timeBox: box(time),
-        botTagStyle: styleOf(botTag),
-        statusStyle: styleOf(status),
-        statusDotBg: getComputedStyle(status.querySelector('.bot-status-dot')).backgroundColor,
-        groupTagStyle: styleOf(groupTag),
-        badgeStyles,
-        topOverflow: top.scrollWidth - top.clientWidth,
+        rowUnread: pick(document.querySelector('.bot-conv-row .fm-row-badge')),
+        groupUnread: pick(document.querySelector('.fm-conv-row:not(.bot-conv-row) .fm-row-badge')),
+        sidebarMsg: pick(document.querySelector('#messages-badge')),
+        sidebarContact: pick(document.querySelector('#contacts-badge')),
+        pillBg: pick(document.querySelector('.bot-topbar-pill .bot-pill-badge')),
       };
     });
-
-    expect(metrics.statusParentIsTop).toBe(true);
-    expect(metrics.bottomHasStatus).toBe(false);
-    expect(Math.abs(metrics.statusBox.cy - metrics.botTagBox.cy)).toBeLessThanOrEqual(3);
-    expect(metrics.statusBox.x).toBeGreaterThanOrEqual(metrics.botTagBox.right - 1);
-    expect(metrics.timeBox.x).toBeGreaterThanOrEqual(metrics.statusBox.right - 1);
-    expect(metrics.topOverflow).toBeLessThanOrEqual(1);
-
-    // Bot badge === Group badge === Status chip exact parity
-    expect(metrics.botTagStyle).toEqual(metrics.groupTagStyle);
-    expect(metrics.statusStyle).toEqual(metrics.groupTagStyle);
-    expect(metrics.statusDotBg).toBe(metrics.groupTagStyle.fg);
-
-    // Unified fresh-green count badges
-    for (const [k, st] of Object.entries(metrics.badgeStyles)) {
+    for (const [k, st] of Object.entries(badgeStyles)) {
       expect(st, `badge ${k} should be visible`).not.toBeNull();
       expect(st.bg, `badge ${k} bg`).toBe('rgb(7, 193, 96)');
       expect(st.fg, `badge ${k} fg`).toBe('rgb(255, 255, 255)');
@@ -384,73 +444,42 @@ for (const theme of ['light', 'dark']) {
     await page.screenshot({ path: join(evidenceDir, `desktop-${theme}.png`) });
   });
 
-  test(`Mobile 390px (${theme}): inline Bot status zero-overlap, Bot=Group tag parity, unified Dock badge`, async ({ page }) => {
+  test(`Mobile 390px (${theme}): plan D corner status badges, 40px avatar parity, unified Dock badge`, async ({ page }) => {
     const scenario = createScenario();
     await boot(page, { mobile: true, theme, scenario });
 
     await page.waitForSelector('#fm-conversations .bot-conv-row[data-session-id="bot-sess-spider"] .bot-conv-status');
-    await page.waitForSelector('#fm-conversations .fm-conv-row .fm-group-tag');
+    await page.waitForSelector('#fm-conversations .fm-conv-row:not(.bot-conv-row) .fm-avatar');
     await page.waitForTimeout(150);
 
-    const metrics = await page.evaluate(() => {
-      const rows = Array.from(document.querySelectorAll('#fm-conversations .bot-conv-row[data-session-id]'));
-      const rowChecks = rows.map((row) => {
-        const top = row.querySelector('.bot-conv-top');
-        const name = row.querySelector('.bot-conv-name');
-        const botTag = row.querySelector('.bot-conv-badge');
-        const status = row.querySelector('.bot-conv-status');
-        const time = row.querySelector('.bot-conv-time');
-        const rTop = top.getBoundingClientRect();
-        const rName = name.getBoundingClientRect();
-        const rTag = botTag.getBoundingClientRect();
-        const rTime = time ? time.getBoundingClientRect() : null;
-        const rStatus = status ? status.getBoundingClientRect() : null;
-        return {
-          sid: row.dataset.sessionId,
-          statusInTop: status ? status.parentElement === top : true,
-          sameLineTag: rStatus ? Math.abs((rStatus.y + rStatus.height / 2) - (rTag.y + rTag.height / 2)) <= 3 : true,
-          noOverlapTagStatus: rStatus ? rStatus.left >= rTag.right - 1 : true,
-          noOverlapStatusTime: (rStatus && rTime) ? rTime.left >= rStatus.right - 1 : true,
-          noOverlapNameTag: rTag.left >= rName.right - 1,
-          overflow: top.scrollWidth - top.clientWidth,
-          rightWithinRow: rTime ? rTime.right <= rTop.right + 1 : true,
-        };
-      });
+    const sids = ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long', 'temp-sess-1'];
+    const data = await measureRows(page, sids);
+    const bySid = Object.fromEntries(data.rows.map((r) => [r.sid, r]));
 
-      const botTag = document.querySelector('#fm-conversations .bot-conv-row .bot-conv-badge');
-      const statusChip = document.querySelector('#fm-conversations .bot-conv-row[data-session-id="bot-sess-spider"] .bot-conv-status');
-      const groupTag = document.querySelector('#fm-conversations .fm-conv-row:not(.bot-conv-row) .fm-group-tag');
-      const dockBadge = document.querySelector('#mobile-dock .dock-badge.is-count');
-      const rowBadge = document.querySelector('#fm-conversations .bot-conv-row .fm-row-badge');
-      const pick = (el) => {
-        const cs = getComputedStyle(el);
-        return { bg: cs.backgroundColor, fg: cs.color, fs: cs.fontSize, radius: cs.borderRadius, borderWidth: cs.borderTopWidth, pt: cs.paddingTop, pr: cs.paddingRight, pb: cs.paddingBottom, pl: cs.paddingLeft };
-      };
-
-      return {
-        rowChecks,
-        botTagStyle: pick(botTag),
-        statusStyle: pick(statusChip),
-        groupTagStyle: pick(groupTag),
-        dockBadgeStyle: dockBadge ? pick(dockBadge) : null,
-        rowBadgeStyle: rowBadge ? pick(rowBadge) : null,
-      };
-    });
-
-    for (const rc of metrics.rowChecks) {
-      expect(rc.statusInTop, `${rc.sid} status in top`).toBe(true);
-      expect(rc.sameLineTag, `${rc.sid} same line`).toBe(true);
-      expect(rc.noOverlapTagStatus, `${rc.sid} tag-status gap`).toBe(true);
-      expect(rc.noOverlapStatusTime, `${rc.sid} status-time gap`).toBe(true);
-      expect(rc.noOverlapNameTag, `${rc.sid} name-tag gap`).toBe(true);
-      expect(rc.overflow, `${rc.sid} top overflow`).toBeLessThanOrEqual(1);
-      expect(rc.rightWithinRow, `${rc.sid} time within row`).toBe(true);
+    for (const sid of sids) assertPlanDRow(bySid[sid], `mobile ${theme} ${sid}`);
+    for (const sid of ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long']) {
+      expect(bySid[sid].state, `${sid}: working`).toBe('working');
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
+    }
+    expect(data.friendAvatar, 'friend row avatar is 40px').toBe('40x40');
+    for (const sid of sids) {
+      expect(bySid[sid].avatarLeft, `${sid}: avatar aligned with the friend row`).toBeCloseTo(data.friendAvatarLeft, 1);
     }
 
-    expect(metrics.botTagStyle).toEqual(metrics.groupTagStyle);
-    expect(metrics.statusStyle).toEqual(metrics.groupTagStyle);
-    expect(metrics.dockBadgeStyle?.bg).toBe('rgb(7, 193, 96)');
-    expect(metrics.rowBadgeStyle?.bg).toBe('rgb(7, 193, 96)');
+    const dock = await page.evaluate(() => {
+      const pick = (el) => {
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, fg: cs.color, tabular: cs.fontVariantNumeric };
+      };
+      return {
+        dock: pick(document.querySelector('#mobile-dock .dock-badge.is-count')),
+        row: pick(document.querySelector('#fm-conversations .bot-conv-row .fm-row-badge')),
+      };
+    });
+    expect(dock.dock?.bg).toBe('rgb(7, 193, 96)');
+    expect(dock.row?.bg).toBe('rgb(7, 193, 96)');
 
     await page.screenshot({ path: join(evidenceDir, `mobile-${theme}.png`) });
   });

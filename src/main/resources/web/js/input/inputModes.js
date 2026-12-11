@@ -115,7 +115,10 @@ export function cancelCompactMode() {
 
 // Restore skill/ask mode from per-session draft data.
 // Unlike enterSkillMode/enterAskMode, this does NOT focus the input.
+// 视图尚未创建（冷启动期 WS 帧先于 setActiveView 到达）时没有可恢复的输入条 ⇒ 直接返回，
+// 否则 `activeView.skillMode` 在 null 上赋值会抛 TypeError 打断该帧的其余处理。
 export function applyInputModes(skillData, askActive) {
+  if (!activeView) return;
   activeView.skillMode = false;
   activeView.skillModeName = '';
   activeView.skillModeSource = '';

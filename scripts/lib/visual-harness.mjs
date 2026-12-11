@@ -147,7 +147,8 @@ export async function createSession(browser, opts = {}) {
     colorScheme,
     locale: opts.locale ?? 'zh-CN',
     timezoneId: 'Asia/Shanghai',
-    reducedMotion: 'reduce',
+    // 减动效是默认的确定性开关；用例要验「动效确实在跑」时显式传 'no-preference'。
+    reducedMotion: opts.reducedMotion ?? 'reduce',
     // 录屏透传（mobile-no-truncate 闸 2026-11-30）：修前/修后 .webm 对照用。
     // 传 { dir, size } 时 newPage 隐式 context 会落盘视频；page.close() 后经
     // page.video().path() 取回，调用方自行改名归档。
