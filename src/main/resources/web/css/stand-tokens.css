@@ -727,6 +727,16 @@ html[data-theme="light"] {
   /* 裸件（嵌在已成形的容器里，如主会话输入条 / 记事本 / 搜索胶囊）：
      背景/边框/阴影全让位给外壳，只保留字与色 */
   --nf-field-bare-bg: transparent;
+  /* 裸件圆角 = **0**，且必须以令牌身份出现（不是字面量 0）——
+     ① 数值 0 是判据：裸件内距恒为 0、文字贴左缘，任何 > 0 的圆角都会被当成内容盒
+        裁剪形状，把字形与 IME 下划线按圆弧切掉（2026-12-12 作者实拍报障的真实成因，
+        实测 ask 13px / 记事本 11px 字形像素被裁）；
+     ② 写成令牌是纪律：`border-radius: 0` 在 check-round-corners G2（禁方角字面量）
+        与 check-radius-tokens（禁 square）那里都是红 —— 那两条闸防的是「给画框的面
+        写方角」，这里是「零几何件不画框」，故以令牌身份登记：数值与理由在同一行。
+        禁止改回 `inherit`（解析对象是直接父节点 ⇒ 同一条标准在不同宿主上读出
+        20/12/0 三个值，见 css/inputSurface.css 裸件块注）。 */
+  --nf-field-bare-radius: 0;
   /* 键盘可见焦点环：几何/颜色唯一源 = css/keyboard.css 的 --nf-focus-ring*。
      focus-ring-unify 批（2026-11-22，作者批 B 案）取消了输入件的「压灰混色」——
      焦点环是全站一种颜色，不再由输入面另立一套（原 --nf-field-ring / -w / -offset

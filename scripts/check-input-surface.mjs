@@ -30,6 +30,14 @@
 //     scripts/lib/design-spec-source.mjs）
 //     的「例外清单」表里（选择器 + 判据号 + 理由）。脚本内零硬编码豁免；
 //     表里空理由 = 红，缺表 = 红（没有规范就没有约束）。
+//  I7 文字安全区（输入面圆角与响应统一批 2026-12-12；作者实拍报障「圆角导致文字
+//     有些会被遮挡」）：① 输入件的 `border-radius` 不许写 `inherit` —— inherit 的
+//     解析对象是**直接父节点**，同一条标准因此在不同宿主上读出不同值（实测
+//     `.ask-input textarea` 20px / `.note-body textarea` 12px / `#input` 0px），
+//     而裸件内距恒为 0 ⇒ 那个"捡来的"圆角会按圆弧把字形与 IME 下划线裁掉
+//     （实测 ask 13px / 记事本 11px 字形像素被裁）；② 裸件成员的圆角必须显式 `0`
+//     （零几何件不持有圆角，圆角与材质归宿主外壳）。运行时同一判据的像素版 =
+//     `tests/input-radius-focus-clip.spec.mjs` S1/S2。
 //
 // 输入面（input face）的机械定义 —— 不靠人记账：
 //   取选择器的**最右复合选择器**，命中任一条即算：
@@ -265,6 +273,16 @@ for (const file of cssFiles) {
     const paint = decls.filter((d) => PAINT_PROPS.has(d.prop));
     // 非输入面的选择器混在同一条规则里 ⇒ 不判造型（那是别的东西的面）
     const mixed = sels.length !== faces.length;
+    // I7① 文字安全区：输入件的 border-radius 禁 inherit —— inherit 的解析对象是
+    // 直接父节点，同一条标准因此在 ask/记事本/主会话三个宿主上读出 20/12/0 三个
+    // 值；裸件内距恒为 0，捡来的圆角会把字形与 IME 下划线按圆弧裁掉（实测 13/11 px）。
+    for (const d of paint) {
+      if (d.prop !== 'border-radius') continue;
+      if (/^inherit\b/.test(d.value.trim())) {
+        addViolation('I7', file, rule.line, rule.selector,
+          'border-radius: inherit —— 解析对象是直接父节点；裸件内距为 0 ⇒ 捡来的圆角按圆弧裁字（写 0，或取 --nf-field-* 档位）', d.prop);
+      }
+    }
     if (INVENTORY && paint.length) {
       inventory.push({
         file: rel(file), line: rule.line,
@@ -300,6 +318,27 @@ for (const file of cssFiles) {
       if (keyboardOnly) continue;
       addViolation('I4', file, rule.line, rule.selector, `${d.prop}: ${d.value} —— 蓝族令牌/字面量不许进输入面（${hit}）`, d.prop);
     }
+  }
+}
+
+// I7② 裸件成员（内距恒 0、文字贴边）必须**显式**零圆角：圆角与材质归宿主外壳，
+// 裸件自己不持有几何。缺声明 / inherit / 任何 > 0 的档位 = 回到「捡宿主圆心裁自己的
+// 字」的老路。允许两种写法：字面量 0，或零值令牌 var(--nf-field-bare-radius)
+// （后者是为了过 check-round-corners G2 / check-radius-tokens 的「禁方角字面量」闸）。
+const ZERO_RADIUS = /^(var\(--nf-field-bare-radius\)|0|0px)$/;
+{
+  let bareFound = false;
+  let bareZero = false;
+  for (const rule of walkRules(readFileSync(STANDARD_FILE, 'utf8'))) {
+    if (!/(^|[\s,>+~])\.nf-field--bare\b/.test(rule.selector)) continue;
+    const decl = parseDecls(rule.body).find((d) => d.prop === 'border-radius');
+    if (!decl) continue;
+    bareFound = true;
+    if (ZERO_RADIUS.test(decl.value.trim())) bareZero = true;
+  }
+  if (!bareFound || !bareZero) {
+    addViolation('I7', STANDARD_FILE, 0, '.nf-field--bare',
+      `裸件成员的 border-radius 必须是零值（var(--nf-field-bare-radius) 或 0；当前：${bareFound ? '非零值 / inherit' : '未声明'}）`, 'border-radius');
   }
 }
 
