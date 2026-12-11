@@ -42,7 +42,11 @@ jobs:
       - name: Cross-platform unit & contract subset
         run: |
           node scripts/check-dropdown-single-control.mjs
-          node scripts/check-openspec.mjs --download
+          if command -v openspec >/dev/null 2>&1; then
+            node scripts/check-openspec.mjs --binary "$(command -v openspec)"
+          else
+            node scripts/check-openspec.mjs --download
+          fi
           node --test tests/unread-count.test.mjs
           node --experimental-vm-modules tests/delegate-chain-throttle.test.mjs
           node --experimental-vm-modules tests/delegate-chain-bulk-load.test.mjs
@@ -401,13 +405,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        if: ${{ runner.os != 'Linux' || !vars.CI_LINUX_RUNNER }}
+        if: ${{ (runner.os != 'Linux' || !vars.CI_LINUX_RUNNER) && (runner.os != 'Windows' || !vars.CI_WINDOWS_RUNNER) }}
         with:
           distribution: temurin
           java-version: 23
           cache: sbt
       - name: Setup sbt
-        if: ${{ runner.os != 'Linux' || !vars.CI_LINUX_RUNNER }}
+        if: ${{ (runner.os != 'Linux' || !vars.CI_LINUX_RUNNER) && (runner.os != 'Windows' || !vars.CI_WINDOWS_RUNNER) }}
         shell: bash
         run: |
           curl -fL "https://maven.aliyun.com/repository/central/org/scala-sbt/sbt-launch/1.10.10/sbt-launch-1.10.10.jar" -o /tmp/sbt-launch.jar
@@ -416,6 +420,13 @@ jobs:
           chmod +x /tmp/sbt-bin/sbt
           echo "/tmp/sbt-bin" >> $GITHUB_PATH
           echo "[info] sbt-launch.jar size: $(wc -c < /tmp/sbt-launch.jar) bytes"
+      - name: Use preinstalled JDK 23 & sbt (self-hosted Windows)
+        if: ${{ runner.os == 'Windows' && vars.CI_WINDOWS_RUNNER }}
+        shell: bash
+        run: |
+          echo "JAVA_HOME=D:/stand-cache/toolchain/jdk23/jdk-23.0.2+7" >> "$GITHUB_ENV"
+          echo "D:/stand-cache/toolchain/jdk23/jdk-23.0.2+7/bin" >> "$GITHUB_PATH"
+          echo "D:/stand-cache/toolchain/sbt/sbt/bin" >> "$GITHUB_PATH"
       - name: Compile
         shell: bash
         run: sbt compile
