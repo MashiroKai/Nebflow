@@ -120,6 +120,9 @@ async function bootApp(page) {
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'en'); // 面板标题断言定locale
+    // 事件注入消息缺省关闭（sidebar.js mainDisplayOn）⇒ 夹具显式开启，否则交付气泡
+    // 整行 display:none，卡面/小注虽在 DOM 也不可见（基线红因）。
+    localStorage.setItem('nebflow_mainBlueMessages', '1');
   });
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -179,6 +182,22 @@ async function injectCompletion(page, payload, header) {
 
 /** 批次小注的统一取用器（第 n 个交付摘要条；2026-10-31 起 = 灰字小注，旧 chip 退役）。 */
 const note = (page, n = 0) => page.locator('.bubble.injected .nf-rcpt-note').nth(n);
+
+/** 材质令牌的**解析后真值**探针（2026-12-11 修）：设计体系里颜色只认令牌（同一 var
+ *  单源），把断言钉死成某个 rgba 字面量就必然在令牌调档时假红（实测 `--glass-bg`
+ *  亮档已从 0.55 调到 0.16，本 spec 的 T10/T12 因此恒红）。探针用与消费面同一条
+ *  `var(--glass-bg)` 解出真值再比对——判据仍是「材质走令牌单源」，且不再怕调档。 */
+const glassBgOf = (page) => page.evaluate(() => {
+  const p = document.createElement('div');
+  p.style.position = 'fixed';
+  p.style.opacity = '0';
+  p.style.pointerEvents = 'none';
+  p.style.backgroundColor = 'var(--glass-bg)';
+  document.body.append(p);
+  const v = getComputedStyle(p).backgroundColor;
+  p.remove();
+  return v;
+});
 
 test.describe('委托 diff 摘要上移 + 左右分体（2026-10-22 裁定）', () => {
   test('T1+T2 摘要条渲染于交付气泡（2026-10-31 卡面形态）、气泡内零 diff 面', async ({ page }) => {
@@ -404,7 +423,7 @@ test.describe('委托 diff 摘要上移 + 左右分体（2026-10-22 裁定）', 
     expect(mat.radius).toBe('999px');
     expect(mat.border).toBe('1px solid');
     expect(mat.borderColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(mat.bg).toBe('rgba(255, 255, 255, 0.55)');
+    expect(mat.bg).toBe(await glassBgOf(page));
     expect(mat.backdrop).toContain('blur(24px)');
     expect(mat.backdrop).toContain('saturate(1.15)');
     expect(mat.shadow).not.toBe('none');
@@ -568,7 +587,7 @@ test.describe('委托 diff 摘要上移 + 左右分体（2026-10-22 裁定）', 
       const cs = getComputedStyle(el);
       return { bg: cs.backgroundColor, backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '' };
     });
-    expect(reads.bg).toBe('rgba(255, 255, 255, 0.55)');
+    expect(reads.bg).toBe(await glassBgOf(page));
     expect(reads.backdrop).toContain('saturate(1.15)');
     // 小注胶囊块在亮档同样成立：rest 透明底 + hairline 边框 + 非透明文字色
     // （版式批 2026-11-01「单独一颗块」口径双主题不漂移；22:29 批零边框断言随

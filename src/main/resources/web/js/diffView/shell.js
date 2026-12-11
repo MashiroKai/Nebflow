@@ -10,6 +10,11 @@
 //      （+N/−M＋‹ i/N ›），容器换**现成灵动岛胶囊** `.tfl-capsule`（主会话顶带
 //      「● N 待办」同一颗——todo-face.css 单源，圆点/底色/字号/内边距全跟现成
 //      组件走；本文件只落座位，见 css/diffView.css §外壳层块）。
+//   ★ 锚点图标语言（diff 设计统一批 2026-12-11，作者令）——**所有面、所有端同形
+//     同字**：`✓✓` = 全部接受 / `✕` = 全部拒绝 / `✓` `✕` = 逐块接受、拒绝 /
+//     `‹i/N›` = 逐处导航。凡是 diff 面（审阅页签、文件页签 Diff 视角、delegate
+//     完工卡徽标）都只说这一门语言：文字条（「全部接受/全部拒绝」+键位提示串）
+//     退役，键位说明改挂 tooltip / 长按提示（chromeButton 的 hint）。
 //   ② 键盘：`n` 下一处 / `N` 上一处 / `Alt+↓` 下一处 / `Alt+↑` 上一处。
 //   ③ 手势：正文水平左滑 >48px = 下一处、右滑 = 上一处；垂直滚动不误触。
 //   ④ 桌面/手机按钮位**唯一落点配置**（DIFF_VIEW_CHROME，见下）——两处布局
@@ -26,6 +31,7 @@
 //   负控接缝：_navEnabled / _swipeEnabled（缺省 true；测试定向负控置 false）
 
 import { setHtmlTree } from '../dom.js';
+import { ledgerVisible } from '../diffEntryGate.js';
 
 /** 桌面/手机按钮位唯一落点配置（语义单源；座位类 ↔ css/diffView.css §P0 块互为镜像）。
  *  seat 语义：'fab-row' = 右缘 Ask 同行辅助圆钮（note 位第 1 格，entry 第 2 格，
@@ -124,7 +130,99 @@ export function chromeButton(kind, icon, title, hint) {
   return b;
 }
 
+/** 全量动作钮对（**单源**：审阅页签底栏与文件页签 Diff 视角共用这一份渲染）。
+ *  锚点语言（作者令 2026-12-11）：`✓✓` = 全部接受、`✕` = 全部拒绝，与 Diff 视角
+ *  页签级圆钮**同形同字同座位族**（同一 `chromeButton` = 同一材质/几何/六态）。
+ *  键位说明不再占一行文字条，改挂 title（悬停）与长按提示（触屏），
+ *  aria-keyshortcuts 保留给读屏（所有权仍在 askEditReview.js 的键盘 handler）。
+ *  @param {{ tt?: (zh: string, en: string) => string,
+ *            conf?: typeof DIFF_VIEW_CHROME.desktop,
+ *            onAccept?: Function, onReject?: Function }} [opts] */
+export function allActionButtons(opts = {}) {
+  const tt = opts.tt || ((zh) => zh);
+  const conf = opts.conf || DIFF_VIEW_CHROME.desktop;
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const keyHint = isMac ? tt('⌘↩', '⌘↩') : tt('Ctrl+Enter', 'Ctrl+Enter');
+  const keyHintReject = isMac ? tt('⌘⌫', '⌘⌫') : tt('Ctrl+Backspace', 'Ctrl+Backspace');
+  const make = (kind, title, hint, shortcuts, onPick) => {
+    const seat = kind === 'accept-all' ? conf.acceptAll : conf.rejectAll;
+    const b = chromeButton(kind, seat.icon, title, hint);
+    b.classList.add('nf-dv-actionbtn');
+    b.setAttribute('data-chunk-action', kind === 'accept-all' ? 'accept' : 'reject');
+    b.setAttribute('data-scope', 'all');
+    b.setAttribute('aria-keyshortcuts', shortcuts);
+    if (typeof onPick === 'function') b.addEventListener('click', (e) => { e.preventDefault(); onPick(); });
+    return b;
+  };
+  return [
+    make('accept-all', tt('全部接受', 'Accept all'),
+      `${tt('接受全部剩余块', 'Accept all remaining blocks')} · ${keyHint}`,
+      'Meta+Enter Control+Enter', opts.onAccept),
+    make('reject-all', tt('全部拒绝', 'Reject all'),
+      `${tt('拒绝全部剩余块', 'Reject all remaining blocks')} · ${keyHintReject}`,
+      'Meta+Backspace Control+Backspace', opts.onReject),
+  ];
+}
+
+/** 统一导航胶囊（**单源，两态一组件**——作者令 2026-12-11「导航胶囊两态合一」）：
+ *  · state 'pending' = 审阅页签面：`+N −M` · `N 块待审` · `‹i/N›`；
+ *  · state 'nav'     = 文件页签 Diff 视角面：`+N −M` · `‹i/N›`。
+ *  两态共用同一渲染（本函数）、同一容器族与同一套样式（css/diffView.css §外壳层
+ *  胶囊块，状态只经 data-cap-state 分流是否多一段「待审」读数）。
+ *  「有账必有导航」：只要有未审块，两态都带 ‹i/N› 导航——审阅页签此前无导航的
+ *  skipFloat 分支随本批退役。
+ *  @param {{ state: 'pending'|'nav', counts?: string, pending?: string,
+ *            tt?: (zh: string, en: string) => string }} o */
+export function buildDiffCapsule(o) {
+  const tt = o.tt || ((zh) => zh);
+  const state = o.state === 'pending' ? 'pending' : 'nav';
+  const subbar = document.createElement('div');
+  subbar.className = 'nf-dv-subbar';
+  const capsule = document.createElement('div');
+  capsule.className = 'nf-dv-subbar-capsule tfl-capsule';
+  capsule.setAttribute('data-cap-state', state);
+  const dot = document.createElement('span');
+  dot.className = 'tfl-capsule-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  capsule.append(dot);
+  let countsEl = null;
+  if (o.counts) {
+    countsEl = document.createElement('span');
+    countsEl.className = 'nf-dv-subbar-counts';
+    renderDiffCounts(countsEl, o.counts);
+    capsule.append(countsEl);
+  }
+  let pendingEl = null;
+  if (state === 'pending' && o.pending) {
+    pendingEl = document.createElement('span');
+    pendingEl.className = 'nf-dv-subbar-pending';
+    pendingEl.textContent = o.pending;
+    capsule.append(pendingEl);
+  }
+  const nav = document.createElement('span');
+  nav.className = 'nf-dv-subbar-nav';
+  const prevBtn = document.createElement('button');
+  prevBtn.type = 'button';
+  prevBtn.className = 'nf-dv-navbtn nf-dv-navbtn-prev';
+  prevBtn.textContent = '‹';
+  prevBtn.setAttribute('aria-label', tt('上一处变更', 'Previous change'));
+  const pos = document.createElement('span');
+  pos.className = 'nf-dv-navpos';
+  pos.setAttribute('aria-live', 'polite');
+  const nextBtn = document.createElement('button');
+  nextBtn.type = 'button';
+  nextBtn.className = 'nf-dv-navbtn nf-dv-navbtn-next';
+  nextBtn.textContent = '›';
+  nextBtn.setAttribute('aria-label', tt('下一处变更', 'Next change'));
+  nav.append(prevBtn, pos, nextBtn);
+  capsule.append(nav);
+  subbar.append(capsule);
+  return { subbar, capsule, countsEl, pendingEl, nav, prevBtn, pos, nextBtn };
+}
+
 const KEY_SKIP = 'input, textarea, select, [contenteditable], [contenteditable] *';
+
+
 
 function typingTarget(e) {
   const t = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
@@ -151,39 +249,17 @@ export function mountShell(root, opts) {
   //    内容之上、挂在 Canvas 顶部胶囊下方）在 css/diffView.css §外壳层块。
   //    导航 ‹ › 在胶囊内改小件（箭头文本钮），命中区用透明 padding 外扩补回
   //    ≥44px（CSS 侧）—— 26px 胶囊高装不下 44px 盒，触控档由外扩命中面兑现。
-  const subbar = document.createElement('div');
-  subbar.className = 'nf-dv-subbar';
-  const capsule = document.createElement('div');
-  capsule.className = 'nf-dv-subbar-capsule tfl-capsule';
-  const dot = document.createElement('span');
-  dot.className = 'tfl-capsule-dot';
-  dot.setAttribute('aria-hidden', 'true');
-  capsule.append(dot);
-  let countsEl = null;
-  if (info && info.counts) {
-    countsEl = document.createElement('span');
-    countsEl.className = 'nf-dv-subbar-counts';
-    renderDiffCounts(countsEl, info.counts);
-    capsule.append(countsEl);
-  }
-  const nav = document.createElement('span');
-  nav.className = 'nf-dv-subbar-nav';
-  const prevBtn = document.createElement('button');
-  prevBtn.type = 'button';
-  prevBtn.className = 'nf-dv-navbtn nf-dv-navbtn-prev';
-  prevBtn.textContent = '‹';
-  prevBtn.setAttribute('aria-label', tt('上一处变更', 'Previous change'));
-  const pos = document.createElement('span');
-  pos.className = 'nf-dv-navpos';
-  pos.setAttribute('aria-live', 'polite');
-  const nextBtn = document.createElement('button');
-  nextBtn.type = 'button';
-  nextBtn.className = 'nf-dv-navbtn nf-dv-navbtn-next';
-  nextBtn.textContent = '›';
-  nextBtn.setAttribute('aria-label', tt('下一处变更', 'Next change'));
-  nav.append(prevBtn, pos, nextBtn);
-  capsule.append(nav);
-  subbar.append(capsule);
+  const capState = opts.capsule && opts.capsule.state === 'pending' ? 'pending' : 'nav';
+  const pendingText = capState === 'pending' ? String((opts.capsule && opts.capsule.pending) || '') : '';
+  const cap = buildDiffCapsule({
+    state: capState,
+    counts: info && info.counts ? info.counts : '',
+    pending: pendingText,
+    tt,
+  });
+  const subbar = cap.subbar;
+  const capsule = cap.capsule;
+  const { pos, prevBtn, nextBtn } = cap;
 
   // ── 收尾令（2026-12-02 14:5x 退回①）：**同带已有组件自建标题胶囊**（页/流形态
   //    title chip：「notes.md · +N −M · N 块待审」，index.js hasOwnTitle）且本面在
@@ -192,14 +268,22 @@ export function mountShell(root, opts) {
   //    视角（chrome:'tab'，无自建标题）不受影响——灵动岛胶囊照常；纯流形态（无
   //    pane，静态流内行）也不受影响（无相撞面，既有行为保留）。元素仍创建（返回
   //    值 API 兼容），只是不入树。
+  // ── 两态合一（作者令 2026-12-11「导航胶囊两态合一 · 有账必有导航」）：
+  //    收尾令 14:5x 的 skipFloat 分支（自建标题胶囊的面干脆不挂浮动胶囊）**退役**。
+  //    自建标题胶囊的面（审阅页签）改为：标题胶囊只留文件名，计数 + 待审读数 +
+  //    逐处导航**全部**归这颗共享胶囊，座位挂到标题胶囊**下方**（见 seatSync 的
+  //    第二把尺）——信息零重复、导航缺位补齐、两态共用同一组件同一座位。
+  //    响应式门控（同令 d）：无未审账（无待审读数且引擎零变更块）⇒ 胶囊整个不挂
+  //    （DOM 零残留，不留 0/0 空胶囊）。
+  const ownsTitleEl = opts.hasOwnTitle === true ? root.querySelector('.nf-dv-title') : null;
   const closestPane = root.closest ? root.closest('.canvas-tab-pane') : null;
   const pane = closestPane instanceof HTMLElement ? closestPane : null;
-  const skipFloat = opts.hasOwnTitle === true && !!pane;
+  const hasLedger = ledgerVisible(adapter.getChangeCount(), pendingText);
   let seatRaf = 0;
   let seatObs = null;
   let clearPending = false;
 
-  if (!skipFloat) root.prepend(subbar);
+  if (hasLedger) root.prepend(subbar);
 
   // ── 悬浮座纵位同步 + 正文初态占位（退回修补 + 收尾令 14:5x ③）：实测几何写入
   //    pane 级 `--dv-subbar-top`（胶囊 top）与 `--dv-clear-top`（正文初态让位），
@@ -240,7 +324,13 @@ export function mountShell(root, opts) {
     const hintMin = hint && hint.getClientRects().length
       ? Math.round(hint.getBoundingClientRect().bottom - paneTop) + sp1
       : 0;
-    const top = Math.max(base, hintMin);
+    // 第二把尺（两态合一令）：自建标题胶囊的面（审阅页签）——浮动胶囊挂标题胶囊
+    // **下方**（底缘 + --ds-space-2），与第一把尺取大。标题胶囊只留文件名，计数与
+    // 待审读数归胶囊，同带不再有两颗说同一件事的胶囊。
+    const titleMin = ownsTitleEl && ownsTitleEl.getClientRects().length
+      ? Math.round(ownsTitleEl.getBoundingClientRect().bottom - paneTop) + sp2
+      : 0;
+    const top = Math.max(base, hintMin, titleMin);
     pane.style.setProperty('--dv-subbar-top', `${top}px`);
     if (withClear) {
       // 占位（③）按**首行实位**精算（根内已有安全顶/内距，粗算会过让）：首行顶
@@ -268,7 +358,7 @@ export function mountShell(root, opts) {
       seatSync(wc);
     });
   };
-  if (pane && !skipFloat) {
+  if (pane && hasLedger) {
     seatQueue(true);
     seatObs = new MutationObserver(() => seatQueue(true));   // 提示条挂/撤 ⇒ 座位+占位都重算
     seatObs.observe(pane, { childList: true });
@@ -279,9 +369,14 @@ export function mountShell(root, opts) {
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────
   let n = 0;
   let i = 0;
+  // 响应式门控（两态合一令 d）：账清（无待审读数且引擎零变更块）⇒ 胶囊退场
+  // （data-empty 交给 CSS display:none，DOM 不删以便同一实例随账回场）。
   const sync = () => {
     pos.textContent = `${n > 0 ? i + 1 : 0}/${n}`;
     prevBtn.disabled = nextBtn.disabled = n === 0;
+    const empty = n === 0 && !pendingText;
+    subbar.toggleAttribute('data-empty', empty);
+    subbar.hidden = empty;
   };
   const step = (dir) => {
     if (!adapter._navEnabled) return;                       // 定向负控接缝

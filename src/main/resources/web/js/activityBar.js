@@ -149,6 +149,12 @@ export function isSideBarCollapsed() {
  * @param {{id: string, buttonId: string, panelId: string}} def
  */
 function isPanelOffered(def) {
+  // 无 Activity Bar 按钮的面板（纯程序化唤起，如 #panel-filechanges）恒可用：
+  // 档位摘按钮只针对**有按钮**的面板，buttonId 落空不是「不可用」。
+  // 修前这里对 buttonId:'' 取不到元素就判 false ⇒ usablePanelId() 永不返回该面板
+  // ⇒ setSideBarCollapsed(false) 把激活态静默改回 'files'，于是 diff 文件列表面板
+  // 拿到 activePanelId 却永远 display:none（点摘要条「左栏出文件列表」实际空栏）。
+  if (!def.buttonId) return true;
   const btn = document.getElementById(def.buttonId);
   if (!btn || btn.hidden) return false;
   return getComputedStyle(btn).display !== 'none';

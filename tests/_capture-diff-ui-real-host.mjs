@@ -125,7 +125,11 @@ async function startIsolated() {
   const base = `http://127.0.0.1:${port}`;
   const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
   delete env.STAND_OPEN_BROWSER; delete env.NEBFLOW_OPEN_BROWSER;
-  const child = spawn('java', ['-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
+  // 静态树选择（2026-12-11）：默认跟引擎的 build/web-dist 判定；取证工位可用
+  // `NF_WEB_TREE=dev` 强制 dev 树（-Dstand.webdist=dev）——源码树即被测面，
+  // 不必先跑打包，也不会与「disk web-dist 是否 fresh」的判定竞态。
+  const webTreeArgs = process.env.NF_WEB_TREE === 'dev' ? ['-Dstand.webdist=dev'] : [];
+  const child = spawn('java', [...webTreeArgs, '-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
     cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let eng = '';
@@ -134,6 +138,17 @@ async function startIsolated() {
   child.stderr.on('data', (d) => { eng += d; flushEng(); });
   const ok = await waitHealth(base, 90_000);
   if (!ok) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error('engine not ready:\n' + eng.slice(-2000)); }
+  // 「/api/health 200」≠ 控制台可服务（2026-12-11 实证：health 已 200 时 `/` 仍吐
+  // 503 gateway warming；此时取票/开页会把 warming JSON 当控制台，前端兜底跳到
+  // 品牌站 mystand.space，取证必空）。故再等**静态树自身**200 才动手。
+  const readyEnd = Date.now() + 180_000;
+  let rootStatus = 0;
+  while (Date.now() < readyEnd) {
+    rootStatus = await httpStatus(base + '/');
+    if (rootStatus === 200) break;
+    await sleep(500);
+  }
+  if (rootStatus !== 200) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error(`console not servable (status ${rootStatus})\n` + eng.slice(-2000)); }
   writeFileSync(join(OUT, '_engine.log'), eng);
   log('isolated ready', base, 'pid', child.pid, 'home', home);
   return { root: rootReal, home, ws, port, base, pid: child.pid, child, engineLog: () => eng };
@@ -329,9 +344,51 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 160)); });
   const token = readFileSync(join(engine.home, 'auth.json'), 'utf8').trim().replace(/^"|"$/g, '');
-  const t = await (await fetch(base + '/api/auth/console-ticket', { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json();
-  await page.goto(`${base}/?ticket=${encodeURIComponent(t.ticket)}`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  // 预热竞态（2026-12-11）：/api/health 转 200 时 `/api/auth/console-ticket` 仍可能
+  // 503（gateway warming）⇒ 取 ticket 重试到有真票，别把竞态当成前端故障。
+  let t = null;
+  for (let i = 0; i < 20; i++) {
+    try {
+      const r = await fetch(base + '/api/auth/console-ticket', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.ticket) { t = j; break; }
+      }
+    } catch { /* warming 期连接可能被拒 */ }
+    await sleep(1000);
+  }
+  if (!t) throw new Error('console-ticket unavailable after retries');
+  // 预热竞态（2026-12-11）：/api/health 转 200 之后网关仍可能吐 503「gateway warming
+  // up」中间页（实测首屏整页只有那段 JSON）⇒ 按 warming 页自重试，别把竞态记成红。
+  const appUrl = `${base}/?ticket=${encodeURIComponent(t.ticket)}`;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    const warming = await page.evaluate(() => /gateway warming up/.test(document.body ? document.body.textContent || '' : ''))
+      .catch(() => false);
+    if (!warming) break;
+    await sleep(1500);
+  }
+  try {
+    await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  } catch (e) {
+    // 启动失败可诊断（2026-12-11）：把页面错误 + 首屏 DOM 片段打进日志，
+    // 不再只吐一句 waitForSelector 超时（服务端/前端装载期故障分不清）。
+    let html = ''; let boot = '';
+    let where = '';
+    try { where = `url=${page.url()} title=${await page.title()}`; } catch { /* */ }
+    try { html = (await page.content()).slice(0, 600); } catch { /* */ }
+    try {
+      boot = await page.evaluate(() => {
+        const out = [];
+        for (const k of ['#app', 'body']) { const el = document.querySelector(k); if (el) out.push(k + ':' + String(el.children.length)); }
+        out.push('scripts:' + [...document.scripts].map((s) => s.src.split('/').pop()).join(','));
+        out.push('ready:' + document.readyState);
+        return out.join(' | ');
+      });
+    } catch { /* */ }
+    log('BOOT FAIL', where, 'errors=', errors.slice(0, 3).join(' ;; '), '| ', boot, '| html=', html.replace(/\s+/g, ' ').slice(0, 500));
+    throw e;
+  }
   await page.waitForFunction(() => document.readyState === 'complete');
   await sleep(1500);
   return { ctx, page, errors };

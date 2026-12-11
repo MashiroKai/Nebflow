@@ -29,7 +29,8 @@ import { EVENTS } from './events.js';
 import { h } from './dom.js';
 import { key } from './branding.js';
 import { esc } from './diffRender.js';
-import { mountDiff, chromeButton, DIFF_VIEW_CHROME } from './diffView/index.js';
+import { mountDiff, chromeButton, allActionButtons, DIFF_VIEW_CHROME } from './diffView/index.js';
+import { ledgerVisible } from './diffEntryGate.js';
 
 // ── 文案（askDock tt 同源：locale 键 + 中英双文）────────────────────────────
 
@@ -177,12 +178,14 @@ function isMobileLayer() {
   return document.body.classList.contains('mobile-layer');
 }
 
-/** 某路径当前在列（有未审块）的审阅 sid（取最新一份；无则 null）。 */
+/** 某路径当前在列（有未审块）的审阅 sid（取最新一份；无则 null）。
+ *  判据走 js/diffEntryGate.js ledgerVisible = 四个 diff 入口同一把尺
+ *  （统一批 2026-12-11 c/d：无未审变更 ⇒ 入口不存在）。 */
 function reviewSidForPath(path) {
   if (!path) return null;
   let best = null;
   for (const st of reviews.values()) {
-    if (st.path === path && st.hunks.length && (!best || st.updatedAt >= best.updatedAt)) best = st;
+    if (st.path === path && ledgerVisible(st.hunks.length) && (!best || st.updatedAt >= best.updatedAt)) best = st;
   }
   return best ? best.sid : null;
 }
@@ -225,9 +228,10 @@ function mountTabDiff(pane, sid) {
     api.setWaiting(!!st.waiting);
   }).catch(() => { /* 装载失败：外壳仍在（可见响应面），不静默炸页 */ });
   // chrome 圆钮（材质/六态 = g2-fab 家族；座位 = diffView.css §P0 块）。
+  // 统一批（2026-12-11 作者令 a）：全量对由 shell.js allActionButtons **单源**产出——
+  // 审阅页签底栏与本面用的是同一份 `✓✓`/`✕`（同形同字同座位族），不再各写一处。
   const conf = DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'];
-  const acceptBtn = chromeButton('accept-all', conf.acceptAll.icon, tt('全部接受', 'Accept all'), tt('接受全部剩余块', 'Accept all remaining blocks'));
-  const rejectBtn = chromeButton('reject-all', conf.rejectAll.icon, tt('全部拒绝', 'Reject all'), tt('拒绝全部剩余块', 'Reject all remaining blocks'));
+  const [acceptBtn, rejectBtn] = allActionButtons({ tt, conf });
   const exitBtn = chromeButton('exit', conf.exit.icon, tt('返回原视角', 'Back to original view'));
   acceptBtn.addEventListener('click', () => send('accept', sid));
   rejectBtn.addEventListener('click', () => send('reject', sid));

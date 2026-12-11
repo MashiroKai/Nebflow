@@ -15,6 +15,8 @@ import { createMsgFooterBadge } from './durationBadges.js';
 // 列表、Canvas 出选中文件 diff（旧 master-detail 一体大面板退役）。本 builder
 // 只建 chip DOM 与点击接线；面板/canvas 两面都在 diffPanel.js 收口。
 import { toggleDiffBatch } from '../diffPanel.js';
+// diff 入口响应式门控单源（统一批 2026-12-11 c/d）：完工卡徽标与文件页签入口同一把尺。
+import { hasUnreviewedChanges } from '../diffEntryGate.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 挂点收口在本 builder
 // （chat.js 只 re-export，不复制逻辑）。
 import { attachQuoteMenu, nextChatMsgId } from '../msgQuote.js';
@@ -708,7 +710,11 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
       : (mergeSum && (mergeSum.a > 0 || mergeSum.r > 0)
         ? mergeSum
         : (filesSum.a > 0 || filesSum.r > 0 ? filesSum : null));
-    if (stat || aggregate?.partial) {
+    // 响应式门控（diff 设计统一批 2026-12-11 作者令 c/d，判据单源 =
+    // js/diffEntryGate.js hasUnreviewedChanges）：完工卡的 diff 徽标是 **diff 入口**
+    // 之一，与文件页签入口同一把尺——只有未审变更在场才存在；零变更（无 diff 面、
+    // 零增删、无合成读数）⇒ 徽标整颗不挂，不留点了没东西的 `+0 −0`。
+    if ((stat || aggregate?.partial) && hasUnreviewedChanges(fileChanges)) {
       const shownStat = stat || { a: 0, r: 0 };
       const pipe = document.createElement('span');
       pipe.className = 'nf-rcpt-pipe';

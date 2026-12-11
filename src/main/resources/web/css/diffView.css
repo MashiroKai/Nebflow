@@ -992,80 +992,30 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   color: var(--color-text-muted, var(--nf-review-muted-fallback));
 }
 
-/* ② canvas 右下角控件带：**流内**右对齐控制带（占自己的布局行 ⇒ 与任何 canvas
-   悬浮控件零交叠，谁都不用让位）；带内是 canvas 底部控件组的同族玻璃胶囊。 */
+/* ② 审阅动作带（作者令 2026-12-11「以双勾为锚点」统一批）：**仍是流内右对齐
+   控制带**（占自己的布局行 ⇒ 与任何 canvas 悬浮控件零交叠，谁都不用让位），
+   但带内成员不再是「文字钮 + 键位提示串」，而是与文件页签 Diff 视角**同一份**
+   `✓✓` / `✕` 图标圆钮（.nf-dv-actionbtn = canvas-button g2-fab family 成员，
+   材质/六态/999 圆角/投影全由 glass.css 单源供给，本文件零第二套材质）。
+   文字条退役后带内只剩两颗圆钮：gap = --ds-space-2，右对齐，零 padding-x。 */
 .nf-dv-allbar {
   flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: var(--nf-dv-band-gap);
+  gap: var(--ds-space-2, 8px);
   padding: var(--nf-dv-band-pad);
   min-width: 0;
 }
-/* 键位提示（G10，keyboard-focus-audit 批 2026-11-21）：动作钮左侧的弱色说明，
-   不改动作区几何（flex 尾部追加，组容器尺寸由 .nf-dv-allgroup 自己持有）。
-   字色走既有 muted 令牌；不参与点击（pointer-events:none）。 */
-.nf-dv-keyhint {
-  margin-right: auto;
-  padding-left: 2px;
-  font-size: var(--ds-fs-meta, 11px);
-  line-height: var(--nf-dv-ctl-size);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  pointer-events: none;
-  user-select: none;
+/* 带内圆钮：座位仍归流内（不继承页签级 chrome 的 abs 座位），尺寸走同族 token
+   —— 与 `.canvas-diff-fab` 基档一致（48 触控档，桌面 `--cv-size-circle-lg` 只在
+   页签级座位规则里收紧）。 */
+.nf-dv-allbar .nf-dv-actionbtn {
+  position: static;
+  flex: 0 0 auto;
 }
-/* 触屏/无物理键盘（pointer: coarse）不显示键位提示：没有 ⌘ 可按，且它与手机底部
-   点条（.mf-dots）同行争位（实测 375 视口压在药丸上）。桌面档不受影响。 */
-@media (pointer: coarse) {
-  .nf-dv-keyhint { display: none; }
-}
-.nf-dv-allgroup {
-  display: flex;
-  align-items: center;
-  gap: normal;
-  padding: 0;
-  height: var(--nf-dv-ctl-size);
-  box-sizing: border-box;
-  border-radius: var(--nf-dv-band-radius);
-  box-shadow: var(--nf-dv-band-shadow);
-  /* 材质（background / backdrop-filter / border）不在这里 —— 与 `.canvas-zoom-bar` /
-     `.ta-pill` 同处 css/glass.css 那条共享声明（一份实现、多个成员）。 */
-}
-/* 成员钮：`.canvas-zoom-btn` 同档几何 + canvas 状态档（hover 1.05 / active 0.96 /
-   disabled .35 / focus 2px sapphire）；语义色（接受绿 / 拒绝红）保留 —— canvas
-   选中档本来就是「胶囊底 + 语义字」的读法。 */
-.nf-dv-allbtn {
-  min-height: var(--nf-dv-ctl-size);
-  min-width: var(--nf-dv-ctl-size);
-  margin: 0;
-  padding: 0 var(--ds-space-3);
-  font: 600 var(--ds-fs-meta)/1 var(--ds-font-ui);
-  border-radius: var(--nf-dv-band-radius);
-  border: var(--ds-border-width) solid transparent;
-  background: transparent;
-  color: var(--nf-dv-accept-fg);
-  cursor: pointer;
-  transition: background var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
-              transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
-              color var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
-}
-.nf-dv-allbtn.nf-dv-reject-all { color: var(--nf-dv-reject-fg); }
-@media (hover: hover) {
-  .nf-dv-allbtn:hover {
-    background: var(--nf-dv-accept-bg-strong);
-    transform: scale(var(--nf-dv-ctl-hover-scale));
-  }
-  .nf-dv-allbtn.nf-dv-reject-all:hover { background: var(--nf-dv-reject-bg-strong); }
-  .nf-dv-allbtn[disabled]:hover { transform: none; background: transparent; }
-}
-.nf-dv-allbtn:active { transform: scale(var(--nf-dv-ctl-active-scale)); }
-.nf-dv-allbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-.nf-dv-allbtn[disabled] {
-  opacity: var(--nf-dv-ctl-disabled-opacity);
-  cursor: not-allowed;
-}
+/* 带清退场（响应式门控：无未审变更 ⇒ 带不占位）。 */
+.nf-dv-allbar[hidden] { display: none; }
 
 /* 状态可见（已接受/已拒绝后的呈现要能看出）：动作发出即就地落 data-chunk-state，
    动作带底 tint + 行内状态标签（前景 = 正文 token，双主题对比度由 --nf-dv-fg 保证）。 */
@@ -1200,6 +1150,20 @@ body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
    降为胶囊内小件，命中面用透明 padding 外扩补回 ≥44px 高（26px 胶囊装不下
    44px 盒——外扩不挤胶囊几何）。 */
 .nf-dv-subbar .tfl-capsule { cursor: default; }
+/* 两态一组件（作者令 2026-12-11「导航胶囊两态合一」，语义单源 = js/diffView/
+   shell.js buildDiffCapsule）：`data-cap-state` = 'pending'（审阅页签面：计数 +
+   N 块待审 + ‹i/N›）/'nav'（文件页签 Diff 视角面：计数 + ‹i/N›）。两态共用同一
+   容器/座位/字族/圆点，状态只多一段「待审」读数（有账必有导航 ⇒ 待审态同样带
+   逐处导航，审计阅页签此前无导航的缺口即此处补齐）。 */
+.nf-dv-subbar-pending {
+  flex: 0 0 auto;
+  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  white-space: nowrap;
+}
+/* 响应式门控（同令 d）：账清（无待审读数且引擎零变更块）⇒ 胶囊整颗退场，
+   不留 0/0 空胶囊（shell.js sync() 落 data-empty/hidden 双保险）。 */
+.nf-dv-subbar[data-empty] { display: none; }
+
 .nf-dv-subbar-counts,
 .nf-dv-subbar .nf-dv-navpos { color: inherit; }
 /* 增删计数红绿区分（stage2 定稿 2026-12-02）：复用现有差异语义令牌，符号与颜色并存 */
@@ -1307,8 +1271,13 @@ body.mobile-layer > .canvas-diff-fab {
 body.mobile-layer > .canvas-diff-exit { margin-right: calc(var(--ask-fab-size, 48px) + var(--ds-space-2, 8px)); }
 body.mobile-layer > .canvas-diff-entry { margin-right: calc(2 * (var(--ask-fab-size, 48px) + var(--ds-space-2, 8px))); }
 /* Diff 视角下：笔记钮让位（笔记位替换 = 返回原视角，方案 §一）+ 进入钮摘除
-   （已在视角内）。:has 为仓内既有档（mobileLayer.css 同款先例）。 */
+   （已在视角内）。:has 为仓内既有档（mobileLayer.css 同款先例）。
+   统一批（2026-12-11）修正：笔记钮的族名已迁到 canvas-notes 面（`.canvas-button
+   .g2-fab.cn-notes-fab`），旧的 `.ask-fab.note-fab` 选择器随之失配 —— 实测 exit
+   圆钮被笔记钮盖住（elementFromPoint 命中 cn-notes-fab，M14b 红）。两个族名都让位，
+   笔记位才真的空出来给「回原视角」。 */
 body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab.note-fab,
+body:has(.canvas-tab-pane[data-diff-mode='1']) .cn-notes-fab,
 body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry {
   display: none;
 }
