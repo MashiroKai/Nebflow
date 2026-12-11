@@ -224,29 +224,33 @@ export async function viewDocx(pane, ctx) {
 
   function updateFab() {
     if (readOnly) {
-      shell.setFabItems([]);
+      shell.setFabItems([], []);
       return;
     }
-    shell.setFabItems([
-      {
-        family: 'nf-office-toolbox-fab',
-        iconHtml: OFFICE_FAB_ICONS.format,
-        title: formatBar.hidden ? '展开排版条' : '收起排版条',
-        active: !formatBar.hidden,
-        onClick: () => {
-          formatBar.hidden = !formatBar.hidden;
-          workspace.classList.toggle('has-fmt-bar', !formatBar.hidden);
-          updateFab();
+    shell.setFabItems(
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.format,
+          title: formatBar.hidden ? '展开排版条' : '收起排版条',
+          active: !formatBar.hidden,
+          onClick: () => {
+            formatBar.hidden = !formatBar.hidden;
+            workspace.classList.toggle('has-fmt-bar', !formatBar.hidden);
+            updateFab();
+          }
         }
-      },
-      {
-        family: 'nf-office-toolbox-fab',
-        iconHtml: OFFICE_FAB_ICONS.save,
-        title: '保存修改',
-        primary: shell.isDirty(),
-        onClick: saveDocx
-      }
-    ]);
+      ],
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.save,
+          title: '保存修改',
+          primary: shell.isDirty(),
+          onClick: saveDocx
+        }
+      ]
+    );
   }
 
   if (!readOnly) {

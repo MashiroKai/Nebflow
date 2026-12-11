@@ -305,33 +305,37 @@ export async function viewXlsx(pane, ctx) {
 
   function updateFab() {
     if (!canEdit) {
-      shell.setFabItems([]);
+      shell.setFabItems([], []);
       return;
     }
-    shell.setFabItems([
-      {
-        family: 'nf-office-toolbox-fab',
-        iconHtml: OFFICE_FAB_ICONS.addRow,
-        title: '新增行',
-        onClick: () => {
-          const sheet = sheets[activeSheet];
-          const newRowIdx = sheet.rows.length;
-          const newRow = new Array(sheet.cols).fill('');
-          sheet.rows.push(newRow);
-          selected = { r: newRowIdx, c: 0 };
-          recordEdit(activeSheet, newRowIdx, 0, '');
-          render();
-          shell.showToast('已新增一行，双击单元格可直接编辑');
+    shell.setFabItems(
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.addRow,
+          title: '新增行',
+          onClick: () => {
+            const sheet = sheets[activeSheet];
+            const newRowIdx = sheet.rows.length;
+            const newRow = new Array(sheet.cols).fill('');
+            sheet.rows.push(newRow);
+            selected = { r: newRowIdx, c: 0 };
+            recordEdit(activeSheet, newRowIdx, 0, '');
+            render();
+            shell.showToast('已新增一行，双击单元格可直接编辑');
+          }
         }
-      },
-      {
-        family: 'nf-office-toolbox-fab',
-        iconHtml: OFFICE_FAB_ICONS.save,
-        title: '保存表格修改',
-        primary: pendingEdits.size > 0,
-        onClick: saveXlsx
-      }
-    ]);
+      ],
+      [
+        {
+          family: 'nf-office-toolbox-fab',
+          iconHtml: OFFICE_FAB_ICONS.save,
+          title: '保存表格修改',
+          primary: pendingEdits.size > 0,
+          onClick: saveXlsx
+        }
+      ]
+    );
   }
 
   updateFab();

@@ -271,6 +271,7 @@ export async function viewPptx(pane, ctx) {
     fileName: fileName || 'presentation.pptx',
     absPath,
     readOnly: !canEdit,
+    openWithSide: 'right',
     onRefresh: () => viewPptx(pane, ctx)
   });
 
@@ -433,7 +434,7 @@ export async function viewPptx(pane, ctx) {
   }
 
   function renderFab() {
-    const items = [
+    const leftItems = [
       {
         family: 'nf-pptx-slides-fab',
         iconHtml: OFFICE_FAB_ICONS.slides,
@@ -457,16 +458,18 @@ export async function viewPptx(pane, ctx) {
         }
       }
     ];
-    if (canEdit) {
-      items.push({
-        family: 'nf-office-toolbox-fab',
-        iconHtml: OFFICE_FAB_ICONS.save,
-        title: '保存演讲备注',
-        primary: Object.keys(dirtyNotes).length > 0,
-        onClick: saveNotes
-      });
-    }
-    shell.setFabItems(items);
+    const rightItems = canEdit
+      ? [
+          {
+            family: 'nf-office-toolbox-fab',
+            iconHtml: OFFICE_FAB_ICONS.save,
+            title: '保存演讲备注',
+            primary: Object.keys(dirtyNotes).length > 0,
+            onClick: saveNotes
+          }
+        ]
+      : [];
+    shell.setFabItems(leftItems, rightItems);
   }
 
   if (prevPageBtn) {

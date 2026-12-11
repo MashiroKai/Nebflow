@@ -172,16 +172,22 @@ async function assertNoCanvasCollision(page, mobile) {
     const paneSel = isMobile ? '.mf-cv-host > .canvas-tab-pane.active' : '#canvas-content > .canvas-tab-pane.active';
     const pane = document.querySelector(paneSel);
     const fabRow = rectOf(`${paneSel} .nf-office-fab-row`);
+    const fabRowRight = rectOf(`${paneSel} .nf-office-fab-row-right`);
     const askFab = rectOf(isMobile ? '.mf-cv-page .ask-fab, .ask-fab' : '#canvas-panel .ask-fab');
     const mfDots = isMobile ? rectOf('.mf-dots') : null;
     const header = rectOf(isMobile ? '.mf-cv-toolbar' : '#canvas-header');
     const fmtBar = rectOf(`${paneSel} .word-format-bar`);
     const toast = rectOf(`${paneSel} .office-toast`);
     const dupTopbar = document.querySelectorAll(`${paneSel} .office-topbar, ${paneSel} .office-title-pill`).length;
+    const leftCount = document.querySelectorAll(`${paneSel} .nf-office-pill-left > button`).length;
+    const rightCount = document.querySelectorAll(`${paneSel} .nf-office-pill-right > button`).length;
     return {
       hasPane: !!pane,
       dupTopbar,
       fabRow,
+      fabRowRight,
+      leftCount,
+      rightCount,
       askFab,
       mfDots,
       header,
@@ -194,12 +200,20 @@ async function assertNoCanvasCollision(page, mobile) {
 
   assert.ok(report.hasPane, 'active Canvas pane must exist');
   assert.equal(report.dupTopbar, 0, 'must NOT render duplicate .office-topbar or .office-title-pill inside Canvas');
+  assert.ok(report.leftCount >= 1 && report.rightCount >= 1, `both bottom corners must have buttons: left=${report.leftCount}, right=${report.rightCount}`);
+  if (mobile) {
+    assert.ok(report.leftCount <= 2 && report.rightCount <= 2, `mobile corner limit <= 2 per side violated: left=${report.leftCount}, right=${report.rightCount}`);
+  }
   assert.ok(report.docW <= report.winW, `horizontal overflow: docW=${report.docW} > winW=${report.winW}`);
-  assert.ok(!rectsOverlap(report.fabRow, report.askFab), `nf-office-fab-row overlaps ask-fab: ${JSON.stringify({ fabRow: report.fabRow, askFab: report.askFab })}`);
-  assert.ok(!rectsOverlap(report.fabRow, report.mfDots), `nf-office-fab-row overlaps mf-dots: ${JSON.stringify({ fabRow: report.fabRow, mfDots: report.mfDots })}`);
-  assert.ok(!rectsOverlap(report.header, report.fmtBar), `canvas-header overlaps word-format-bar: ${JSON.stringify({ header: report.header, fmtBar: report.fmtBar })}`);
+  assert.ok(!rectsOverlap(report.fabRow, report.fabRowRight), 'left and right corner rows overlap');
+  assert.ok(!rectsOverlap(report.fabRow, report.askFab), `nf-office-fab-row overlaps ask-fab`);
+  assert.ok(!rectsOverlap(report.fabRowRight, report.askFab), `nf-office-fab-row-right overlaps ask-fab`);
+  assert.ok(!rectsOverlap(report.fabRow, report.mfDots), `nf-office-fab-row overlaps mf-dots`);
+  assert.ok(!rectsOverlap(report.fabRowRight, report.mfDots), `nf-office-fab-row-right overlaps mf-dots`);
+  assert.ok(!rectsOverlap(report.header, report.fmtBar), `canvas-header overlaps word-format-bar`);
   assert.ok(!rectsOverlap(report.toast, report.fmtBar), `toast overlaps word-format-bar`);
   assert.ok(!rectsOverlap(report.toast, report.fabRow), `toast overlaps fabRow`);
+  assert.ok(!rectsOverlap(report.toast, report.fabRowRight), `toast overlaps fabRowRight`);
 }
 
 async function runScenario({ browser, width, height, theme, mobile }) {

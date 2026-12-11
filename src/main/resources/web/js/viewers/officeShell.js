@@ -92,6 +92,7 @@ export function createOfficeShell(pane, opts) {
   const fmt = opts.fmt || 'docx';
   const absPath = opts.absPath || '';
   const readOnly = !!opts.readOnly;
+  const openWithSide = opts.openWithSide === 'right' ? 'right' : 'left';
   const onRefresh = typeof opts.onRefresh === 'function' ? opts.onRefresh : null;
 
   let dirty = false;
@@ -142,14 +143,22 @@ export function createOfficeShell(pane, opts) {
   const mainEl = document.createElement('div');
   mainEl.className = 'office-main canvas-viewer-safe-top canvas-viewer-safe-bottom';
 
-  // ── Bottom-Left Canvas Corner Row (.nf-office-fab-row) ──
+  // ── Bottom-Left & Bottom-Right Canvas Corner Rows ──
   const fabRow = document.createElement('div');
   fabRow.className = 'nf-office-fab-row';
 
   const fabPillGroup = document.createElement('div');
-  fabPillGroup.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group';
+  fabPillGroup.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group nf-office-pill-left';
   fabPillGroup.hidden = true;
   fabRow.appendChild(fabPillGroup);
+
+  const fabRowRight = document.createElement('div');
+  fabRowRight.className = 'nf-office-fab-row-right';
+
+  const fabPillGroupRight = document.createElement('div');
+  fabPillGroupRight.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group nf-office-pill-right';
+  fabPillGroupRight.hidden = true;
+  fabRowRight.appendChild(fabPillGroupRight);
 
   // ── Open-With Split Pill (.project-open-split) ──
   if (absPath && !readOnly) {
@@ -180,7 +189,11 @@ export function createOfficeShell(pane, opts) {
     caretBtn.textContent = '▾';
 
     split.append(primaryBtn, caretBtn);
-    fabRow.appendChild(split);
+    if (openWithSide === 'right') {
+      fabRowRight.insertBefore(split, fabPillGroupRight);
+    } else {
+      fabRow.appendChild(split);
+    }
 
     const renderPrimaryApp = () => {
       const pref = loadPref(fmt);
@@ -320,7 +333,7 @@ export function createOfficeShell(pane, opts) {
     });
   }
 
-  shellEl.append(conflictBanner, mainEl, toastEl, fabRow);
+  shellEl.append(conflictBanner, mainEl, toastEl, fabRow, fabRowRight);
   pane.appendChild(shellEl);
 
   function syncCanvasDirtyIndicator(isDirty) {
@@ -344,10 +357,10 @@ export function createOfficeShell(pane, opts) {
     syncCanvasDirtyIndicator(dirty);
   }
 
-  function setFabItems(items) {
-    fabPillGroup.innerHTML = '';
-    const valid = (items || []).filter(Boolean).slice(0, 3);
-    fabPillGroup.hidden = valid.length === 0;
+  function renderPillGroup(groupEl, items) {
+    groupEl.innerHTML = '';
+    const valid = (items || []).filter(Boolean).slice(0, 2);
+    groupEl.hidden = valid.length === 0;
     valid.forEach((item) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -367,8 +380,22 @@ export function createOfficeShell(pane, opts) {
       }
       if (item.disabled) btn.disabled = true;
       btn.addEventListener('click', item.onClick);
-      fabPillGroup.appendChild(btn);
+      groupEl.appendChild(btn);
     });
+  }
+
+  function syncAskFabAvoidance() {
+    const scope = pane.closest('#canvas-slide, .mf-cv-page') || document;
+    const askFab = scope.querySelector('.ask-fab:not(.gate-off):not([hidden])');
+    const hasVisibleAsk = !!(askFab && getComputedStyle(askFab).display !== 'none' && getComputedStyle(askFab).visibility !== 'hidden');
+    fabRowRight.classList.toggle('has-ask-offset', hasVisibleAsk);
+  }
+
+  function setFabItems(leftItems, rightItems) {
+    renderPillGroup(fabPillGroup, leftItems);
+    renderPillGroup(fabPillGroupRight, rightItems);
+    fabRowRight.hidden = fabPillGroupRight.hidden && !fabRowRight.querySelector('.project-open-split');
+    syncAskFabAvoidance();
   }
 
   // ── External Save Auto-Refresh Polling ──
