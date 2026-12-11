@@ -12,6 +12,48 @@
 import state from './state.js';
 import { sendWs, onMessage } from './ws.js';
 import { t } from './i18n.js';
+import { resolveCodeTier } from './codeTier.js';
+
+/**
+ * Build Monaco render/highlight options for full vs lite code-tier mode.
+ * - Full mode (problem 1A): disables CJK false-positive unicodeHighlighter
+ *   banner while keeping invisibleCharacters highlighted.
+ * - Lite mode (problem 2): keeps same editor + edit/save pipeline, disables
+ *   heavy layout/colorization/folding/highlight features for large files.
+ * @param {boolean} liteMode
+ */
+export function buildEditorRenderOptions(liteMode) {
+  if (liteMode) {
+    return {
+      smoothScrolling: false,
+      renderWhitespace: /** @type {'none'} */ ('none'),
+      wordWrap: /** @type {'off'} */ ('off'),
+      folding: false,
+      guides: { indentation: false, bracketPairs: false },
+      bracketPairColorization: { enabled: false },
+      occurrencesHighlight: /** @type {'off'} */ ('off'),
+      unicodeHighlight: {
+        nonBasicASCII: false,
+        ambiguousCharacters: false,
+        invisibleCharacters: false,
+      },
+    };
+  }
+  return {
+    smoothScrolling: true,
+    renderWhitespace: /** @type {'selection'} */ ('selection'),
+    wordWrap: /** @type {'on'} */ ('on'),
+    folding: true,
+    guides: { indentation: true, bracketPairs: true },
+    bracketPairColorization: { enabled: true },
+    occurrencesHighlight: /** @type {'singleFile'} */ ('singleFile'),
+    unicodeHighlight: {
+      nonBasicASCII: false,
+      ambiguousCharacters: false,
+      invisibleCharacters: true,
+    },
+  };
+}
 
 // Inject CSS to hide the native textarea caret (thin cursor).
 // Monaco renders its own cursor div; the textarea's native caret bleeds through
@@ -242,6 +284,7 @@ export function releaseModelIfUnused(path) {
  */
 export async function createEditor(container, opts) {
   const isRemote = !!(opts.remoteSaveDisabled || (opts.device && opts.remotePath));
+  let liteMode = resolveCodeTier(opts) === 'lite';
   const monaco = await loadMonaco();
 
   const language = getLanguage(opts.fileName);
@@ -265,24 +308,19 @@ export async function createEditor(container, opts) {
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     padding: { top: 12, bottom: 12 },
-    smoothScrolling: true,
     cursorSmoothCaretAnimation: 'off',
     cursorBlinking: 'phase',
     cursorStyle: 'line',
     renderLineHighlight: 'none',
     roundedSelection: false,
-    renderWhitespace: 'selection',
     tabSize: 2,
-    wordWrap: 'on',
     readOnly: Boolean(opts.readOnly || isRemote),
     lineNumbers: 'on',
     glyphMargin: false,
-    folding: true,
     showFoldingControls: 'mouseover',
-    guides: { indentation: true, bracketPairs: true },
-    bracketPairColorization: { enabled: true },
     suggestOnTriggerCharacters: true,
     quickSuggestions: { other: true, comments: false, strings: false },
+    ...buildEditorRenderOptions(liteMode),
   });
 
   const pane = container.closest('[data-rule-focus-start]');
@@ -449,6 +487,14 @@ export async function createEditor(container, opts) {
     save,
     dispose,
     focus: () => editor.focus(),
+    /** Switch between lite and full render options in-place without recreating the editor/model.
+     *  @param {boolean} enabled */
+    setLiteMode: (enabled) => {
+      liteMode = Boolean(enabled);
+      editor.updateOptions(buildEditorRenderOptions(liteMode));
+      return liteMode;
+    },
+    isLiteMode: () => liteMode,
     /** Repoint the save target after the file was moved (explorer drag-to-move).
      *  @param {string} rel - new explorer-relative path
      *  @param {string} [abs] - new absolute path (used when created absolute) */

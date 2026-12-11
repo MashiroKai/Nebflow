@@ -4,12 +4,20 @@
 //   { name, label, extensions, binary, priority, render(pane, ctx) }
 // ctx = { itemType, content, absPath, fileName, size, path, rootPath }
 //
+// ViewerProtocol 通知约定（2026-12-11 通知路径统一与防泄露治理）：
+//   - viewer 内严禁自建通知面（banner / toast / .notice-card / 裸错误条），
+//     所有提示与报错一律经 canvasNotify.js（publish / renderCanvasError / dismissKind）
+//     发布到统一宿主 #canvas-notify-host。
+//   - 运行期由 canvasNotify.watchPaneNotifyEscape(pane) 兜底：任何绕过宿主的
+//     非白名单通知注入将被隐藏、console 审计并仅以元数据补发（严禁携带文档内容）。
+//
 // The registry maps itemType → viewer object. Built-in viewers are statically
 // imported and registered at module load (P1: no lazy loading, zero risk).
 // 'url' intentionally stays out of the registry - it is handled inline by
 // canvas.js (no file-extension semantics).
 
 import { t } from './i18n.js';
+import { resolveCodeTier } from './codeTier.js';
 // 底部浮钮让位（canvas 正文底部遮挡修复批 2026-11-05）：正文滚动面末尾安全留白的
 // 唯一接线点。shared.js 不 import 本模块（无环：本文件静态 import 是单向边，
 // viewers/* 也都已静态 import shared.js）。
@@ -181,6 +189,7 @@ export async function renderFile(pane, ctx) {
   dismissCanvasNoticeKind('viewer-error', pane);
   dismissCanvasNoticeKind('viewer-fallback', pane);
   dismissCanvasNoticeKind('remote-readonly', pane);
+  dismissCanvasNoticeKind('large-code-lite', pane);
   pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom', 'scrollable', 'takeover-viewer');
   pane.style.backgroundColor = '';
   // ── Single-point stream branch (project rule: unified factory + one renderer) ──
@@ -243,6 +252,13 @@ export async function renderFile(pane, ctx) {
       );
       return;
     }
+  }
+  const isMonacoTiered = viewer === codeViewer || viewer === jsonViewer || viewer === csvViewer;
+  if (isMonacoTiered) {
+    ctx = /** @type {import('./utils.js').ViewerContext} */ ({
+      ...ctx,
+      liteMode: resolveCodeTier(ctx) === 'lite',
+    });
   }
   try {
     // 记账：本 viewer 声明了 dispose 才记（否则 pane 之外无残留，无事可做）。

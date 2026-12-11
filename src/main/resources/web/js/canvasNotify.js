@@ -17,6 +17,7 @@
 
 import { statusIcon } from './utils.js';
 import { setHtmlTree } from './dom.js';
+import { t } from './i18n.js';
 
 const HOST_ID = 'canvas-notify-host';
 
@@ -510,6 +511,161 @@ export function renderCanvasError(paneEl, opts = {}) {
   return publish({ kind, tone, title, detail, paneEl: null, attrs, actions });
 }
 
+// ── 逃逸哨兵（防泄露 · 2026-12-11 通知路径统一治理）──────────────────────────
+const ESCAPE_NOTICE_TOKEN_RE = /(^|-)(toast|snackbar|banner|notif|notification|notice)(-|$)/;
+const ESCAPE_WHITELIST_CLASSES = new Set([
+  // 宿主自家
+  'cnx-pill', 'cnx-inline-wrap', 'cnx-slot', 'cnx-slot-top', 'cnx-slot-bottom', 'cnx-merge-popover',
+  // progressPane
+  'nf-progress-pane', 'canvas-loading', 'canvas-loading-spinner', 'pdf-loading',
+  // 内容型 UI / 状态带 / 屏幕阅读器隐形区（不算通知）
+  'monaco-aria-container', 'monaco-save-blocked',
+  'reader-chrome', 'reader-topbar', 'reader-status', 'reader-footer', 'reader-progress',
+  'takeover-viewport', 'live-banner-strip', 'live-banner-watch', 'live-banner-human',
+  'live-banner-left', 'live-banner-right', 'live-banner-dot', 'live-banner-meta',
+  'live-banner-disconnected', 'cu-banner-text',
+  'fcv-headpill', 'nf-dv-title',
+]);
+
+/** @type {WeakMap<HTMLElement, { observer: MutationObserver, counts: Map<string, number> }>} */
+const escapeGuards = new WeakMap();
+
+/** @param {Element} el */
+function isWhitelistedEscapeNode(el) {
+  if (el.id === HOST_ID || el.closest('#' + HOST_ID)) return true;
+  if (el.hasAttribute('data-cv-hint') || el.hasAttribute('data-save-blocked')) return true;
+  if (el.closest('.cnx-pill, .cnx-inline-wrap, .nf-progress-pane, .reader-chrome, .takeover-viewport')) return true;
+  for (const cls of el.classList) {
+    if (ESCAPE_WHITELIST_CLASSES.has(cls)) return true;
+  }
+  return false;
+}
+
+/**
+ * @param {Element} el
+ * @param {HTMLElement} paneEl
+ * @returns {{ source: string, escapeType: string } | null}
+ */
+function classifyEscapedNotice(el, paneEl) {
+  if (el.hasAttribute('data-cnx-escaped') || isWhitelistedEscapeNode(el)) return null;
+  if (
+    el.classList.contains('monaco-banner')
+    || el.classList.contains('banner-widget')
+    || (el.classList.contains('banner') && Boolean(el.closest('.monaco-editor')))
+  ) {
+    return { source: 'monaco', escapeType: 'banner' };
+  }
+  if (
+    el.classList.contains('notifications-toasts')
+    || el.classList.contains('notification-toast-container')
+    || el.classList.contains('notification-toast')
+    || el.classList.contains('notifications-center')
+  ) {
+    return { source: 'monaco', escapeType: 'toast' };
+  }
+  const viewerSource = paneEl.dataset?.type || 'viewer';
+  if (el.classList.contains('notice-card') || el.classList.contains('nf-toast') || el.hasAttribute('data-nf-notice')) {
+    return { source: viewerSource, escapeType: 'notice' };
+  }
+  for (const cls of el.classList) {
+    if (ESCAPE_NOTICE_TOKEN_RE.test(cls)) {
+      return { source: viewerSource, escapeType: 'notice' };
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {Element} root
+ * @param {HTMLElement} paneEl
+ * @param {{ observer: MutationObserver, counts: Map<string, number> }} guard
+ */
+function handleEscapedSubtree(root, paneEl, guard) {
+  const hit = classifyEscapedNotice(root, paneEl);
+  if (hit) {
+    const htmlEl = /** @type {HTMLElement} */ (root);
+    htmlEl.style.setProperty('display', 'none', 'important');
+    htmlEl.setAttribute('data-cnx-escaped', '1');
+    htmlEl.setAttribute('aria-hidden', 'true');
+    const key = `${hit.source}:${hit.escapeType}`;
+    const count = (guard.counts.get(key) || 0) + 1;
+    guard.counts.set(key, count);
+    // 审计仅记录来源/类型/计数等元数据，严禁读取或转发任何文档正文内容。
+    console.warn('[canvasNotify:escape-guard]', {
+      source: hit.source,
+      escapeType: hit.escapeType,
+      count,
+      tag: root.tagName.toLowerCase(),
+      classes: [...root.classList].slice(0, 6),
+    });
+    const kind = `escape-guard-${hit.source}-${hit.escapeType}`;
+    dismissKind(kind, paneEl);
+    publish({
+      kind,
+      tone: 'info',
+      slot: 'top',
+      title: t('canvas.escapeGuardNotice', { source: hit.source, count: String(count) }),
+      paneEl,
+      autoHideMs: 6000,
+    });
+    return;
+  }
+  if (!isWhitelistedEscapeNode(root) && root.children && root.children.length > 0) {
+    for (const child of root.children) {
+      handleEscapedSubtree(child, paneEl, guard);
+    }
+  }
+}
+
+/**
+ * 为 `.canvas-tab-pane` 挂载轻量逃逸哨兵（MutationObserver），拦截白名单外的
+ * 通知型注入：隐藏原面 + console 审计 + 经统一宿主仅以元数据补发。
+ * 幂等；tab 销毁时必须调用 `unwatchPaneNotifyEscape(paneEl)` 断开防内存泄漏。
+ * @param {HTMLElement|null|undefined} paneEl
+ * @returns {boolean}
+ */
+export function watchPaneNotifyEscape(paneEl) {
+  if (!(paneEl instanceof HTMLElement)) return false;
+  if (escapeGuards.has(paneEl)) return true;
+  /** @type {{ observer: MutationObserver, counts: Map<string, number> }} */
+  const guard = {
+    observer: null,
+    counts: new Map(),
+  };
+  const observer = new MutationObserver((mutations) => {
+    if (!paneEl.isConnected) {
+      unwatchPaneNotifyEscape(paneEl);
+      return;
+    }
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node instanceof Element) {
+          handleEscapedSubtree(node, paneEl, guard);
+        }
+      }
+    }
+  });
+  guard.observer = observer;
+  escapeGuards.set(paneEl, guard);
+  observer.observe(paneEl, { childList: true, subtree: true });
+  for (const child of paneEl.children) {
+    handleEscapedSubtree(child, paneEl, guard);
+  }
+  return true;
+}
+
+/**
+ * 断开 `.canvas-tab-pane` 的逃逸哨兵 MutationObserver（防内存泄漏）。
+ * @param {HTMLElement|null|undefined} paneEl
+ */
+export function unwatchPaneNotifyEscape(paneEl) {
+  if (!(paneEl instanceof HTMLElement)) return;
+  const guard = escapeGuards.get(paneEl);
+  if (!guard) return;
+  guard.observer.disconnect();
+  escapeGuards.delete(paneEl);
+}
+
 /** 读数面（回归 spec：包围盒零相交断言用）。 */
 export function geometrySnapshot() {
   if (!host || !host.isConnected) return null;
@@ -535,7 +691,11 @@ export function geometrySnapshot() {
 
 /** 初始化 Canvas 通知宿主层（canvas.js initCanvas 顶部常态调用）。 */
 export function initCanvasNotify() {
-  const api = { publish, dismiss, dismissKind, hasNotice, renderCanvasError, syncActivePane, geometrySnapshot, ensureHost };
+  const api = {
+    publish, dismiss, dismissKind, hasNotice, renderCanvasError,
+    syncActivePane, geometrySnapshot, ensureHost,
+    watchPaneNotifyEscape, unwatchPaneNotifyEscape,
+  };
   /** @type {any} */ (window).__canvasNotify = api;
   ensureHost();
 }

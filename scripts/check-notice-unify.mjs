@@ -59,10 +59,16 @@ const TYPES = {
     ],
   },
   banner: {
-    files: ['js/notificationBanner.js', 'js/ws.js', 'css/chat.css', 'css/liveness.css', 'css/glass.css'],
+    files: [
+      'js/notificationBanner.js', 'js/ws.js', 'js/canvasNotify.js',
+      'css/chat.css', 'css/liveness.css', 'css/glass.css', 'css/canvasNotify.css',
+    ],
     classes: [
       'notification-banner', 'notif-item', 'notif-icon', 'notif-text', 'notif-close',
       'conn-banner', 'conn-banner-glyph', 'conn-banner-text',
+      // Canvas 统一通知宿主（canvasNotify.js / canvasNotify.css，2026-12-11 白名单登记）
+      'cnx-pill', 'cnx-slot', 'cnx-slot-top', 'cnx-slot-bottom',
+      'cnx-inline-wrap', 'cnx-act', 'cnx-pill-count', 'cnx-merge-popover',
     ],
   },
   inline: {
