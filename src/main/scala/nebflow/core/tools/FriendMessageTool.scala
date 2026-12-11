@@ -6,6 +6,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.*
 import nebflow.shared.*
+import nebflow.neblink.core.SenderBotIdentity
 
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -352,6 +353,17 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     )
     HandoffToBotTool.ReceiptSentinel + outPayload.noSpaces
 
+  /**
+   * 本次代发的 bot 身份（批5 2026-12-12）：会话 → bot 的**权威**解析复用既有注入式
+   *  钩子（`LlmKernel.UsageBotResolver`，生产装配见 GatewayMain；未装/失败 ⇒ None）。
+   *  `name` 不带 —— 名字的真源是接收方 bot store 的实时解析，本字段只作 fallback。
+   *  `None` ⇒ 请求体省 `senderBot` 键，接收端退化为通用「Agent 代发」徽章（旧形态不变）。
+   */
+  private def senderBotOf(ctx: ToolContext): IO[Option[SenderBotIdentity]] =
+    nebflow.llm.kernel.LlmKernel.UsageBotResolver
+      .resolve(ctx.sessionId)
+      .map(_.map(id => SenderBotIdentity(id, None)))
+
   private def sendTo(
     fs: FriendServicePort,
     friend: FriendSummary,
@@ -362,7 +374,9 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     // 挂靶经注册器(agent 实现原地;
     // locally+targetFor 合并镜像,组合语义逐字等值)。
     SendConfirmPort
-      .locally(ctx, recipientLabel(friend))(fs.sendAsAgent(friend.userId, message, attachments))
+      .locally(ctx, recipientLabel(friend))(
+        senderBotOf(ctx).flatMap(bot => fs.sendAsAgent(friend.userId, message, attachments, bot))
+      )
       .map {
         // 回执形态：`备注（username）`——让用户/模型能确认「打到的是谁」。
         // 附件腿（4b A-4）：回执里显式带件数，与 `summarize` 的入参摘要同形
@@ -430,7 +444,9 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
   ): IO[Either[ToolError, String]] =
     // 挂靶经注册器(同好友支合并镜像)。
     SendConfirmPort
-      .locally(ctx, groupLabel(group))(fs.sendGroupAsAgent(group.groupId, message))
+      .locally(ctx, groupLabel(group))(
+        senderBotOf(ctx).flatMap(bot => fs.sendGroupAsAgent(group.groupId, message, bot))
+      )
       .map {
         // 回执形态（与好友支同族）：显式带群名，让用户/模型能确认「打到的是哪个群」。
         case Right(_) =>

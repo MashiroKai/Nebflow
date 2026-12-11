@@ -1517,6 +1517,10 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .row.prepend-skip-anim { animation: none; }
 .row.user { justify-content: flex-end; flex-direction: column; align-items: flex-end; }
 .row.ai { justify-content: flex-start; flex-direction: column; align-items: flex-start; }
+/* 会话窗（好友/群/设备）行的方向档：与 .row.user/.row.ai 同一处单源（批4 2026-12-12
+   `.fm-msg.out/.in` 并入本词表），语义同前：out = 本机所发（右），in = 对方（左）。 */
+.row.out { justify-content: flex-end; flex-direction: column; align-items: flex-end; align-self: flex-end; }
+.row.in { justify-content: flex-start; flex-direction: column; align-items: flex-start; align-self: flex-start; }
 .row.tool { justify-content: flex-start; }
 .row.error { justify-content: center; }
 .row.notice { justify-content: center; }
@@ -6103,8 +6107,12 @@ body.nf-stack-dragging {
      sides, against the PAINTED extent, whatever the fan geometry.
    Vertical centering (0.0px), pill sides (user left / LLM right), and the
    A-1 click-opens-shown path are geometrically untouched. */
-.row.pop-artifact.user .pop-stack-view .media-layer.layer-mid { transform: translateX(-14px) rotate(-2deg); }
-.row.pop-artifact.user .pop-stack-view .media-layer.layer-back { transform: translateX(-26px) rotate(-3.5deg); }
+/* 叠卡扇形单点（批4 去重合并 2026-12-12）：主会话用户媒体行与**会话窗 out 行**的扇形
+   各一条声明块 —— 两处逐字同值，禁维护两份（原 friends.css `.fm-msg.out ...` 两条已删）。 */
+.row.pop-artifact.user .pop-stack-view .media-layer.layer-mid,
+.row.fm-msg.out .pop-stack-view .media-layer.layer-mid { transform: translateX(-14px) rotate(-2deg); }
+.row.pop-artifact.user .pop-stack-view .media-layer.layer-back,
+.row.fm-msg.out .pop-stack-view .media-layer.layer-back { transform: translateX(-26px) rotate(-3.5deg); }
 .row.pop-artifact.user .pop-stack-area { width: max-content; }
 .row.pop-artifact.user .pop-stack-area > .pill { margin-right: var(--ds-space-8); }
 /* Expanded media retain their own aspect ratios and can be narrower than the

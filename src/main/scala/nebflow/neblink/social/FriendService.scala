@@ -1658,32 +1658,38 @@ final class FriendService(
    *  - 确认**失败**（无交互面 / 超时 / hub 未起）⇒ `Left("Confirmation failed — … NOT sent")`
    *    —— 既不投递，也不伪装成「用户拒绝」（两种条件归因不同，调用方/模型可区分）。
    */
-  def sendAsAgent(friendUserId: String, body: String, attachments: List[os.Path] = Nil): IO[Either[String, String]] =
+  def sendAsAgent(
+    friendUserId: String,
+    body: String,
+    attachments: List[os.Path] = Nil,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]] =
     if body.length > 4000 then IO.pure(Left(s"Message too long (${body.length} chars, max 4000)"))
     else
       config.mode match
         case "off" => IO.pure(Left("User has disabled agent messaging"))
         case "ask" =>
-          confirmOrSend(friendUserId, body, attachments)
+          confirmOrSend(friendUserId, body, attachments, senderBot)
         case _ => // auto（含未知值回退 auto）
           guard.trySend(friendUserId, System.currentTimeMillis()).flatMap {
-            case Right(()) => doSend(friendUserId, body, attachments)
+            case Right(()) => doSend(friendUserId, body, attachments, senderBot)
             case Left(reason) =>
               logger.info(s"auto rate limit exceeded ($reason) — downgrading to ask") *>
-                confirmOrSend(friendUserId, body, attachments)
+                confirmOrSend(friendUserId, body, attachments, senderBot)
           }
 
   private def confirmOrSend(
     friendUserId: String,
     body: String,
-    attachments: List[os.Path]
+    attachments: List[os.Path],
+    senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, String]] =
     askConfirm match
       case None => IO.pure(Left("ask mode requires a confirmation callback (not wired)"))
       case Some(confirmFn) =>
         confirmFn(body)
           .flatMap {
-            case true => doSend(friendUserId, body, attachments)
+            case true => doSend(friendUserId, body, attachments, senderBot)
             case false =>
               logger.info(s"SendMessage declined by the user — nothing sent to $friendUserId") *>
                 IO.pure(Left("User declined the message"))
@@ -1696,13 +1702,19 @@ final class FriendService(
               IO.pure(Left(s"Confirmation failed — the message was NOT sent: $why"))
           }
 
-  private def doSend(friendUserId: String, body: String, attachments: List[os.Path] = Nil): IO[Either[String, String]] =
+  private def doSend(
+    friendUserId: String,
+    body: String,
+    attachments: List[os.Path] = Nil,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]] =
     def finish(json: Json): IO[Either[String, String]] =
       val convId = json.hcursor.get[String]("conversationId").toOption
       // K-3（段 B 2026-09-12）：**先自播（通知本机 UI），再补拉**。次序理由与 K-1
       // 同源——补拉是一次串行 REST 往返（本机实测 135.9–499.0 ms），不得挡在
       // 「通知 UI」之前；自播走 wsHub 广播，零上游往返。
-      convId.traverse_(replaySelfSend(_, json, body)) *>
+      // 批5：自播帧带同一份代发身份（否则本机刷新前的行首身份牌要等下一次拉取才有）。
+      convId.traverse_(replaySelfSend(_, json, body, senderBot)) *>
         convId
           .traverse_(id =>
             pullConversation(
@@ -1719,7 +1731,7 @@ final class FriendService(
     if attachments.isEmpty then
       // origin=agent：sendAsAgent 是唯一 agent 代发 choke point（#290 spec v1.1）——
       // wire 缺 origin 时服务器缺省落 "user"，agent 消息语义（徽章/审计/限速区分）失效。
-      withClient(_.sendFriendMessage(friendUserId, body, origin = Some("agent"))).flatMap {
+      withClient(_.sendFriendMessage(friendUserId, body, origin = Some("agent"), senderBot = senderBot)).flatMap {
         case Left(err) => IO.pure(Left(err))
         case Right(json) => finish(json)
       }
@@ -1763,7 +1775,13 @@ final class FriendService(
                       case Left(err) => IO.pure(Left(err))
                       case Right(ids) =>
                         cli
-                          .sendFriendMessage(friendUserId, body, origin = Some("agent"), attachmentIds = ids)
+                          .sendFriendMessage(
+                            friendUserId,
+                            body,
+                            origin = Some("agent"),
+                            attachmentIds = ids,
+                            senderBot = senderBot
+                          )
                           .flatMap {
                             case Left(err) => IO.pure(Left(err))
                             case Right(json) => finish(json)
@@ -1873,19 +1891,23 @@ final class FriendService(
    * 一期**不带附件**（补充卡 §6.1 一期文本；工具侧对「群 + 附件」显式拒绝，
    * 不走本方法）⇒ 本方法无附件分支，也不做能力探测。
    */
-  def sendGroupAsAgent(groupId: String, body: String): IO[Either[String, String]] =
+  def sendGroupAsAgent(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]] =
     if body.length > 4000 then IO.pure(Left(s"Message too long (${body.length} chars, max 4000)"))
     else
       config.mode match
         case "off" => IO.pure(Left("User has disabled agent messaging"))
         case "ask" =>
-          confirmOrSendGroup(groupId, body)
+          confirmOrSendGroup(groupId, body, senderBot)
         case _ => // auto（含未知值回退 auto）
           guard.trySend(groupId, System.currentTimeMillis()).flatMap {
-            case Right(()) => doSendGroup(groupId, body)
+            case Right(()) => doSendGroup(groupId, body, senderBot)
             case Left(reason) =>
               logger.info(s"auto rate limit exceeded ($reason) — downgrading to ask") *>
-                confirmOrSendGroup(groupId, body)
+                confirmOrSendGroup(groupId, body, senderBot)
           }
 
   /**
@@ -1893,7 +1915,11 @@ final class FriendService(
    * （无确认实现 ⇒ 显式失败；拒绝 ⇒ 不投递；确认链抛错 ⇒ **既不投递也不伪装成
    * 用户拒绝**），只有「打到哪」的日志标签不同（群会话 id）。
    */
-  private def confirmOrSendGroup(groupId: String, body: String): IO[Either[String, String]] =
+  private def confirmOrSendGroup(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]] =
     askConfirm match
       case None => IO.pure(Left("ask mode requires a confirmation callback (not wired)"))
       case Some(confirmFn) =>
@@ -1926,7 +1952,11 @@ final class FriendService(
    * 非 2xx ⇒ 按**服务端语义码**给显式原因（`group_not_found` / `group_disbanded` /
    * `not_member` / `invalid_length` / `invalid_origin` / `rate_limited` / 其余原样）。
    */
-  private def doSendGroup(groupId: String, body: String): IO[Either[String, String]] =
+  private def doSendGroup(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]] =
     def finish(json: Json): IO[Either[String, String]] =
       val convId = json.hcursor.get[String]("conversationId").toOption
       // 与好友腿 K-3 同序（先自播、再补拉）：群会话与单聊**同属会话域**（案1
@@ -1934,7 +1964,7 @@ final class FriendService(
       // （🟡 本批**不新增** trigger 字面量：它属于判据①「事件触发 pull ⟺ processed」
       // 配对不变式的枚举面，加一个字面量就要同步那条不变式的登记——群发与单聊代发
       // 在「谁触发、为什么拉」上同一语义，复用是最小面）。
-      convId.traverse_(replaySelfSend(_, json, body)) *>
+      convId.traverse_(replaySelfSend(_, json, body, senderBot)) *>
         convId
           .traverse_(id =>
             pullConversation(
@@ -1948,7 +1978,7 @@ final class FriendService(
         IO.pure(Right("Message sent"))
     end finish
 
-    withClient(_.sendGroupMessage(groupId, body, origin = Some("agent"))).flatMap {
+    withClient(_.sendGroupMessage(groupId, body, origin = Some("agent"), senderBot = senderBot)).flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right((code, resp)) =>
         if code == 200 || code == 201 then
@@ -2323,7 +2353,12 @@ final class FriendService(
    * keyed diff（⑨-E 按 `data-message-id` 复用节点）会落一个 `undefined` 幽灵
    * 气泡，比「不动」更坏；此时退化为改动前形态（挂载时取数）且**显式留痕**，不静默。
    */
-  private def replaySelfSend(conversationId: String, resp: Json, body: String): IO[Unit] =
+  private def replaySelfSend(
+    conversationId: String,
+    resp: Json,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Unit] =
     val h = resp.hcursor
     (h.get[Long]("messageId").toOption, h.get[Long]("createdAt").toOption) match
       case (Some(messageId), Some(createdAt)) =>
@@ -2340,6 +2375,12 @@ final class FriendService(
               Some("body" -> body.asJson),
               Some("origin" -> "agent".asJson),
               Some("createdAt" -> Json.fromLong(createdAt)),
+              // 批5：代发身份随自播帧出（`None` ⇒ 省键，普通消息帧逐字节不变）。
+              senderBot.map(b =>
+                "senderBot" -> Json.fromFields(
+                  List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson)
+                )
+              ),
               h.downField("attachments").focus.filterNot(_.isNull).map("attachments" -> _)
             ).flatten
           )

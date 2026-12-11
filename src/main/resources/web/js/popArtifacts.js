@@ -90,6 +90,10 @@ import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LAB
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
 // 消息条目统一批 2026-11-18：叠卡 footer 分态与附件区容器的基座单点（chatItem.js）。
 import { attachmentArea, stackCardFooter, stackGroupFooter } from './chatItem.js';
+// 消息行**唯一装配器**（作者令 2026-12-12 批3）：bot 窗 Pop/媒体交付行改由它装配
+// （行壳 / 气泡 / 附件区 / footer 归属 / 叠卡展开态监听单点）。依赖方向单向：
+// popArtifacts → messageRow；messageRow **不**回头 import 本文件（防环）。
+import { messageRow } from './chat/messageRow.js';
 // Pop 交付行 footer 星标收藏（pop-favorite-star 批 2026-12-01 作者令「pop 的文件 以及
 // 图片视频 都可以直接收藏 不需要点开 在 footer 加一个星星的收藏按钮就行」）：星钮构建、
 // 星态与写链单点在 popFavoriteStar.js（叶子模块，零环）——本处只装配。
@@ -1342,19 +1346,26 @@ function attachFileCardContextMenu(card, item) {
 
 /** File card（渲染出口：fm-att-card-unify 批 2026-11-02 起三窗文件附件卡同接本面 ——
  *  名称/大小/footer 信息行与打开交互的**唯一**家，禁第二套文件卡实现。）
- *  **标准组件 API**（fm-att-component-lib 批 2026-11-02）`opts`（可省；省略/无键 =
- *  主会话既有行为**逐字不变**）：
- *   · `opts.onOpen(item)`：整卡点击动作。缺省 = 有 path 即 `openPopArtifact`（无 path
- *     渲染但不动作，#491 主题三口径）；传 `null` = 不挂卡级点击（调用方自管）；
- *     `opts.onClick` = 旧名兼容位（onOpen 在场即优先）；
- *   · `opts.trailing`：卡尾元素（替代默认「在 Canvas 打开」圆键）；`null` = 不挂卡尾；
+ *  **标准组件 API**（fm-att-component-lib 批 2026-11-02）`opts`（可省）：
  *   · `opts.subNote`：footer 信息行的**追加段**（状态语义，如「已过期」）——信息结构
  *     等价适配（fm-att-card-unify 批申报）：`[类型, 大小, 追加段] · join`；
  *   · `opts.extras`：附加行元素数组（**整行折行**挂卡尾之前——上传进度条/状态注记行
  *     等全宽挂件的标准参数位；宿主卡根需自持 `flex-wrap`）；
  *   · `opts.ctxMenu`：Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01，见
  *     [[attachFileCardContextMenu]]）——只由 Pop 交付行装配点传入，其余调用方
- *     （上传 chips / 三窗附件卡）零感知。 */
+ *     （上传 chips / 三窗附件卡）零感知。
+ *
+ *  🔴 消息行统一批（作者令 2026-12-12，R2）：**「打开」是 item 的能力**，不是调用方
+ *  的覆盖位 —— `trailing` / `onOpen` 两个公开覆盖位已从本 API 撤除（门禁
+ *  scripts/check-message-item-unify.mjs M14 断言覆盖数 = 0）。
+ *   · `item.open` = 函数 ⇒ 整卡点击**与**卡尾键都执行它（好友窗 = previewAttachmentOf
+ *     流式开 Canvas，bot 窗 = openPopArtifact；卡不知道区别）；
+ *   · `item.open === false` ⇒ 该件**不可打开**：不挂卡尾键、不挂卡级点击（上传芯片等
+ *     尚无 path 的中间态；禁「可点但点了没反应」的死键）；
+ *   · 缺省（无键）+ 有 path/pointer ⇒ 主会话口径 openPopArtifact（逐字保留）。
+ *   卡尾恒为「在 Canvas 打开」圆键；**下载统一进行 footer**（`.msg-copy.msg-dl`，
+ *   多件走整组键），本卡不再携带下载键。
+ */
 function buildFileCard(item, opts) {
   const card = document.createElement('div');
   card.className = 'file-card';
@@ -1374,22 +1385,24 @@ function buildFileCard(item, opts) {
     : '';
   sub.textContent = [String(icon.label), sizeText, legacyPickupNote, (opts && opts.subNote) || ''].filter(Boolean).join(' · ');
   if (legacyPickupNote) card.dataset.legacyRemotePickup = 'readonly';
-  const trailing = opts && 'trailing' in opts ? opts.trailing : undefined;
-  const click = opts && ('onOpen' in opts ? opts.onOpen : ('onClick' in opts ? opts.onClick : undefined));
   /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。
    *  跨机 Pop 批：远端引用件（item.device/remotePath 在场）把来源身份一并交给
    *  openPopArtifact —— `item.path`（pickup 副本）只是页签身份，打开/重开走
    *  openOptimisticFile 的来源设备取件腿重验授权与新鲜度。 */
   const defaultOpen = () => {
-    const pointer = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
-    if (!item.path && !pointer) return;
-    if (pointer) openPopArtifact(pointer.path, item.name, pointer.device, pointer.path, item.project);
+    const ptr = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
+    if (!item.path && !ptr) return;
+    if (ptr) openPopArtifact(ptr.path, item.name, ptr.device, ptr.path, item.project);
     else openPopArtifact(item.path, item.name, undefined, undefined, item.project);
   };
-  if (typeof click === 'function') card.addEventListener('click', () => click(item));
-  else if (click === undefined) card.addEventListener('click', defaultOpen);
-  let btn = trailing;
-  if (btn === undefined) {
+  // 打开能力 = item 的（R2）；显式 false ⇒ 无能力（禁死键）。
+  const openable = item.open !== false;
+  const openAction = typeof item.open === 'function'
+    ? () => item.open(item)
+    : defaultOpen;
+  if (openable) card.addEventListener('click', () => openAction());
+  let btn = null;
+  if (openable) {
     btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'fwd-btn';
@@ -1400,7 +1413,7 @@ function buildFileCard(item, opts) {
     // opens nothing — never a bogus workspace-open-item with an empty path.
     btn.addEventListener('click', e => {
       e.stopPropagation();
-      if (typeof click === 'function') click(item); else defaultOpen();
+      openAction();
     });
   }
   const iconEl = document.createElement('div');
@@ -1543,18 +1556,43 @@ export function buildUserMediaRow(attachments, opts) {
   const media = items.filter(it => ['image', 'video', 'audio'].includes(it.kind));
   const files = items.filter(it => !['image', 'video', 'audio'].includes(it.kind));
   if (!media.length && !files.length) return null;
-  const row = document.createElement('div');
-  // attach-side-align (2026-10-06 作者截图令): the row carries the SAME
-  // sender-side class as the user bubble row (chat.js renderUserBubble's
-  // 'row user'), so .row.user's positioning owns the side — no second
-  // alignment system.
-  row.className = 'row pop-artifact user user-media';
+  // 行身份（引用/撤回寻址面）：msgId 在装配前生成 ⇒ 交给 messageRow 落 data-msg-id，
+  // 引用菜单在装配后挂到同一行（行壳/对齐/附件区/footer 归属不再本文件拼）。
+  const msgId = nextChatMsgId();
+  /** @type {HTMLElement[]} 卡节点（内容仍由本文件的卡组件产出；容器由 messageRow 给） */
+  const cards = [];
+  if (media.length === 1) cards.push(buildMediaFlat(media[0]));
+  else if (media.length > 1) {
+    // 单张引用入口（2026-11-02 11:00 作者令移入 footer）：叠卡每张各自的描述符
+    // —— 张数 = media 组（拖动/横滑翻页的同一序）；footer 入口按当前 front 取。
+    cards.push(buildMediaStack(media, {
+      quoteDescFor: (it, i) => stackItemQuoteDesc(it, i, media.length),
+    }));
+  }
+  // 逐卡引用图标已回滚（作者令 2026-12-01）：buildFileCard 不再吃 quoteRef，
+  // 文件卡回到「图标+名+信息行+在 Canvas 打开键」原形；行级引用入口 = footer 信息条。
+  files.forEach(f => cards.push(buildFileCard(f)));
+  // footer 信息条（手机端长按退役批 2026-10-31 作者令）：与文本消息底部信息条
+  // 同族 .duration-badge——时间 + 下载（常用操作），触屏触达不再依赖长按；
+  // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
+  // 装配单点 = buildMediaRowFooterBadge（Pop 交付卡 footer 批 2026-11-01 起，
+  // 用户媒体行与 LLM Pop 行同一装配器——零第二套装配）。作为**整组 footer**交给
+  // 行装配器（归属裁定与叠卡展开态监听在 messageRow 单点，禁第二套 expand 判断）。
+  const badge = buildMediaRowFooterBadge(items, ts, items);
+  // 行壳 / 附件区 / 整组 footer 归属 = messageRow 单点（作者令 2026-12-12 批3）。
+  const row = messageRow({
+    variant: 'bot-media',
+    side: 'user',
+    id: msgId,
+    ts: ts || undefined,
+    files: cards,
+    groupFooter: badge,
+  });
   // quote-message 一期（spec §2.1/§2.5）：媒体/文件行可引用（仅引用项，无正文
   // 可复制）。多条 stack 摘要取首项（引用对象 = 行）。
   // 附件批（2026-10-31 作者令「引用要支持你发的文件 图片等」）：描述符随带
   // **全量**附件清单（type/name/path/preview）——引用块据此渲染附件缩略带；
   // 文本行引用时经 msgQuote.siblingMediaAttsOf 按同 msgId 合入（微信整消息语义）。
-  row.dataset.msgId = nextChatMsgId();
   {
     const first = items[0] || {};
     const d = first.kind === 'image' || first.kind === 'video'
@@ -1570,39 +1608,6 @@ export function buildUserMediaRow(attachments, opts) {
       })),
       senderRole: 'user', senderName: t('chat.quoteSenderMe'), ts: ts || Date.now(),
     });
-  }
-  const group = attachmentArea('pop-group');
-  row.appendChild(group);
-  let stackArea = null;
-  if (media.length === 1) group.appendChild(buildMediaFlat(media[0]));
-  else if (media.length > 1) {
-    // 单张引用入口（2026-11-02 11:00 作者令移入 footer）：叠卡每张各自的描述符
-    // —— 张数 = media 组（拖动/横滑翻页的同一序）；footer 入口按当前 front 取。
-    stackArea = buildMediaStack(media, {
-      quoteDescFor: (it, i) => stackItemQuoteDesc(it, i, media.length),
-    });
-    group.appendChild(stackArea);
-  }
-  // 逐卡引用图标已回滚（作者令 2026-12-01）：buildFileCard 不再吃 quoteRef，
-  // 文件卡回到「图标+名+信息行+前进键」原形；行级引用入口 = footer 信息条。
-  files.forEach(f => group.appendChild(buildFileCard(f)));
-  // footer 信息条（手机端长按退役批 2026-10-31 作者令）：与文本消息底部信息条
-  // 同族 .duration-badge——时间 + 下载（常用操作），触屏触达不再依赖长按；
-  // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
-  // 装配单点 = buildMediaRowFooterBadge（Pop 交付卡 footer 批 2026-11-01 起，
-  // 用户媒体行与 LLM Pop 行同一装配器——零第二套装配）。
-  const badge = buildMediaRowFooterBadge(items, ts, items);
-  if (badge) {
-    row.appendChild(badge);
-    // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态 footer 属**整组**在场；
-    // 展开态退场（每卡自己的 footer 承担）。态机唯一 = 叠卡组件派发的
-    // NF_POP_EXPANDED 事件，本处只听不另判（禁第二套 expand 判断）。
-    if (stackArea) {
-      stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
-        const d = /** @type {CustomEvent} */ (e).detail;
-        badge.style.display = d && d.expanded ? 'none' : '';
-      });
-    }
   }
   return row;
 }

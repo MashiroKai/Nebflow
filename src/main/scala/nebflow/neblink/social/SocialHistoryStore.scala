@@ -42,7 +42,7 @@ final case class StoredMessageRecord(
 )
 
 object SocialHistoryStore:
-  val SchemaVersion: Int = 1
+  val SchemaVersion: Int = 2 // 2 = 批5（2026-12-12）加性列 sender_bot（幂等 ALTER 补列）
   val CodeCorrupt: String = "SOCIAL_STORE_CORRUPT"
   val CodeUnavailable: String = "SOCIAL_STORE_UNAVAILABLE"
 
@@ -77,6 +77,7 @@ object SocialHistoryStore:
       |  created_at INTEGER NOT NULL,
       |  origin TEXT,
       |  sender_device_id TEXT,
+      |  sender_bot TEXT,
       |  attachments_json TEXT,
       |  media_path TEXT,
       |  PRIMARY KEY(conversation_id, message_id)
@@ -190,12 +191,24 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     val st = conn.createStatement()
     try
       DdlStatements.foreach(st.execute)
+      // 加性列（批5 2026-12-12）：既有库的 messages 表没有 `sender_bot` —— CREATE TABLE
+      // IF NOT EXISTS 不会补列 ⇒ 这里幂等补一次（PRAGMA table_info 先判，缺才 ALTER）。
+      // 旧库补列后既有行的值为 NULL ⇒ 反序列化为 None（= 无身份的普通消息，零迁移）。
+      if !columnExists(st, "messages", "sender_bot") then st.execute("ALTER TABLE messages ADD COLUMN sender_bot TEXT")
     finally st.close()
     val ps = conn.prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)")
     try
       ps.setString(1, SchemaVersion.toString)
       ps.executeUpdate()
     finally ps.close()
+
+  private def columnExists(st: java.sql.Statement, table: String, column: String): Boolean =
+    val rs = st.executeQuery(s"PRAGMA table_info($table)")
+    try
+      var found = false
+      while rs.next() && !found do found = rs.getString("name") == column
+      found
+    finally rs.close()
 
   private def withRead[A](f: Connection => A): IO[Either[SocialStoreError, Option[A]]] =
     IO.blocking {
@@ -334,8 +347,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           val upsertMsgSql =
             """INSERT INTO messages(
               |  conversation_id, message_id, sender_id, kind, body, created_at,
-              |  origin, sender_device_id, attachments_json, media_path
-              |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              |  origin, sender_device_id, sender_bot, attachments_json, media_path
+              |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               |ON CONFLICT(conversation_id, message_id) DO UPDATE SET
               |  sender_id = excluded.sender_id,
               |  kind = excluded.kind,
@@ -343,6 +356,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
               |  created_at = excluded.created_at,
               |  origin = COALESCE(excluded.origin, messages.origin),
               |  sender_device_id = COALESCE(excluded.sender_device_id, messages.sender_device_id),
+              |  sender_bot = COALESCE(excluded.sender_bot, messages.sender_bot),
               |  attachments_json = COALESCE(excluded.attachments_json, messages.attachments_json),
               |  media_path = COALESCE(excluded.media_path, messages.media_path)
               |""".stripMargin
@@ -361,12 +375,15 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
               m.senderDeviceId match
                 case Some(sd) => ps.setString(8, sd)
                 case None => ps.setNull(8, java.sql.Types.VARCHAR)
-              m.attachments.filter(_.nonEmpty) match
-                case Some(atts) => ps.setString(9, atts.asJson.noSpaces)
+              m.senderBot match
+                case Some(sb) => ps.setString(9, encodeSenderBotJson(sb))
                 case None => ps.setNull(9, java.sql.Types.VARCHAR)
-              mediaPathsByMsgId.get(m.id).flatMap(encodeMediaPaths) match
-                case Some(mp) => ps.setString(10, mp)
+              m.attachments.filter(_.nonEmpty) match
+                case Some(atts) => ps.setString(10, atts.asJson.noSpaces)
                 case None => ps.setNull(10, java.sql.Types.VARCHAR)
+              mediaPathsByMsgId.get(m.id).flatMap(encodeMediaPaths) match
+                case Some(mp) => ps.setString(11, mp)
+                case None => ps.setNull(11, java.sql.Types.VARCHAR)
               ps.addBatch()
             }
             ps.executeBatch()
@@ -457,6 +474,20 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
   ): IO[Either[SocialStoreError, List[MessageSummary]]] =
     listMessagesWithMedia(conversationId, after, limit).map(_.map(_.map(_.message)))
 
+  /**
+   * `sender_bot` 列编解码（单点）：列里存 `{"id":..,"name":..}` —— 与 wire codec 的
+   *  `senderBot` 形状同源（`name` 缺席即省键）。损坏/空值 ⇒ None（不抛，历史行零风险）。
+   */
+  private def encodeSenderBotJson(sb: SenderBotIdentity): String =
+    Json.fromFields(List("id" -> sb.id.asJson) ++ sb.name.map(n => "name" -> n.asJson)).noSpaces
+
+  private def decodeSenderBotJson(raw: String): Option[SenderBotIdentity] =
+    io.circe.parser.parse(raw).toOption.flatMap(_.asObject).flatMap { o =>
+      o("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty).map { id =>
+        SenderBotIdentity(id, o("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty))
+      }
+    }
+
   private def readStoredMessageRecord(conversationId: String, rs: java.sql.ResultSet): StoredMessageRecord =
     val atts = Option(rs.getString("attachments_json"))
       .filter(_.trim.nonEmpty)
@@ -469,7 +500,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       createdAt = rs.getLong("created_at"),
       attachments = atts,
       origin = Option(rs.getString("origin")).filter(_.nonEmpty),
-      senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty)
+      senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty),
+      senderBot = Option(rs.getString("sender_bot")).filter(_.trim.nonEmpty).flatMap(decodeSenderBotJson)
     )
     StoredMessageRecord(
       conversationId = conversationId,
@@ -485,7 +517,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     val boundedLimit = math.max(1, math.min(limit, 500))
     withRead { conn =>
       val ps = conn.prepareStatement(
-        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json, media_path
+        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path
           |FROM messages
           |WHERE conversation_id = ? AND message_id > ?
           |ORDER BY message_id ASC
@@ -513,7 +545,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     val boundedLimit = math.max(1, math.min(limit, 500))
     withRead { conn =>
       val ps = conn.prepareStatement(
-        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json, media_path
+        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path
           |FROM messages
           |WHERE conversation_id = ? AND message_id < ?
           |ORDER BY message_id DESC
@@ -591,7 +623,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
             if beforeTarget > 0 then
               queryDesc(
                 conn,
-                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
                   |FROM messages
                   |WHERE conversation_id = ? AND message_id < ?
                   |ORDER BY message_id DESC
@@ -617,7 +649,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
 
           val anchorMsgs = queryDesc(
             conn,
-            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
               |FROM messages
               |WHERE conversation_id = ? AND message_id = ?
               |LIMIT 1
@@ -632,7 +664,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
             if afterTarget > 0 then
               queryDesc(
                 conn,
-                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
                   |FROM messages
                   |WHERE conversation_id = ? AND message_id > ?
                   |ORDER BY message_id ASC
@@ -660,7 +692,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         case (None, Some(beforeId), _) =>
           val raw = queryDesc(
             conn,
-            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
               |FROM messages
               |WHERE conversation_id = ? AND message_id < ?
               |ORDER BY message_id DESC
@@ -684,7 +716,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         case (None, None, Some(afterId)) =>
           val raw = queryDesc(
             conn,
-            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
               |FROM messages
               |WHERE conversation_id = ? AND message_id > ?
               |ORDER BY message_id ASC
@@ -708,7 +740,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         case (None, None, None) =>
           val raw = queryDesc(
             conn,
-            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json
               |FROM messages
               |WHERE conversation_id = ?
               |ORDER BY message_id DESC

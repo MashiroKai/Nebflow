@@ -124,7 +124,14 @@ export const FAMILY = {
     identityProps: ['padding', 'font-size', 'width', 'line-height', 'resize', 'overflow-y',
       'max-height', 'font-family', 'box-sizing', 'color'],
     variantProps: ['color', 'opacity', 'cursor', 'outline', 'box-shadow', 'flex', 'min-width',
-      'background', 'border', 'caret-color'],
+      'background', 'border', 'caret-color',
+      // `padding-right` 为具名登记（2026-12-12 消息行统一批补登记，非放宽）：来源
+      // css/input.css `#input-wrap.has-recovery-typing #input` —— 恢复态要为自己的
+      // 右侧浮钮让出保留带，只经 `has-recovery-typing` 这一具名变体类生效，`#input`
+      // 基座几何（identityProps 的 `padding`）不动。该声明在 `feat/base` 上即存在，
+      // 闸此前一直因此报红（base 树 base 版闸复现同一条），此处只把既有变体登记进
+      // 白名单，不改任何 CSS/行为。
+      'padding-right'],
   },
 };
 

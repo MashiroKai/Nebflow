@@ -1244,6 +1244,21 @@ object AttachmentState:
     case "expired" => Expired
     case other => Unknown(other)
 
+/**
+ * 代发消息的发送者身份（作者令 2026-12-12 批5 · 加性可选 wire 键 `senderBot`）。
+ *
+ * `id` = 发起本次代发的 **bot id**（服务端/客户端两侧同一词表，`bot:` 前缀由展示层归一）；
+ * `name` = **接收方没有该 bot 时**的显示 fallback —— 头像与名字的**真源**是接收方
+ * bot store 的实时解析（前端 createBotIdentityPill 单点），本字段只是兜底。
+ *
+ * 🔴 键**缺席**（`None`）=「发送方未提供身份」⇒ 接收端退化为现有通用「Agent 代发」
+ * 徽章；**不是**「无 bot」。因此编码侧省键、解码侧 `None`，与 `origin` 同一条纪律。
+ */
+case class SenderBotIdentity(
+  id: String,
+  name: Option[String] = None
+)
+
 case class MessageSummary(
   id: Long,
   senderId: String,
@@ -1283,7 +1298,17 @@ case class MessageSummary(
    * 键缺席 / null ⇒ `None`：legacy 直聊/群聊行的出参形态**逐字节不变**，
    * 旧客户端的解码路径零改动（与 `attachments`/`origin` 同一条纪律）。
    */
-  senderDeviceId: Option[String] = None
+  senderDeviceId: Option[String] = None,
+  /**
+   * 批5（作者令 2026-12-12）加性可选键：代发消息的 bot 身份。
+   *
+   * 两条纪律与 `origin` / `senderDeviceId` **逐条同款**（手写 codec 两侧必须成对给）：
+   *  ① 解码：键缺席 / null ⇒ `None`（不折叠成 `Some(SenderBotIdentity(""))`）；
+   *  ② 编码：`None` ⇒ **省键** ⇒ 非代发消息的出参形态与旧形态逐字节一致。
+   *
+   * 键序追加在末位：既有 5/6/7/8 参位置实参调用零改动。
+   */
+  senderBot: Option[SenderBotIdentity] = None
 )
 
 case class ConversationSummary(
@@ -1508,6 +1533,20 @@ object FriendCodecs:
             Some(items.toList.map(_.as[AttachmentSummary].getOrElse(unreadableAttachment(""))))
           case None => Some(List(unreadableAttachment(v.noSpaces)))
 
+  /** `senderBot` 解码助手（键缺席 / 非对象 / 空 id ⇒ None；name 空串 ⇒ None）。 */
+  private def decodeSenderBot(j: Json): Option[SenderBotIdentity] =
+    j.asObject.flatMap { o =>
+      val id = o("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+      id.map { v =>
+        val name = o("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+        SenderBotIdentity(v, name)
+      }
+    }
+
+  /** `senderBot` 编码助手（对称于 decodeSenderBot：name 缺席 ⇒ 省该键）。 */
+  private def encodeSenderBot(b: SenderBotIdentity): Json =
+    Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
+
   given Decoder[MessageSummary] = Decoder.instance { c =>
     for
       id <- c.get[Long]("id")
@@ -1521,7 +1560,10 @@ object FriendCodecs:
       // MVP-2（契约 §8.3）：设备消息的发送设备 id —— 与 `origin` 同款「键缺席 /
       // null ⇒ None」，直聊/群聊行永不带该键 ⇒ 解码结果与旧形态一致。
       senderDeviceId <- c.get[Option[String]]("senderDeviceId")
-    yield MessageSummary(id, senderId, kind, body, createdAt, attachmentsOf(c), origin, senderDeviceId)
+      // 批5：`senderBot: { id, name? }` —— 键缺席 / null ⇒ None；`id` 空串按缺席处理
+      // （空身份不构成「有身份的代发」）。name 缺席 ⇒ None（前端退化为 bot id 显示）。
+      senderBot <- c.get[Option[Json]]("senderBot").map(_.flatMap(decodeSenderBot))
+    yield MessageSummary(id, senderId, kind, body, createdAt, attachmentsOf(c), origin, senderDeviceId, senderBot)
   }
 
   /**
@@ -1669,6 +1711,8 @@ object FriendCodecs:
         // `None` ⇒ **省键**（不是 `null`）⇒ legacy 直聊/群聊消息的出参形态与
         // 旧形态**逐字节一致**（与 `origin` / `attachments` 同一条纪律）。
         ++ m.senderDeviceId.map(d => "senderDeviceId" -> d.asJson)
+        // 批5：`senderBot` 为 Some ⇒ 随消息一起出（`{id, name?}`）；None ⇒ **省键**。
+        ++ m.senderBot.map(b => "senderBot" -> encodeSenderBot(b))
     )
   }
 

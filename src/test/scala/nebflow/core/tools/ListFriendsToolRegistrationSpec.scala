@@ -112,7 +112,9 @@ class ListFriendsToolRegistrationSpec extends CatsEffectSuite:
         clientMsgId: Option[String],
         // quotejump 批：出站白名单新增末位键（引用坐标）。本 StubClient 只做**遮蔽记账**
         // （被触碰即写 `unexpected:sendFriendMessage`）⇒ 仅同步签名，零行为改动。
-        replyToMessageId: Option[Long]
+        replyToMessageId: Option[Long],
+        // 批5（2026-12-12）代发 bot 身份键：同样只同步签名，零行为改动。
+        senderBot: Option[SenderBotIdentity]
       ): IO[Either[String, Json]] = unexpected("sendFriendMessage")
 
   end StubClient

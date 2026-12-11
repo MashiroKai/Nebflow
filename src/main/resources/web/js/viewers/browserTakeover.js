@@ -35,7 +35,7 @@ export function renderTakeoverCards(root) {
       fragment.append(document.createTextNode(text.slice(last, match.index)));
       const matchId = match[1];
       const open = () => requestBrowserTakeover(matchId);
-      const card = buildFileCard({ name: '浏览器接管', ext: 'html' }, { subNote: '打开浏览器接管', onOpen: open });
+      const card = buildFileCard({ name: '浏览器接管', ext: 'html', open }, { subNote: '打开浏览器接管' });
       card.classList.add('takeover-card');
       const icon = card.querySelector('.fc-icon');
       icon.classList.remove('html');

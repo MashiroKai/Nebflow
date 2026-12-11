@@ -43,7 +43,8 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
           origin: Option[String] = None,
           attachmentIds: List[String] = Nil,
           clientMsgId: Option[String] = None,
-          replyToMessageId: Option[Long] = None
+          replyToMessageId: Option[Long] = None,
+          senderBot: Option[SenderBotIdentity] = None
         ): IO[Either[String, (Int, String)]] =
           IO.pure(
             Right(
@@ -291,7 +292,8 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
             origin: Option[String] = None,
             attachmentIds: List[String] = Nil,
             clientMsgId: Option[String] = None,
-            replyToMessageId: Option[Long] = None
+            replyToMessageId: Option[Long] = None,
+            senderBot: Option[SenderBotIdentity] = None
           ): IO[Either[String, (Int, String)]] =
             val mid = msgSeq.incrementAndGet()
             rttDelay.as(

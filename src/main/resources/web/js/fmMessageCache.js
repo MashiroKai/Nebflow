@@ -93,6 +93,13 @@ function slim(m) {
   const out = { id: m.id, senderId: m.senderId, kind: m.kind, body: m.body || '', createdAt: m.createdAt };
   if (m.origin !== undefined) out.origin = m.origin;
   if (m.agentSent !== undefined) out.agentSent = m.agentSent;
+  // 代发身份（作者令 2026-12-12 批5 加性 wire 键 `senderBot`）：与 `origin` 同族 —
+  // 键缺席 ⇒ 不落键（老服务端/普通消息的缓存条形态逐字节不变）。**必须保留**：
+  // 关窗重开走缓存首帧时，行首 @bot 身份牌靠它渲染；漏掉即「刷新后身份牌消失」。
+  const sb = m.senderBot;
+  if (sb && typeof sb === 'object' && String(sb.id || '').trim()) {
+    out.senderBot = { id: String(sb.id).trim(), ...(String(sb.name || '').trim() ? { name: String(sb.name).trim() } : {}) };
+  }
   // 空附件数组 / 键缺席 ⇒ **不落该键**（与 `messages.js frameMessage` 的
   // 「键缺席 = 无附件」同形，避免给缓存条目引入一个恒在场的空数组）。
   const atts = slimAttachments(m.attachments);
