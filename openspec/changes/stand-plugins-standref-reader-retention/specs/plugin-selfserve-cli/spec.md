@@ -10,13 +10,13 @@ GIVEN a data root without the engine-written protocol marker WHEN the CLI instal
 #### Scenario: [PLUGIN-SELFSERVE-SCN-013] Replacement flips the pointer and keeps both trees
 GIVEN the marker present and a pointer-installed plugin WHEN the CLI installs a new version THEN the sidecar names the new version leaf, both version trees remain on disk, `list` reports the new version with `standref: true`, and the audit records the pointer mode.
 
-#### Scenario: [PLUGIN-SELFSERVE-SCN-014] Migration keeps the real directory in place; occupation cannot refuse a pointer swap
+#### Scenario: [PLUGIN-SELFSERVE-SCN-014] Occupation cannot refuse a pointer swap
 GIVEN the marker present, a legacy real directory installed, and an external process holding the directory as its working directory WHEN the CLI installs a new version THEN the command succeeds, the sidecar names the new version leaf, the real directory stays in place with its original bytes (never renamed — no `.shadowed-*` name is produced), the ledger records its retirement, and `list` reports only the new version.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-015] Rollback flips back; failure is explicit
 GIVEN a pointer-managed plugin with at least two version trees WHEN the CLI rolls back THEN the sidecar names the previous version leaf and `list` reports it; GIVEN every non-current candidate is invalid or no candidate exists WHEN the CLI rolls back THEN the command exits nonzero, names the skipped candidates and the missing source, and the sidecar still names the current leaf.
 
-#### Scenario: [PLUGIN-SELFSERVE-SCN-016] Retirement-only switch keeps old paths readable
+#### Scenario: [PLUGIN-SELFSERVE-SCN-016] GC demotes beyond keep, never deletes
 GIVEN a reader has resolved the pointer target to an old version-tree path WHEN the CLI performs any number of switch rounds — including installs beyond the keep window with retirement ledger clocks aged past any grace period, and a rollback round THEN every round appends only retire events to the ledger, no tree is renamed or deleted (no `.trash-` name appears, the number of version trees only grows), and the reader completes its open-and-read of the originally resolved path byte-for-byte; GIVEN the migrated real directory WHEN any switch runs THEN it stays in place with its retirement recorded.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-017] Concurrent flips are atomic for readers

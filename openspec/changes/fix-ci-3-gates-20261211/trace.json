@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "change": "fix-ci-3-gates-20261211",
+  "mappings": [
+    {
+      "requirement": "PLUGIN-REGISTRY-REQ-001",
+      "scenario": "PLUGIN-REGISTRY-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/plugin/PluginRegistry.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/plugin/PluginStandrefSpec.scala",
+          "name": "standref 指针解析"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/plugin/PluginStandrefSpec.scala",
+          "name": "指针在场 = 同名真目录整体影没"
+        }
+      ]
+    },
+    {
+      "requirement": "PLUGIN-REGISTRY-REQ-001",
+      "scenario": "PLUGIN-REGISTRY-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/plugin/PluginRegistry.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/plugin/PluginStandrefSpec.scala",
+          "name": "悬空指针 = 显式拒载点名"
+        }
+      ]
+    },
+    {
+      "requirement": "PLUGIN-REGISTRY-REQ-001",
+      "scenario": "PLUGIN-REGISTRY-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/plugin/PluginRegistry.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/plugin/PluginStandrefSpec.scala",
+          "name": "指针翻转即重扫"
+        }
+      ]
+    },
+    {
+      "requirement": "PLUGIN-REGISTRY-REQ-001",
+      "scenario": "PLUGIN-REGISTRY-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/plugin/PluginRegistry.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/plugin/PluginStandrefSpec.scala",
+          "name": "协议标记：首次扫描补写、缺则重写"
+        }
+      ]
+    }
+  ]
+}
