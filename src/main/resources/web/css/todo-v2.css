@@ -694,7 +694,7 @@ body.mobile-layer .v2-auto-shell.is-mobile:not(:has(.v2-seg-wrap)) .v2-auto-scro
 }
 
 body.mobile-layer .v2-scroll {
-  padding-bottom: calc(var(--mobile-scroll-end) + 24px);
+  padding-bottom: var(--mobile-scroll-end);
 }
 
 .v2-sec-label {

@@ -31,7 +31,7 @@
 /* ---------- Sidebar Panel — inner column inside #sidebar ---------- */
 #sidebar-panel {
   z-index: 1;
-  width: 220px;
+  width: 208px;
   color: var(--color-frame-text);
   display: flex;
   flex-direction: column;
@@ -55,7 +55,7 @@
   flex-shrink: 0;
 }
 .panel-header {
-  padding: var(--ds-space-3) var(--ds-space-4);
+  padding: var(--ds-space-3) var(--ds-space-3);
   display: flex;
   justify-content: space-between;
   align-items: center;

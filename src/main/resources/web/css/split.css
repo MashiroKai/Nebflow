@@ -3591,7 +3591,7 @@ body.mobile-layer .canvas-video-viewer {
   --cvv-btn: var(--ds-hit-tap-lg);
   --cvv-icon: 20px;
   padding-top: var(--mchrome-clear, 72px);
-  padding-bottom: calc(max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px)) + var(--ds-space-3));
+  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   padding-left: var(--ds-space-3);
   padding-right: var(--ds-space-3);
 }
@@ -4135,7 +4135,7 @@ html.ui-init #canvas-panel {
 /* Sidebar — default fixed width; JS overrides via inline flex on drag.
    #sidebar-panel previously had a fixed 220px width; now it fills #sidebar. */
 #sidebar {
-  flex: 0 0 236px;
+  flex: 0 0 208px;
   min-width: 0;
 }
 #sidebar-panel { width: 100%; }

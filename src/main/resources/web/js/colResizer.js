@@ -32,13 +32,13 @@ const ORDER = ['sidebar', 'main', 'canvas'];
 
 // Minimum widths — prevent columns from collapsing too far.
 const MIN_WIDTHS = {
-  sidebar: 180,
+  sidebar: 164,
   main: 320,
   canvas: 320,
 };
 
 // Default sidebar width (no persisted value).
-const DEFAULT_SIDEBAR = 236;
+const DEFAULT_SIDEBAR = 208;
 
 // Map data-* column names → element selectors.
 const COL_EL = {
