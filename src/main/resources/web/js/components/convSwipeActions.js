@@ -67,6 +67,16 @@ export function clearManualUnread(itemKey) {
   }
 }
 
+export function replaceManualUnreadLocal(conversationIds = []) {
+  const next = {};
+  const ts = Date.now();
+  for (const cid of conversationIds) {
+    if (!cid) continue;
+    next[convItemKey('conv', cid)] = ts;
+  }
+  writeScopedMap(LS_MANUAL_UNREAD, next);
+}
+
 // ── Hidden conversations ("不显示") ───────────────────────────────────
 
 export function isConvHidden(itemKey, lastMessageTs = 0) {

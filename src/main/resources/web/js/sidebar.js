@@ -4,7 +4,7 @@ import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand, getHomeUrl, HOME_URL } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
-import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused } from './botUnread.js';
+import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
@@ -223,9 +223,11 @@ export function switchToSession(sessionId) {
 
   // Same-session: just clear unread and scroll to bottom
   if (sessionId === state.activeSessionId) {
+    const hadMarked = state.markedUnreadSessions.has(sessionId);
     state.unreadSessions.delete(sessionId);
     state.markedUnreadSessions.delete(sessionId);
-    clearBotUnread(sessionId);
+    const clearedBot = clearBotUnread(sessionId);
+    if (hadMarked && !clearedBot) void persistSessionUnread(sessionId, false);
     persistUnread();
     persistMarkedUnread();
     updateSessionStatus(sessionId);
@@ -260,9 +262,11 @@ export function switchToSession(sessionId) {
 
   // Clear unread for the newly active session
   captureMainUnreadOnOpen(sessionId, getBotSessionUnreadCount(sessionId));
+  const hadMarked = state.markedUnreadSessions.has(sessionId);
   state.unreadSessions.delete(sessionId);
   state.markedUnreadSessions.delete(sessionId);
-  clearBotUnread(sessionId);
+  const clearedBot = clearBotUnread(sessionId);
+  if (hadMarked && !clearedBot) void persistSessionUnread(sessionId, false);
   persistUnread();
   persistMarkedUnread();
   updateSessionStatus(sessionId);
@@ -2510,6 +2514,7 @@ function showSessionCtxMenu(x, y, sessionId) {
     persistUnread();
     persistMarkedUnread();
     updateSessionStatus(sessionId);
+    void persistSessionUnread(sessionId, true);
     dismissCtxMenu();
   });
   menu.querySelector('[data-action="toggle-pin"]').addEventListener('click', () => {

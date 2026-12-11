@@ -1669,11 +1669,26 @@ class SessionStore(
           saveIndex
       }
 
+  def setSessionUnread(id: String, unread: Boolean): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        var matched: Option[SessionMeta] = None
+        val updated = sessions.map { s =>
+          if s.id == id then
+            val next = s.copy(hasUnread = unread)
+            matched = Some(next)
+            next
+          else s
+        }
+        ((activeId, updated, folders), matched)
+      }
+      .flatTap {
+        case Some(_) => saveIndex
+        case None => IO.unit
+      }
+
   def markUnread(id: String): IO[Unit] =
-    indexRef.update { case (activeId, sessions, folders) =>
-      val updated = sessions.map(s => if s.id == id then s.copy(hasUnread = true) else s)
-      (activeId, updated, folders)
-    } *> saveIndex
+    setSessionUnread(id, unread = true).void
 
   def renameSession(id: String, newName: String): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
