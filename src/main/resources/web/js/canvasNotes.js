@@ -674,16 +674,6 @@ function updateFabBadge(count) {
   fabBadgeEl.hidden = !count;
 }
 
-function unmountFab() {
-  if (fabHandle) {
-    try { fabHandle.destroy(); } catch { /* noop */ }
-    fabHandle = null;
-  }
-  fabHostEl = null;
-  fabBadgeEl = null;
-  if (popoverEl) popoverEl.hidden = true;
-}
-
 function ensureFabMounted() {
   if (!notesFabBtn) {
     const btn = document.createElement('button');
