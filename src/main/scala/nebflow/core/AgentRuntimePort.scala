@@ -80,8 +80,12 @@ trait AgentRuntimePort extends AgentRegistryPort:
   /** 镜像 `SharedResources.contextWindow`。 */
   def contextWindow: Int
 
-  /** 镜像 `SharedResources.effectiveSafetyMode`(唯一入口,permshield S1)。 */
+  /** 镜像 `SharedResources.effectiveSafetyMode`(全局默认入口). */
   def effectiveSafetyMode: IO[SafetyMode]
+
+  /** Per-session effective safety mode: Session override -> Bot default -> Delegate parent/owner -> Global default. */
+  def effectiveSafetyModeFor(sessionId: Option[String]): IO[SafetyMode] =
+    effectiveSafetyMode
 
   /** 镜像 `SharedResources.subAgentTaskStore`(窄化为下方 SubAgentTaskStorePort)。 */
   def subAgentTaskStore: SubAgentTaskStorePort

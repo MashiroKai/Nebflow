@@ -135,7 +135,7 @@ end PermissionUpgrade
 // ============================================================
 object GlobalSafety:
 
-  /** Read `safety.defaultMode` from nebflow.json; AutoAll 当未配置（见上）。 */
+  /** Read `safety.defaultMode` from nebflow.json; ConfirmEdits when unconfigured (safe default). */
   def defaultMode: IO[SafetyMode] =
     IO.blocking {
       val configPath = PathUtil.configJsonReadPath(PathUtil.dataRoot)
@@ -146,7 +146,7 @@ object GlobalSafety:
           .toOption
           .flatMap(_.hcursor.downField("safety").downField("defaultMode").as[String].toOption)
     }.handleErrorWith(_ => IO.pure(None))
-      .map(_.fold(SafetyMode.AutoAll)(SafetyMode.fromString))
+      .map(_.fold(SafetyMode.ConfirmEdits)(SafetyMode.fromString))
 
 end GlobalSafety
 

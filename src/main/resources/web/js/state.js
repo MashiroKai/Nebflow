@@ -402,6 +402,9 @@ const state = {
   botModelDefaults: {},
   sessionThinkingSelections: {},
   defaultModelRef: '',
+  sessionSafetyOverrides: {},
+  botSafetyDefaults: {},
+  defaultSafetyMode: 'confirm-edits',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 

@@ -582,11 +582,27 @@ class WebSocketRoutes(
    */
   private def applyPermissionUpgrade(sessionId: String, mode: nebflow.core.SafetyMode): IO[Unit] =
     val modeStr = nebflow.core.SafetyMode.toString(mode)
+    val persistAsk =
+      if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+        nebflow.core.ask.AskGatewayServices.instance
+          .map(_.registry.updateSessionSafetyMode(sessionId, Some(mode)))
+          .getOrElse(IO.unit)
+      else IO.unit
     for
-      _ <- ConfigService.setSafetyDefaultMode(modeStr)
-      _ <- wsHub.broadcast(io.circe.Json.obj("type" -> "configUpdated".asJson, "success" -> true.asJson))
+      _ <- sessionStore.updateSessionSafetyMode(sessionId, Some(mode))
+      _ <- persistAsk
+      _ <- sharedResources.sessionSafetyOverrides.update(_ + (sessionId -> mode))
+      _ <- wsHub.broadcast(
+        io.circe.Json.obj(
+          "type" -> "sessionSafetyModeSet".asJson,
+          "sessionId" -> sessionId.asJson,
+          "safetyMode" -> modeStr.asJson,
+          "safetyModeOverride" -> modeStr.asJson,
+          "source" -> "override".asJson
+        )
+      )
       _ <- logger.info(
-        s"Permission upgrade (session $sessionId): global safety mode → $modeStr (persisted to safety.defaultMode; applies to every session)"
+        s"Permission upgrade (session $sessionId): session safety mode → $modeStr (persisted per-session)"
       )
     yield ()
 

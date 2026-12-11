@@ -330,7 +330,8 @@ final case class AskBinding(
   device: Option[String] = None,
   terminal: Option[AskTerminalRecord] = None,
   modelRef: Option[String] = None,
-  thinking: Option[nebflow.shared.ThinkingConfig] = None
+  thinking: Option[nebflow.shared.ThinkingConfig] = None,
+  safetyMode: Option[String] = None
 ):
 
   def displayKey: String = AskSessions.displayKey(file)
@@ -505,7 +506,16 @@ final class AskSessionRegistry(dataRoot: os.Path):
                         .as[Option[nebflow.shared.ThinkingConfig]]
                         .toOption
                         .flatten
-                    yield AskBinding(id, path, n, c, m, k, device, terminal, modelRef, thinking)
+                      safetyMode = item.hcursor
+                        .downField("safetyMode")
+                        .as[Option[String]]
+                        .toOption
+                        .flatten
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
+                        .flatMap(nebflow.core.SafetyMode.fromWire)
+                        .map(nebflow.core.SafetyMode.toString)
+                    yield AskBinding(id, path, n, c, m, k, device, terminal, modelRef, thinking, safetyMode)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -541,9 +551,12 @@ final class AskSessionRegistry(dataRoot: os.Path):
             val withThinking = b.thinking match
               case Some(tc) => withModel.deepMerge(Json.obj("thinking" -> tc.asJson))
               case None => withModel
+            val withSafety = b.safetyMode match
+              case Some(sm) => withThinking.deepMerge(Json.obj("safetyMode" -> sm.asJson))
+              case None => withThinking
             b.terminal match
               case Some(t) =>
-                withThinking.deepMerge(
+                withSafety.deepMerge(
                   Json.obj(
                     "terminal" -> Json.obj(
                       "status" -> t.status.wire.asJson,
@@ -553,7 +566,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
                     )
                   )
                 )
-              case None => withThinking
+              case None => withSafety
           }
           .asJson
       )
@@ -755,5 +768,25 @@ final class AskSessionRegistry(dataRoot: os.Path):
           bindingsRef.set(updated)
           persist(updated)
       }
+    }
+
+  def updateSessionSafetyMode(id: String, mode: Option[nebflow.core.SafetyMode]): IO[Unit] =
+    val clean = mode.map(nebflow.core.SafetyMode.toString)
+    IO {
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).foreach { b =>
+        if b.safetyMode != clean then
+          val updated = cur + (b.id -> b.copy(safetyMode = clean))
+          bindingsRef.set(updated)
+          persist(updated)
+      }
+    }
+
+  def getSessionSafetyMode(id: String): IO[Option[nebflow.core.SafetyMode]] =
+    IO {
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).flatMap(_.safetyMode).flatMap(nebflow.core.SafetyMode.fromWire)
     }
 end AskSessionRegistry

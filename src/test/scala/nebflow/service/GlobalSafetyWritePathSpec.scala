@@ -88,15 +88,15 @@ class GlobalSafetyWritePathSpec extends CatsEffectSuite:
     writeConfig("""{"llm": {"providers": {}}}""")
     for
       before <- GlobalSafety.defaultMode
-      _ <- ConfigService.setSafetyDefaultMode("confirm-edits")
+      _ <- ConfigService.setSafetyDefaultMode("auto-edits")
       disk <- IO(onDiskMode)
       after <- GlobalSafety.defaultMode
       hot <- resources.effectiveSafetyMode
     yield
-      assertEquals(before, SafetyMode.AutoAll, "no safety key ⇒ 启动默认顶档")
-      assertEquals(disk, Some("confirm-edits"))
-      assertEquals(after, SafetyMode.ConfirmEdits)
-      assertEquals(hot, SafetyMode.ConfirmEdits, "唯一解析入口与 GlobalSafety 同源")
+      assertEquals(before, SafetyMode.ConfirmEdits, "no safety key ⇒ safe default ConfirmEdits")
+      assertEquals(disk, Some("auto-edits"))
+      assertEquals(after, SafetyMode.AutoEdits)
+      assertEquals(hot, SafetyMode.AutoEdits, "唯一解析入口与 GlobalSafety 同源")
       // 定向写只碰 safety 子树
       val cfg = io.circe.parser.parse(os.read(configPath)).toOption.get
       assert(cfg.hcursor.downField("llm").downField("providers").succeeded, "existing keys must be preserved")

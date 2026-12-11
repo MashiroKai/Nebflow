@@ -760,6 +760,8 @@ object GatewayMain extends IOApp:
               val sessionModelOverrides: Ref[IO, Map[String, ModelCandidate]] = Ref.unsafe(Map.empty)
               val sessionThinkingOverrides: Ref[IO, Map[String, nebflow.shared.ThinkingConfig]] =
                 Ref.unsafe(Map.empty)
+              val sessionSafetyOverrides: Ref[IO, Map[String, nebflow.core.SafetyMode]] =
+                Ref.unsafe(Map.empty)
               // Phase 5 解耦接线:core 工具面(FileRefs)经窄端口 FilePolicyPort 读端点
               // 判据(判据本体仍在 NfFilePolicy,实现不搬)。生产唯一装配点,早于一切
               // 工具执行;未接线的消费方按既有语义 fail-closed。
@@ -883,7 +885,15 @@ object GatewayMain extends IOApp:
                                   registry.getCandidateForRef(ref).map(_.map(cand => sid -> cand))
                                 }
                                 .map(_.flatten.toMap)
+                              val safetyMap =
+                                allMetas.flatMap(m =>
+                                  m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire).map(m.id -> _)
+                                ).toMap ++
+                                  askBindings.flatMap(b =>
+                                    b.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire).map(b.id -> _)
+                                  ).toMap
                               sessionThinkingOverrides.set(thinkingMap) *>
+                                sessionSafetyOverrides.set(safetyMap) *>
                                 modelHydration.flatMap(sessionModelOverrides.set)
                             }
                           } *> McpManager.create.flatMap { mcpManager =>
@@ -1068,6 +1078,7 @@ object GatewayMain extends IOApp:
                                               fileLockManager = fileLockMgr,
                                               sessionModelOverrides = sessionModelOverrides,
                                               sessionThinkingOverrides = sessionThinkingOverrides,
+                                              sessionSafetyOverrides = sessionSafetyOverrides,
                                               providerRegistry = registry,
                                               healthMonitor = healthMonitor,
                                               actorSystem = actorSystem,

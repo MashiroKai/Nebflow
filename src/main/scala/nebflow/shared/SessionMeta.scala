@@ -25,7 +25,7 @@ case class SessionMeta(
   // 新建会话。新模型下新建通路**不再写 meta**（SessionService / REST POST
   // /sessions 去 safetyMode 参数），此默认值只作为构造缺省保留；Decoder 侧的
   // 缺省（`absent ⇒ confirm-edits`）也**不再有权威意义**（历史会话的盘上值照旧）。
-  safetyMode: String = "auto-all",
+  safetyMode: String = "confirm-edits",
   gitBranch: Option[String] = None,
   flowName: Option[String] = None,
   /**
@@ -81,7 +81,9 @@ case class SessionMeta(
   /** Whether the session is archived (server-authoritative persistence in `_index.json`). */
   archived: Option[Boolean] = None,
   /** Epoch ms when the session was archived (`None` when unarchived). */
-  archivedAt: Option[Long] = None
+  archivedAt: Option[Long] = None,
+  /** Per-session safety mode override (`None` = inherit Bot default / global default). */
+  safetyModeOverride: Option[String] = None
 )
 
 object SessionMeta:
@@ -99,10 +101,15 @@ object SessionMeta:
     sessions: List[SessionMeta],
     global: String
   ): Json =
+    withEffectiveSafetyModesFor(sessions, _ => global)
+
+  def withEffectiveSafetyModesFor(
+    sessions: List[SessionMeta],
+    resolveFor: SessionMeta => String
+  ): Json =
     import io.circe.syntax.*
-    val modeJson = global.asJson
     sessions
-      .map(s => s.asJson.deepMerge(Json.obj("safetyMode" -> modeJson)))
+      .map(s => s.asJson.deepMerge(Json.obj("safetyMode" -> resolveFor(s).asJson)))
       .asJson
 
   /**
@@ -198,7 +205,9 @@ object SessionMeta:
         val a = withThinking.deepMerge(Json.obj("archived" -> true.asJson))
         m.archivedAt.fold(a)(ts => a.deepMerge(Json.obj("archivedAt" -> ts.asJson)))
       else withThinking
-    if m.bridges.nonEmpty then withArchived.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withArchived
+    val withSafetyOverride =
+      m.safetyModeOverride.fold(withArchived)(s => withArchived.deepMerge(Json.obj("safetyModeOverride" -> s.asJson)))
+    if m.bridges.nonEmpty then withSafetyOverride.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withSafetyOverride
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -237,6 +246,7 @@ object SessionMeta:
       thinking <- c.downField("thinking").as[Option[ThinkingConfig]]
       archived <- c.downField("archived").as[Option[Boolean]]
       archivedAt <- c.downField("archivedAt").as[Option[Long]]
+      safetyModeOverride <- c.downField("safetyModeOverride").as[Option[String]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -260,7 +270,8 @@ object SessionMeta:
         botId,
         thinking,
         archived.filter(identity),
-        if archived.contains(true) then archivedAt else None
+        if archived.contains(true) then archivedAt else None,
+        safetyModeOverride.map(_.trim).filter(_.nonEmpty)
       )
   }
 

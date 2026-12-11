@@ -6,7 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.agent.BotIdentityResolver
 import nebflow.core.plugin.PluginRegistry
-import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore}
+import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore, SafetyMode}
 import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -168,6 +168,16 @@ private[gateway] object BotRoutes:
         if subagentModelRefField.succeeded then
           Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      val safetyModeField = c.downField("safetyMode")
+      val parsedSafetyMode: Either[String, Option[Option[String]]] =
+        if !safetyModeField.succeeded then Right(None)
+        else
+          safetyModeField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty) match
+            case None => Right(Some(None))
+            case Some(raw) =>
+              SafetyMode.fromWire(raw) match
+                case Some(m) => Right(Some(Some(SafetyMode.toString(m))))
+                case None => Left(s"Invalid safetyMode '$raw' — valid: confirm-edits, auto-edits, auto-all")
       val avatarUrlField = c.downField("avatarUrl")
       val avatarUrl =
         if avatarUrlField.succeeded then
@@ -182,9 +192,10 @@ private[gateway] object BotRoutes:
       val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
         case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
         case None => IO.pure(Right(None))
-      decodedAvatarBytes match
-        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-        case Right(avatarBytesOpt) =>
+      (parsedSafetyMode, decodedAvatarBytes) match
+        case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+        case (Right(safetyMode), Right(avatarBytesOpt)) =>
           validatedPluginsIO.flatMap {
             case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
             case Right(validPlugins) =>
@@ -198,7 +209,8 @@ private[gateway] object BotRoutes:
                   modelRef = modelRef,
                   subagentModelRef = subagentModelRef,
                   avatarUrl = avatarUrl,
-                  projectIds = projectIds
+                  projectIds = projectIds,
+                  safetyMode = safetyMode
                 )
                 .flatMap {
                   case Right(bot) =>
@@ -280,6 +292,13 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val subagentModelRef =
               c.downField("subagentModelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val rawSafetyMode = c.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val parsedSafetyMode: Either[String, Option[String]] = rawSafetyMode match
+              case None => Right(None)
+              case Some(raw) =>
+                SafetyMode.fromWire(raw) match
+                  case Some(m) => Right(Some(SafetyMode.toString(m)))
+                  case None => Left(s"Invalid safetyMode '$raw' — valid: confirm-edits, auto-edits, auto-all")
             val projectIds = parseProjectIds(c).getOrElse(Nil)
             val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val avatarDataUrl =
@@ -287,9 +306,10 @@ private[gateway] object BotRoutes:
             val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
               case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
               case None => Right(None)
-            decodedAvatarBytes match
-              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-              case Right(avatarBytesOpt) =>
+            (parsedSafetyMode, decodedAvatarBytes) match
+              case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+              case (Right(safetyMode), Right(avatarBytesOpt)) =>
                 validateBotPlugins(plugins).flatMap {
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(validPlugins) =>
@@ -302,7 +322,8 @@ private[gateway] object BotRoutes:
                         modelRef = modelRef,
                         subagentModelRef = subagentModelRef,
                         avatarUrl = avatarUrl,
-                        projectIds = projectIds
+                        projectIds = projectIds,
+                        safetyMode = safetyMode
                       )
                       .flatMap {
                         case Right(bot) =>
@@ -415,6 +436,16 @@ private[gateway] object BotRoutes:
                   if subagentModelRefField.succeeded then
                     Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
                   else None
+                val safetyModeField = c.downField("safetyMode")
+                val parsedSafetyMode: Either[String, Option[Option[String]]] =
+                  if !safetyModeField.succeeded then Right(None)
+                  else
+                    safetyModeField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty) match
+                      case None => Right(Some(None))
+                      case Some(raw) =>
+                        SafetyMode.fromWire(raw) match
+                          case Some(m) => Right(Some(Some(SafetyMode.toString(m))))
+                          case None => Left(s"Invalid safetyMode '$raw' — valid: confirm-edits, auto-edits, auto-all")
                 val avatarUrlField = c.downField("avatarUrl")
                 val avatarUrl =
                   if avatarUrlField.succeeded then
@@ -425,56 +456,60 @@ private[gateway] object BotRoutes:
                 val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
                   case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
                   case None => IO.pure(Right(None))
-                validatedPluginsIO.flatMap {
+                parsedSafetyMode match
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  case Right(validPlugins) =>
-                    val saveSoulIo: IO[Either[String, Unit]] = soulOpt match
-                      case None => IO.pure(Right(()))
-                      case Some(content) =>
-                        MemoryStore
-                          .saveBotSoulMemory(botId, content)
-                          .as(Right(()))
-                          .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
-                    saveSoulIo.flatMap {
+                  case Right(safetyMode) =>
+                    validatedPluginsIO.flatMap {
                       case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                      case Right(_) =>
-                        val hasBotUpdate =
-                          name.isDefined || avatar.isDefined || intro.isDefined ||
-                            validPlugins.isDefined || modelRef.isDefined ||
-                            subagentModelRef.isDefined ||
-                            avatarUrl.isDefined || projectIds.isDefined
-                        val updateIo =
-                          if hasBotUpdate then
-                            store.update(
-                              botId,
-                              name = name,
-                              avatar = avatar,
-                              intro = intro,
-                              plugins = validPlugins,
-                              modelRef = modelRef,
-                              subagentModelRef = subagentModelRef,
-                              avatarUrl = avatarUrl,
-                              projectIds = projectIds
-                            )
-                          else IO.pure(Right(existing))
-                        updateIo.flatMap {
-                          case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                          case Right(updatedBot) =>
-                            syncBotRuntimeAfterUpdate(
-                              ctx,
-                              updatedBot,
-                              modelRefUpdated = modelRefField.succeeded,
-                              pluginsUpdated = pluginsOpt.isDefined
-                            ) *>
-                              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                                Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
-                              }
+                      case Right(validPlugins) =>
+                        val saveSoulIo: IO[Either[String, Unit]] = soulOpt match
+                          case None => IO.pure(Right(()))
+                          case Some(content) =>
+                            MemoryStore
+                              .saveBotSoulMemory(botId, content)
+                              .as(Right(()))
+                              .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
+                        saveSoulIo.flatMap {
+                          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                          case Right(_) =>
+                            val hasBotUpdate =
+                              name.isDefined || avatar.isDefined || intro.isDefined ||
+                                validPlugins.isDefined || modelRef.isDefined ||
+                                subagentModelRef.isDefined || safetyMode.isDefined ||
+                                avatarUrl.isDefined || projectIds.isDefined
+                            val updateIo =
+                              if hasBotUpdate then
+                                store.update(
+                                  botId,
+                                  name = name,
+                                  avatar = avatar,
+                                  intro = intro,
+                                  plugins = validPlugins,
+                                  modelRef = modelRef,
+                                  subagentModelRef = subagentModelRef,
+                                  avatarUrl = avatarUrl,
+                                  projectIds = projectIds,
+                                  safetyMode = safetyMode
+                                )
+                              else IO.pure(Right(existing))
+                            updateIo.flatMap {
+                              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                              case Right(updatedBot) =>
+                                syncBotRuntimeAfterUpdate(
+                                  ctx,
+                                  updatedBot,
+                                  modelRefUpdated = modelRefField.succeeded,
+                                  pluginsUpdated = pluginsOpt.isDefined
+                                ) *>
+                                  IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
+                                    Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
+                                  }
+                            }
                         }
                     }
                 }
               }
           }
-        }
 
       case req @ GET -> Root / "bots" / botId / "soul" =>
         withAuth(req) {

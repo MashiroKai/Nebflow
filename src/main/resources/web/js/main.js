@@ -2422,10 +2422,13 @@ onMessage('sessionList', (msg, view) => {
   // The old `state.bypassSessions` derivation (and the silent auto-approve it
   // fed) is gone — see chat.js `renderPermissionPrompt`.
   state.safetyModes = {};
+  state.sessionSafetyOverrides ||= {};
   state.sessionModelSelections ||= {};
   state.sessionThinkingSelections ||= {};
   allSessions.forEach(s => {
     if (s.safetyMode) state.safetyModes[s.id] = s.safetyMode;
+    if (s.safetyModeOverride) state.sessionSafetyOverrides[s.id] = s.safetyModeOverride;
+    else delete state.sessionSafetyOverrides[s.id];
     state.sessionModelSelections[s.id] = typeof s.modelRef === 'string' ? s.modelRef.trim() : '';
     if (s.thinking && typeof s.thinking === 'object') {
       state.sessionThinkingSelections[s.id] = s.thinking;
@@ -3730,7 +3733,12 @@ onMessage('agentSessionList', (msg, view) => {
 
   // Safety mode mirror (global, permshield S1/F1) — no bypassSessions anymore.
   state.safetyModes = {};
-  sessions.forEach(s => { if (s.safetyMode) state.safetyModes[s.id] = s.safetyMode; });
+  state.sessionSafetyOverrides ||= {};
+  sessions.forEach(s => {
+    if (s.safetyMode) state.safetyModes[s.id] = s.safetyMode;
+    if (s.safetyModeOverride) state.sessionSafetyOverrides[s.id] = s.safetyModeOverride;
+    else delete state.sessionSafetyOverrides[s.id];
+  });
 
   // Render sidebar — active highlight shows the current active session
   renderSessionSidebar(sessions, state.activeSessionId);
@@ -3913,6 +3921,9 @@ onMessage('modelOptions', (msg, view) => {
     state.serverThinking = msg.defaultThinking;
     state.thinkingMode = msg.defaultThinking;
   }
+  if (typeof msg.defaultSafetyMode === 'string' && msg.defaultSafetyMode) {
+    state.defaultSafetyMode = msg.defaultSafetyMode;
+  }
   if (msg.sessionId) {
     state.sessionModelSelections ||= {};
     if (msg.sessionOverride !== undefined) {
@@ -3931,6 +3942,22 @@ onMessage('modelOptions', (msg, view) => {
       } else {
         delete state.sessionThinkingSelections[msg.sessionId];
       }
+    }
+    if (msg.safetyMode !== undefined) {
+      state.safetyModes ||= {};
+      state.safetyModes[msg.sessionId] = msg.safetyMode || state.defaultSafetyMode || 'confirm-edits';
+    }
+    if (msg.safetyModeOverride !== undefined) {
+      state.sessionSafetyOverrides ||= {};
+      if (msg.safetyModeOverride) {
+        state.sessionSafetyOverrides[msg.sessionId] = msg.safetyModeOverride;
+      } else {
+        delete state.sessionSafetyOverrides[msg.sessionId];
+      }
+    }
+    if (msg.botSafetyDefault !== undefined) {
+      state.botSafetyDefaults ||= {};
+      state.botSafetyDefaults[msg.sessionId] = msg.botSafetyDefault || '';
     }
   }
 });
@@ -3962,6 +3989,20 @@ onMessage('sessionThinkingSet', (msg, view) => {
     } else {
       delete state.sessionThinkingSelections[msg.sessionId];
     }
+  }
+});
+
+onMessage('sessionSafetyModeSet', (msg) => {
+  if (!msg.sessionId) return;
+  state.safetyModes ||= {};
+  state.sessionSafetyOverrides ||= {};
+  if (msg.safetyModeOverride) {
+    state.sessionSafetyOverrides[msg.sessionId] = msg.safetyModeOverride;
+  } else {
+    delete state.sessionSafetyOverrides[msg.sessionId];
+  }
+  if (msg.safetyMode) {
+    state.safetyModes[msg.sessionId] = msg.safetyMode;
   }
 });
 
@@ -5884,8 +5925,8 @@ onMessage('sessionRenamed', (msg) => {
    *  actually enforcing. */
   function currentMode(view) {
     const v = view || activeView;
-    const m = (v && v.sessionId && state.safetyModes[v.sessionId]) || state.parsedConfig?.safety?.defaultMode;
-    return SAFETY_MODES.includes(m) ? m : 'auto-all';
+    const m = (v && v.sessionId && state.safetyModes[v.sessionId]) || state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode;
+    return SAFETY_MODES.includes(m) ? m : 'confirm-edits';
   }
 
   state.updateSafetyToggle = function(view) {
@@ -5901,23 +5942,19 @@ onMessage('sessionRenamed', (msg) => {
     document.querySelectorAll('#bypass-menu button').forEach(b => {
       b.classList.toggle('active', (/** @type {HTMLElement} */ (b)).dataset.mode === mode);
     });
+    window.__composerCapsules?.refresh?.();
   };
 
   state.updateBypassToggle = state.updateSafetyToggle;
 
-  /**
-   * Apply the **global** mode to the local mirror and refresh the shield
-   * (single exit point for F-1). Both arrival paths must go through here:
-   *   ① the shield's own write (click handler below);
-   *   ② **another writer changed the global** — `configData` snapshot arrival
-   *      (REST PUT / another window / permission-card escalation) and
-   *      `sessionList` / `agentSessionList` frame arrival.
-   * The mode is application-level ⇒ every session in the mirror gets the same
-   * value, so the shield reads identically under any active session.
-   */
   state.applyGlobalSafetyMode = function(mode, view) {
     if (!SAFETY_MODES.includes(mode)) return false;
-    Object.keys(state.safetyModes).forEach(id => { state.safetyModes[id] = mode; });
+    state.defaultSafetyMode = mode;
+    Object.keys(state.safetyModes).forEach(id => {
+      if (!state.sessionSafetyOverrides?.[id] && !state.botSafetyDefaults?.[id]) {
+        state.safetyModes[id] = mode;
+      }
+    });
     state.updateSafetyToggle(view);
     return true;
   };
