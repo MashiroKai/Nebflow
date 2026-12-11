@@ -813,7 +813,7 @@ private[agent] object AgentProcessing:
           val queued = nextState.execution.pendingUserInputs
           val users = queued.collect { case input: UserInput => input }
           // A merged LLM request cannot attribute a tool call to an individual input.
-          val turnZone = nebflow.core.scheduler.TodoDue.mergedDeviceZone(
+          val turnZone = nebflow.core.eventtask.DeviceZone.mergedDeviceZone(
             immediate.map(_.deviceZone) ++ users.map(_.deviceZone)
           )
           val cleanState = nextState.copy(execution =
@@ -1163,7 +1163,7 @@ private[agent] object AgentProcessing:
                   else state.execution.deviceZoneFallbackAllowed,
                 deviceZone =
                   if immInputs.nonEmpty || mailInputs.nonEmpty || humanFrameInputs.nonEmpty then
-                    nebflow.core.scheduler.TodoDue.mergedDeviceZone(
+                    nebflow.core.eventtask.DeviceZone.mergedDeviceZone(
                       List(state.execution.deviceZone) ++ immInputs.map(_.deviceZone) ++
                         mailInputs.map(_ => None) ++ humanFrameInputs.map(_.deviceZone)
                     )

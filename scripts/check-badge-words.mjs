@@ -68,7 +68,6 @@ const PRODUCERS = [
 ];
 /** 只允许消费单源的徽标槽宿主文件（各自至少要有一处 badgeWord/badgeFaceOfKind 调用）。 */
 const SLOT_HOSTS = [
-  join(JS_DIR, 'taskList.js'),
   join(JS_DIR, 'main.js'),
   join(JS_DIR, 'main', 'bgAgents.js'),
 ];

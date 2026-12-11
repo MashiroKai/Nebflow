@@ -141,7 +141,8 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
         val nextAt = t.nextTriggerAt.filter(_ > now).orElse {
           t.triggerSpec match
             case EventTriggerSpec.Heartbeat(intervalMs, _, _) => Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Conditional(_, _, intervalMs, _, _, _, _) => Some(now + math.max(1000L, intervalMs))
+            case EventTriggerSpec.Conditional(_, _, intervalMs, _, _, _, _, _) =>
+              Some(now + math.max(1000L, intervalMs))
             case EventTriggerSpec.Scheduled(at, _, _) => Some(math.max(at, now))
         }
         t.copy(

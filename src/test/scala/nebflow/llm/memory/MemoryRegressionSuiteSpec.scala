@@ -11,7 +11,7 @@ import nebflow.core.memory.StructuredMemoryStore.*
 import nebflow.core.memory.VisibleMessageFilter.MessageEnvelope
 import nebflow.core.project.TaskEntry
 import nebflow.core.project.TaskLedgerStore.Status
-import nebflow.core.scheduler.TaskLedgerDueReminder
+import nebflow.core.eventtask.TaskLedgerDueReminder
 import nebflow.core.tools.{MemoryCommitTool, MemoryDirectWriteGuard, StructuredMemorySearchTool}
 import nebflow.llm.memory.SmallLlmMemoryExtractor.SmallLlmTurnResult
 import nebflow.shared.{Message, MessageRole, ToolCall}

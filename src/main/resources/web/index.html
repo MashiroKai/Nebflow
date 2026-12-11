@@ -66,11 +66,8 @@
   <link rel="stylesheet" href="css/modal.css">
   <link rel="stylesheet" href="css/input.css">
   <link rel="stylesheet" href="css/taskList.css">
-  <!-- todo-face.css 必须紧随 taskList.css（同选择器 #task-list.has-tasks 收口，后者赢）-->
-  <link rel="stylesheet" href="css/todo-face.css">
   <link rel="stylesheet" href="css/scrollUnderGlass.css">
   <link rel="stylesheet" href="css/reminder.css">
-  <link rel="stylesheet" href="css/todo-page.css">
   <!-- schedule-todo-unify 批 2026-11-06：定时任务页 ⇄ 待办页共用的**单一面语言**
        （条目行 name/description 结构、液态形变展开详情、表单两段 + 确认按钮右对齐）。
        必须排在 reminder.css / todo-page.css / todo-face.css 之后（覆写两页各自的族内规则）。 -->
@@ -156,14 +153,6 @@
        script。层样式落 css/（/css/<file> 单段路由服务），控制器落 js/mobile/
        （jsRoutes 任意深度服务）—— 均为既有静态路由面，零引擎改动。 -->
   <link rel="stylesheet" href="css/mobileLayer.css">
-  <!-- Mobile todo pages, Apple Reminders information architecture: page-scoped
-       styles for the three pages (tasks / todo-apple-list / todo-apple-item).
-       Every rule is anchored on body.mobile-layer + an exact [data-page=...]
-       selector, so desktop and the other mobile pages match nothing. Must load
-       right after mobileLayer.css (which provides the --mchrome-* / --mcap-* /
-       --mfs-* / --mtap-* tokens; this sheet only derives from them, never
-       redefines them). -->
-  <link rel="stylesheet" href="css/mobile-todo-apple.css">
   <!-- 四角悬浮 chrome 标准（corner-chrome v1，几何/让位契约层）。标准正文 =
        <dataRoot>/projects/stand/.stand/docs/canvas四角悬浮布局标准__*。只含定位
        与让位令牌（--cc-*，全部由 --ds-space-* / --cv-size-circle / --band-d
@@ -928,34 +917,6 @@
       </div>
       <div class="reminder-panel-body"></div>
       <div class="reminder-panel-footer"></div>
-    </div>
-    <!-- Todo Page — 提醒事项风格独立页（改版批 2026-10-31）：入口 = 消息列表
-         顶部「待办事项」行；桌面 = 玻璃 overlay 页开合（.open），手机层由
-         navController 收编进 pushPage 详情页。分组：已到期（浮顶）/待决策/
-         待批准/计划；圆钮打勾销账；跨会话收件箱（scope:all）。渲染核 =
-         scheduled-task.js。
-         ⛔ 【整面退役】入口收敛批 todo-unify-entry-collapse 2026-11-04 —— 处置
-         =(a) 整面退役：**DOM 原样保留于此、但已不可达**（消息列表入口行撤除 +
-         手机 pushPage('todo') 导航页撤除，见 js/messages.js、js/scheduled-task.js、
-         js/mobile/navController.js 同批注记）。理由：同一待办面已有更新的完整
-         实现 = 顶带待办胶囊 + 展开面板（js/todoFace.js，真源 = todoStore ↔
-         ScheduledTaskStore），两套并存必然状态分叉。本页渲染核/CSS 未删，
-         按本仓退役惯例注释留档。 -->
-    <div id="todo-page" class="scroll-under-glass">
-      <div class="todo-page-header">
-        <button class="todo-close-btn ui-close-btn nf-glass" id="todo-close-btn" type="button" title="Close" aria-label="Close">
-          <i data-lucide="x"></i>
-        </button>
-        <div class="todo-page-title" data-i18n="todo.entryTitle">待办事项</div>
-        <div class="todo-page-header-right">
-          <span class="todo-page-count" id="todo-page-count"></span>
-          <button class="todo-create-btn" id="todo-create-btn" title="New">
-            <i data-lucide="plus"></i>
-          </button>
-        </div>
-      </div>
-      <div class="todo-page-body" id="todo-page-body"></div>
-      <div class="todo-page-footer"></div>
     </div>
     <!-- Daemon Panel — floating dropdown from header button -->
     <div id="daemon-panel" class="scroll-under-glass">

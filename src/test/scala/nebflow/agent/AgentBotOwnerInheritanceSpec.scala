@@ -63,8 +63,6 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
       def interactionHubRef: Ref[IO, Option[nebflow.actor.ActorRef[nebflow.actor.InteractionHubCommand]]] = ???
       def neblinkService: Option[nebflow.core.NeblinkServicePort] = None
       def pluginMcp: nebflow.core.plugin.PluginMcpManager = ???
-      def scheduledTaskService: Option[nebflow.core.scheduler.ScheduledTaskService] = None
-      def scheduledTaskStore: nebflow.core.scheduler.ScheduledTaskStore = ???
       def sessionStore: SessionStore = ???
       def spawnAgentActor(
         system: nebflow.actor.ActorSystem,

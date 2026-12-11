@@ -19,7 +19,6 @@ import io.circe.{Json, JsonObject}
 import nebflow.actor.*
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginMcpManager
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.tools.ToolContext
 import nebflow.shared.{FileHistory, ReadTracker, *}
 
@@ -93,9 +92,6 @@ trait AgentRuntimePort extends AgentRegistryPort:
   /** 镜像 `SharedResources.pluginMcp`(core.plugin.PluginMcpManager)。 */
   def pluginMcp: PluginMcpManager
 
-  /** 镜像 `SharedResources.scheduledTaskStore`(core.scheduler)。 */
-  def scheduledTaskStore: ScheduledTaskStore
-
   /**
    * 镜像 `SharedResources.msgTokens`（消息身份牌注册表，msgtokens 批 2026-10-31）：
    * 铸牌 / 投递前消解 / 牌 reminder 反查 / 启动对账的会话级 JSONL 存储。
@@ -103,19 +99,8 @@ trait AgentRuntimePort extends AgentRegistryPort:
    */
   def msgTokens: nebflow.core.msgtokens.MsgTokenRegistry = nebflow.core.msgtokens.MsgTokenRegistry.global
 
-  /**
-   * 镜像 `SharedResources.doneRecordStore`（认知二期产品批：打卡 done 历史，周报数据源）。
-   * 默认实例（SharedResources 覆盖为同一 dataRoot 路径；匿名窄视图实现零改动）。
-   */
-  def doneRecordStore: nebflow.core.scheduler.DoneRecordStore =
-    nebflow.core.scheduler.DoneRecordStore(nebflow.shared.PathUtil.dataRoot)
-
-  /** 镜像 `SharedResources.scheduledTaskService`(core.scheduler)。 */
-  def scheduledTaskService: Option[ScheduledTaskService]
-
   def eventTaskStore: nebflow.core.eventtask.EventTaskStore = new nebflow.core.eventtask.EventTaskStore()
   def eventTaskService: Option[nebflow.core.eventtask.EventTaskService] = None
-  def humanTodoStore: nebflow.core.todo.HumanTodoStore = new nebflow.core.todo.HumanTodoStore()
 
   /** 镜像 `SharedResources.neblinkService`(窄化批二 NeblinkServicePort)。 */
   def neblinkService: Option[NeblinkServicePort]

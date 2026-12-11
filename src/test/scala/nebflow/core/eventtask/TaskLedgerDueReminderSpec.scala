@@ -1,4 +1,4 @@
-package nebflow.core.scheduler
+package nebflow.core.eventtask
 
 import cats.effect.IO
 import cats.effect.std.Dispatcher
@@ -155,10 +155,10 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
     assertEquals(alerts4, Nil)
     assert(!state4.records.contains("1"))
 
-  test("ScheduledTaskService.fireDueTasksBody injects ledger due alert through Schedule InjectionChannel"):
+  test("EventTaskService.fireDueTasks injects ledger due alert through Schedule InjectionChannel"):
     val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-sched-"))
     try
-      val taskStore = new ScheduledTaskStore(tempRoot / "scheduled-tasks")
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
       val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
       val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
       val broadcasts = ListBuffer.empty[Json]
@@ -186,15 +186,15 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
       Dispatcher
         .parallel[IO]
         .use { dispatcher =>
-          val svc = new ScheduledTaskService(
+          val svc = new EventTaskService(
             dispatcher = dispatcher,
-            taskStore = taskStore,
+            store = taskStore,
             routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
             broadcast = j => IO.delay { broadcasts += j }.void,
             sessionStore = sessionStore,
             taskLedgerDueReminder = Some(monitor)
           )
-          svc.fireDueTasksBody *> svc.fireDueTasksBody
+          svc.fireDueTasks() *> svc.fireDueTasks()
         }
         .map { _ =>
           // Fired exactly once across two consecutive ticks

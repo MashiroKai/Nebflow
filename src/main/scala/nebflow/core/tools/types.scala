@@ -30,7 +30,7 @@ object ToolExecutionIdentity:
 case class ToolContext(
   projectRoot: String,
   deviceZone: Option[String] = None,
-  recentDeviceZone: Option[nebflow.core.scheduler.DeviceZoneReport] = None,
+  recentDeviceZone: Option[nebflow.core.eventtask.DeviceZoneReport] = None,
   deviceZoneFallbackAllowed: Boolean = false,
   llm: Option[LlmHandle[IO]] = None,
   sessionStore: Option[nebflow.core.SessionStorePort] = None,

@@ -15,7 +15,6 @@ import nebflow.core.hooks.*
 import nebflow.core.mcp.*
 import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.root.{FirstLoginCutover, OwnerGuard, RootLadder, RootLayer}
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.seed.SeedService
 import nebflow.core.skill.SkillService
 import nebflow.core.task.FileTaskStore
@@ -1180,16 +1179,6 @@ object GatewayMain extends IOApp:
                                             // 接线 PendingAskLedger —— 槽位创建/四条收口路径随行记账，
                                             // boot 清点过期关闭（见下方 pendingAskBootSweep）。
                                             val pendingAskLedger = new nebflow.agent.PendingAskLedger()
-                                            // 待办分家批（2026-10-30 作者令「待办接 AskUserQuestion」）：
-                                            // Ask→待办镜像桥——hub 内 AskUser 挂起 ⇒ root 会话待办
-                                            // 收件箱镜像 kind=todo 条目；任意终态 ⇒ 幂等销账。广播
-                                            // 走 wsHub（面板/徽标即时收敛）。全部 best-effort。
-                                            val askTodoBridge = new nebflow.core.scheduler.AskTodoBridge(
-                                              sharedResources.scheduledTaskStore,
-                                              sharedResources.scheduledTaskService,
-                                              (json: io.circe.Json) => wsHub.broadcast(json),
-                                              Some(sharedResources.humanTodoStore)
-                                            )
                                             // fix3618 根会话确定性清除面：AskHostReply 对「内存无槽、持久层
                                             // 仍有未闭条目」的 pending-ask id（perm- 与 ask- 前缀卡 id ——
                                             // 不是 AskHost correlationId，重启后必报 UNKNOWN_ID 的那批）清除
@@ -1213,7 +1202,6 @@ object GatewayMain extends IOApp:
                                                         )
                                                       )
                                                       .handleErrorWith(_ => IO.unit) *>
-                                                    askTodoBridge.retire(rid).handleErrorWith(_ => IO.unit) *>
                                                     sharedResources.interactionHubRef.get
                                                       .flatMap(
                                                         _.traverse_(hub =>
@@ -1236,7 +1224,6 @@ object GatewayMain extends IOApp:
                                                       sharedResources.agentRegistry.get.map(_.contains(sid))
                                                     ),
                                                     Some(pendingAskLedger),
-                                                    Some(askTodoBridge),
                                                     Some(nebflow.agent.LatePermissionReply.deliver(sharedResources)),
                                                     Some(nebflow.agent.LateAskUserReply.deliver(sharedResources))
                                                   ),
@@ -1465,7 +1452,7 @@ object GatewayMain extends IOApp:
                                                     broadcast = json => wsHub.broadcast(json),
                                                     appendReceipt = (rootSid, msg) =>
                                                       sessionStore.appendUiMessages(rootSid, List(msg)),
-                                                    retireAskTodo = (rid: String) => askTodoBridge.retire(rid),
+                                                    retireAskTodo = (_: String) => IO.unit,
                                                     requesterGone = gate
                                                   )
                                                 }
@@ -2672,75 +2659,8 @@ object GatewayMain extends IOApp:
                                                             dropboxService = Some(dropboxService)
                                                           )
 
-                                                        // --- Create Scheduled Task Service before wsRoutes ---
+                                                        // --- Create Event Task Service before wsRoutes ---
                                                         // routeToAgent needs wsRoutesHolder, which is set below (same pattern as bridge)
-                                                        // 认知二期产品批④：周报生成器——工作区 = 第一个本机非归档项目
-                                                        // （ProjectStore.list 已滤归档/卸载；deviceOrigin 在场 = 本体在对端
-                                                        // 盘，本机不写；实存探一下防悬空路径）。None = 跳过+日志，不静默写别处。
-                                                        val weeklyReportWorkspace: IO[Option[os.Path]] =
-                                                          nebflow.core.project.ProjectStore
-                                                            .list()
-                                                            .map(
-                                                              _.filter(pd =>
-                                                                nebflow.core.project.ProjectStore
-                                                                  .deviceOrigin(pd)
-                                                                  .isEmpty
-                                                              )
-                                                            )
-                                                            .map(_.sortBy(_.name).headOption)
-                                                            .map(_.map(pd => os.Path(pd.workspace)))
-                                                            .map(_.filter(p => os.exists(p)))
-                                                        // 附件落位（作者令 2026-11-03 20:02：文档库 = 项目注册
-                                                        // 目录 `.stand/docs`）：热力图 SVG 落 ledger vault 的
-                                                        // attachments/ 而非 workspace docs/。None（无本机项目）⇒
-                                                        // 生成器回落 workspace docs/attachments，行为零变化。
-                                                        val weeklyReportAttachments: IO[Option[os.Path]] =
-                                                          nebflow.core.project.ProjectStore
-                                                            .list()
-                                                            .map(
-                                                              _.filter(pd =>
-                                                                nebflow.core.project.ProjectStore
-                                                                  .deviceOrigin(pd)
-                                                                  .isEmpty
-                                                              )
-                                                            )
-                                                            .map(_.sortBy(_.name).headOption)
-                                                            .map(
-                                                              _.map(pd =>
-                                                                nebflow.core.project.ProjectStore
-                                                                  .ledgerDocsAttachments(pd.name)
-                                                              )
-                                                            )
-                                                        val weeklyReport =
-                                                          new nebflow.core.scheduler.WeeklyReportGenerator(
-                                                            sharedResourcesWithBridge.scheduledTaskStore,
-                                                            sharedResourcesWithBridge.doneRecordStore,
-                                                            weeklyReportWorkspace,
-                                                            wsHub.broadcast,
-                                                            (PathUtil.dataRoot / "weekly-report" / "state.json").toNIO,
-                                                            // §6.4 回填：周报 Ready 收件箱入账到当前活跃会话
-                                                            // （待办面会话归属与既有待办同语义；无活跃会话 ⇒
-                                                            // 生成器记日志跳过入账，报告与广播不受影响）。
-                                                            sessionStore.getActiveId,
-                                                            weeklyReportAttachments
-                                                          )
-                                                        val scheduledTaskService = new ScheduledTaskService(
-                                                          sharedResourcesWithBridge.dispatcher,
-                                                          sharedResourcesWithBridge.scheduledTaskStore,
-                                                          (sid, event) =>
-                                                            wsRoutesHolder match
-                                                              case Some(routes) =>
-                                                                routes.handleBridgeAgentCommand(sid, event)
-                                                              case None => IO.unit,
-                                                          wsHub.broadcast,
-                                                          sessionStore,
-                                                          weeklyReport = Some(weeklyReport),
-                                                          taskLedgerDueReminder = Some(
-                                                            nebflow.core.scheduler.TaskLedgerDueReminder
-                                                              .default(nebflow.shared.PathUtil.dataRoot)
-                                                          )
-                                                        )
-                                                        dispatcher.unsafeRunAndForget(scheduledTaskService.start())
                                                         // ── 账本双库片 1d：重启自愈接线（2026-12-10 作者令）──
                                                         // 结构化库**已存在**时，启动后对水位线之后的未提炼窗口
                                                         // 补跑（有界：单次 ≤500 行、窗口幂等、失败留痕不阻断启动）。
@@ -2780,11 +2700,14 @@ object GatewayMain extends IOApp:
                                                                   routes.handleBridgeAgentCommand(sid, event)
                                                                 case None => IO.unit,
                                                             wsHub.broadcast,
-                                                            sessionStore
+                                                            sessionStore,
+                                                            taskLedgerDueReminder = Some(
+                                                              nebflow.core.eventtask.TaskLedgerDueReminder
+                                                                .default(nebflow.shared.PathUtil.dataRoot)
+                                                            )
                                                           )
                                                         dispatcher.unsafeRunAndForget(eventTaskService.start())
                                                         val sharedResourcesFinal = sharedResourcesWithBridge.copy(
-                                                          scheduledTaskService = Some(scheduledTaskService),
                                                           eventTaskService = Some(eventTaskService)
                                                         )
                                                         // device-mail 批（2026-09-15）：跨设备 Nebula

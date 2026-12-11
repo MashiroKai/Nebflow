@@ -286,9 +286,6 @@ export const CHECKS = [
   { name: 'media-backdrop-close', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/media-backdrop-close.spec.mjs', '--workers=1'] },
   nodeCheck('bubble-side', 'check-bubble-side'),
-  // 溢出转待办批（2026-11-18 作者令）：判据单点 / 帧构造单点 / 模板单点 / 定位面
-  // 不交叉 / 不新增通知族——「待办已答而原卡仍可作答」的不对称态在源码面就不成立。
-  nodeCheck('ask-todo-lifecycle', 'check-ask-todo-lifecycle'),
   nodeCheck('self-explaining', 'check-self-explaining'),
   nodeCheck('badge-words', 'check-badge-words'),
   // ack-badge-pool 批（2026-11-23）：零 report 块回合 ✻ 字句池（ack 池）门禁 —
@@ -406,26 +403,8 @@ export const CHECKS = [
   // 侧边栏件删净（盘上无件 + 身份串零命中，含孤儿 CSS 选择器）+ PDF 内容模型
   // 单源（走 canvas 两颗钮）+ PDF 可选中（text layer）+ **零新路由**。
   nodeCheck('pdf-entry-single-source', 'check-pdf-entry-single-source', ['static']),
-  // 待办选项闸（待办数据模型与命名规范批 2026-11-18，作者令「每个待办必须要有选项」）：
-  // 源码级断言「写侧强制点在且先于创建 / 强制面只绑待办 / 媒体是引用且可多张」。
-  nodeCheck('todo-options', 'check-todo-options', ['static']),
-  // 待办数据面帧级契约闸（todo-ui-v2 现行协议 = HumanTodo/EventTask；2026-12-03
-  // todo-tiles-verify 对表批登记，三连跑稳定后入档）：有状态 WS 夹具后端按
-  // WsTasksWorkspaceHandlers 的 HumanTodo handler 口径回帧，断言「帧 + 回执收敛」
-  // 完整闭环（首拉 listHumanTodos/listEventTasks / completeHumanTodo 乐观退场与
-  // uncomplete 回退 / updateHumanTodo 字段级 patch / createHumanTodo+deleteHumanTodo /
-  // 服务端回执收敛 / __seed 缝 / 显式拒绝出声）。帧名或选择器漂移即红。
-  { name: 'todo-store-backend', profiles: ['frontend'], timeoutMs: 240_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/todo-store-backend.spec.mjs', '--workers=1'] },
-  // todo-tiles-verify 对表批收尾登记（todo-split 六案按现行协议改写后三连跑
-  // 6/6 稳定，2026-12-03）：分家渲染（提醒面=自动任务面板 .v2-auto-shell，人待办
-  // 零混入）/ 胶囊读数翻面 / 四色方块读数与我的列表 listName 投影 / completeHumanTodo
-  // 全库 id 寻址闭环 / createHumanTodo 清单内联创建 / 详情面 updateHumanTodo 字段级
-  // patch / 手机圆钮入口与 Apple 面读数。旧帧名（listScheduledTasks 收件箱 /
-  // completeTodo / createScheduledTask）或旧选择器（.tfl-row / .tfl-filter-toggle）
-  // 回潮即红。
-  { name: 'todo-split', profiles: ['frontend'], timeoutMs: 240_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/todo-split.spec.mjs', '--workers=1'] },
+  { name: 'event-task-e2e', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/event-task-e2e.spec.mjs', '--workers=1'] },
   // Pop 文件卡乐观打开接线闸（pop-optimistic-canvas 批 2026-11-18）：tab-first 时序 /
   // 环单源 / 取消真 abort / 失败可见 / 缓存 / 禁静默回落 ——「先加载、后建 tab」的回归
   // 只有浏览器里看得见，故把不变量做成静态判据，扩进既有闸体系（不新起第二套）。

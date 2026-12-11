@@ -55,7 +55,6 @@ import { syncAskPlacement } from './askPending.js';
 import { applyReplayFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
-import { renderTodoTaskList } from './todoFace.js';
 import { clearMemoryCache } from './memory.js';
 import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
@@ -2329,10 +2328,6 @@ export function resetChatForActiveSession() {
   const skipAutoFocus = activeMeta?.sessionKind === 'bot' || document.body.classList.contains('mobile-layer');
   if (!isBusy && !skipAutoFocus) pv.dom.input.focus();
 
-  // 任务面换血（ReminderIsland 复刻批 2026-11-02）：本槽位渲染 = 待办列表
-  //（renderTodoTaskList；旧 delegate 链块渲染 taskList.renderTaskList 代码零删除、
-  // 本面零触发——模块仍被 todoFace/mobile/taskPanel 引用，数据面活在别面）。
-  renderTodoTaskList(sid);
   if (state.updateBgTasksUI) state.updateBgTasksUI();
   if (state.updateBgAgentIndicator) state.updateBgAgentIndicator();
   if (state.updateBypassToggle) state.updateBypassToggle(pv);

@@ -27,7 +27,7 @@ class IdentityPromptSpec extends FunSuite:
     assert(withIdentity.contains("abcd1234".take(8)))
 
   test("identity reminder: no delta → no identity reminder; delta → identity category present"):
-    val store = new nebflow.core.scheduler.ScheduledTaskStore(
+    val store = new nebflow.core.eventtask.EventTaskStore(
       os.pwd / "target" / "test-identity-prompt" / "sched"
     )
     val none = SystemReminders

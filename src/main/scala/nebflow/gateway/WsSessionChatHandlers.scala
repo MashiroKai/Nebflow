@@ -1357,7 +1357,7 @@ private[gateway] object WsSessionChatHandlers:
           fromUser = true,
           device,
           immCmid,
-          deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(immJson)
+          deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(immJson)
         )
       )
     )
@@ -1395,7 +1395,7 @@ private[gateway] object WsSessionChatHandlers:
         source = "userMessage",
         fromUser = true,
         clientMessageId = umCmid,
-        deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(umJson)
+        deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(umJson)
       )
     )
   end handleUserMessage

@@ -2,7 +2,6 @@ package nebflow.core
 
 import munit.FunSuite
 import nebflow.core.eventtask.{EventTask, EventTaskKind, EventTriggerSpec}
-import nebflow.core.scheduler.ScheduledTask
 
 class BotTaskIsolationSpec extends FunSuite:
 
@@ -64,7 +63,7 @@ class BotTaskIsolationSpec extends FunSuite:
     assert(!BotTaskIsolation.matchesScope(None, "bot-sess-bot-b", Some("bot-default"), Some("main-legacy-sess"), bots))
   }
 
-  test("EventTask and ScheduledTask codecs remain backward-compatible without botId") {
+  test("EventTask codecs remain backward-compatible without botId") {
     val et = EventTask.create(
       title = "Check CI",
       content = "Check CI",
@@ -78,10 +77,4 @@ class BotTaskIsolationSpec extends FunSuite:
     val decodedEt = etNoBot.as[EventTask].toTry.get
     assertEquals(decodedEt.botId, None)
     assertEquals(etJson.as[EventTask].toTry.get.botId, Some("bot-a"))
-
-    val st = ScheduledTask.create("bot-sess-bot-b", "Ping", 1700000000000L).copy(botId = Some("bot-b"))
-    val stJson = io.circe.syntax.EncoderOps(st).asJson
-    val stNoBot = stJson.mapObject(_.remove("botId"))
-    assertEquals(stNoBot.as[ScheduledTask].toTry.get.botId, None)
-    assertEquals(stJson.as[ScheduledTask].toTry.get.botId, Some("bot-b"))
   }

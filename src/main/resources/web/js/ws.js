@@ -399,9 +399,6 @@ const GLOBAL_MSG_TYPES = new Set([
   // ——本批实测（隔离实例 + 真浏览器）：卡上保存后引擎已写库，卡片却停在「提交中」。
   // 入 GLOBAL 只改**路由**（不切视图 + 不被会话过滤丢弃），消费面 = scheduled-task.js
   // 与 js/scheduleApi.js，两者都是按 id 幂等收敛，跨会话多收一帧无副作用。
-  'scheduledTaskCreated', 'scheduledTaskUpdated', 'scheduledTaskDeleted',
-  'scheduledTaskCompleted', 'scheduledTaskList',
-  'humanTodoList', 'humanTodoCreated', 'humanTodoUpdated', 'humanTodoDeleted',
   'eventTaskList', 'eventTaskCreated', 'eventTaskUpdated', 'eventTaskDeleted', 'eventTasksUpdated',
   // canvas-tab-sync 批（2026-11-17）：canvas 页签跨设备实时收敛帧
   // {type:'canvasTabsChanged', v:2, tabs:[...], tombstones?, activeTabId?} ——

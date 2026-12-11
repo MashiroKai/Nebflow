@@ -9,7 +9,6 @@ import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginMcpManager
-import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.tools.{DelegateTool, ToolContext}
 import nebflow.gateway.{ProcessRecorder, WsHub}
 import nebflow.shared.*
@@ -68,8 +67,6 @@ class DeviceDelegateBroadcastSpec extends CatsEffectSuite:
       def effectiveSafetyMode: IO[SafetyMode] = throw new IllegalStateException("not expected")
       def subAgentTaskStore: SubAgentTaskStorePort = throw new IllegalStateException("not expected")
       def pluginMcp: PluginMcpManager = throw new IllegalStateException("not expected")
-      def scheduledTaskStore: ScheduledTaskStore = throw new IllegalStateException("not expected")
-      def scheduledTaskService: Option[ScheduledTaskService] = throw new IllegalStateException("not expected")
       def neblinkService: Option[NeblinkServicePort] = neblink
       def dropboxService: Option[DropboxServicePort[?]] = throw new IllegalStateException("not expected")
       def friendService: Option[FriendServicePort] = throw new IllegalStateException("not expected")

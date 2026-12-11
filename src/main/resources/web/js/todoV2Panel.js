@@ -359,30 +359,11 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       : null;
 
     const eventTasks = todoStore.eventTasks();
-    const legacyTasks = todoStore.legacyEventTasks();
     const daemons = getDaemons();
-    const totalCount = eventTasks.length + legacyTasks.length + daemons.length;
+    const totalCount = eventTasks.length + daemons.length;
     const runningTasks = eventTasks.filter((t) => t.status === 'running').length;
     const runningDaemons = daemons.filter((d) => normalizeDaemonStatus(d.status) === 'running').length;
     if (typeof onCountChange === 'function') onCountChange(runningTasks + runningDaemons, totalCount);
-
-    const renderLegacyRow = (/** @type {any} */ t) => {
-      const nextText = Number.isFinite(t.triggerAt) ? formatTimeShort(t.triggerAt) : '待触发';
-      return `
-        <div class="v2-row v2-legacy-row" data-legacy-id="${esc(t.id)}">
-          <div class="v2-main">
-            <div class="v2-title">${esc(t.title || t.content)}</div>
-            <div class="v2-meta">
-              <span class="v2-pill v2-pill-paused">旧版 · 只读</span>
-              <span>下次：${esc(nextText)}</span>
-            </div>
-          </div>
-          <div class="v2-row-controls">
-            <button type="button" class="ds-btn ds-btn--primary" data-auto="claim" data-id="${esc(t.id)}">迁入</button>
-          </div>
-        </div>
-      `;
-    };
 
     let bodyHtml = '';
     if (autoForm) {
@@ -424,7 +405,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       const showDaemons = activeTab === 'all' || activeTab === 'daemon';
       const showAuto = activeTab === 'all' || activeTab === 'auto';
       const daemonEmpty = daemons.length === 0;
-      const autoEmpty = eventTasks.length === 0 && legacyTasks.length === 0;
+      const autoEmpty = eventTasks.length === 0;
 
       if ((activeTab === 'all' && daemonEmpty && autoEmpty) || (activeTab === 'daemon' && daemonEmpty) || (activeTab === 'auto' && autoEmpty)) {
         const emptyTitle = activeTab === 'daemon' ? '暂无常驻进程' : '暂无自动任务';
@@ -456,14 +437,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
             </div>
           `);
         }
-        if (showAuto && legacyTasks.length > 0) {
-          sections.push(`
-            <div class="v2-sec-block">
-              <div class="v2-sec-label"><span>旧版定时任务（只读）</span><span>${legacyTasks.length}</span></div>
-              <div class="v2-card-group">${legacyTasks.map(renderLegacyRow).join('')}</div>
-            </div>
-          `);
-        }
         bodyHtml = sections.join('');
       }
     }
@@ -473,7 +446,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         <div class="v2-seg-wrap">
           <div class="ds-btn-row ds-btn-row--text v2-seg-bar" role="tablist" aria-label="自动任务分类">
             <button type="button" role="tab" aria-selected="${activeTab === 'all'}" class="ds-btn-row__item ${activeTab === 'all' ? 'is-selected' : ''}" data-auto="tab" data-tab="all">全部 (${totalCount})</button>
-            <button type="button" role="tab" aria-selected="${activeTab === 'auto'}" class="ds-btn-row__item ${activeTab === 'auto' ? 'is-selected' : ''}" data-auto="tab" data-tab="auto">定时与触发 (${eventTasks.length + legacyTasks.length})</button>
+            <button type="button" role="tab" aria-selected="${activeTab === 'auto'}" class="ds-btn-row__item ${activeTab === 'auto' ? 'is-selected' : ''}" data-auto="tab" data-tab="auto">定时与触发 (${eventTasks.length})</button>
             <button type="button" role="tab" aria-selected="${activeTab === 'daemon'}" class="ds-btn-row__item ${activeTab === 'daemon' ? 'is-selected' : ''}" data-auto="tab" data-tab="daemon">常驻进程 (${daemons.length})</button>
           </div>
         </div>
@@ -679,10 +652,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         repeat: detectRepeatFromText(whenText),
       };
       render();
-      return;
-    }
-    if (act === 'claim' && id) {
-      todoStore.claimLegacyTask(id);
       return;
     }
     if (act === 'delete' && id) {

@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.core.scheduler.ScheduledTaskStore
+import nebflow.core.eventtask.EventTaskStore
 import nebflow.shared.{Message, MessageRole}
 
 /**
@@ -49,7 +49,7 @@ class SystemRemindersSpec extends FunSuite:
     assertEquals(SystemReminders.insertAnchor(List(toolTurn), List(anchor)).last, anchor)
 
   test("reminder collection never creates a clock for any turn"):
-    val taskStore = new ScheduledTaskStore(os.temp.dir() / "scheduled-tasks")
+    val taskStore = new EventTaskStore(os.temp.dir() / "scheduled-tasks")
     val reminders = SystemReminders
       .collectAllIO(isUserTurn = true, taskStore = taskStore, sessionId = None)
       .unsafeRunSync()
@@ -113,7 +113,7 @@ class SystemRemindersSpec extends FunSuite:
   // ============================================================
 
   test("projects reminder fires when mountedProjectsDelta is non-empty"):
-    val taskStore = new ScheduledTaskStore(os.temp.dir() / "scheduled-tasks")
+    val taskStore = new EventTaskStore(os.temp.dir() / "scheduled-tasks")
     val reminders = SystemReminders
       .collectAllIO(
         isUserTurn = true,
@@ -128,7 +128,7 @@ class SystemRemindersSpec extends FunSuite:
     assert(projects.get.content.contains("- - czt-project"), projects.get.content)
 
   test("no projects reminder when mountedProjectsDelta is empty"):
-    val taskStore = new ScheduledTaskStore(os.temp.dir() / "scheduled-tasks")
+    val taskStore = new EventTaskStore(os.temp.dir() / "scheduled-tasks")
     val reminders = SystemReminders
       .collectAllIO(
         isUserTurn = true,
@@ -173,8 +173,8 @@ class SystemRemindersSpec extends FunSuite:
   private def deviceLines(lines: java.util.concurrent.ConcurrentLinkedQueue[String]): List[String] =
     lines.toArray.toList.map(_.toString).filter(_.contains("[devices]"))
 
-  private def freshTaskStore(): ScheduledTaskStore =
-    new ScheduledTaskStore(os.temp.dir() / "scheduled-tasks")
+  private def freshTaskStore(): EventTaskStore =
+    new EventTaskStore(os.temp.dir() / "scheduled-tasks")
 
   test("devices reminder is neither logged nor emitted on compact/ask turns"):
     SystemReminders.DeviceChangeCount.reset()

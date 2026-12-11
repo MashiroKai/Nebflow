@@ -6,7 +6,6 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
-import nebflow.core.scheduler.{ConditionVerdict, ScheduledTask, SessionToolActivity, TaskConditionEvaluator}
 import nebflow.core.{InjectionChannel, SessionStorePort}
 import nebflow.shared.{NebflowLogger, UiMessage}
 
@@ -23,7 +22,8 @@ class EventTaskService(
   sessionStore: SessionStorePort,
   clock: () => Long = () => System.currentTimeMillis(),
   bootAtMs: Long = System.currentTimeMillis(),
-  timerHook: Option[Long => IO[Unit]] = None
+  timerHook: Option[Long => IO[Unit]] = None,
+  taskLedgerDueReminder: Option[TaskLedgerDueReminder] = None
 ):
   private val logger = NebflowLogger.forName("nebflow.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
@@ -33,6 +33,7 @@ class EventTaskService(
   private val ConditionWatcherTtlMs: Long = 24 * 3_600_000L
   private val IdleStreakThreshold: Int = 3
   private val PollIntervalMs: Long = 10_000L
+  private val MaxInjectedProbeOutputChars: Int = 1000
 
   def notifyTaskChange(): IO[Unit] =
     wakeSignal.set(true)
@@ -76,42 +77,72 @@ class EventTaskService(
     for
       due <- store.getDueTasks(now)
       _ <- if due.isEmpty then IO.unit else processDueTasks(due, now)
+      _ <- fireTaskLedgerDueReminders(now)
     yield ()
+
+  private def fireTaskLedgerDueReminders(nowMs: Long): IO[Unit] =
+    taskLedgerDueReminder.traverse_ { monitor =>
+      monitor
+        .tick(nowMs)
+        .flatMap {
+          case None => IO.unit
+          case Some(dispatch) =>
+            sessionStore.getActiveId.flatMap { sid =>
+              if sid.trim.isEmpty then IO.unit
+              else
+                val event = AgentCommand.ExternalEvent(
+                  source = "event-task",
+                  eventType = "trigger",
+                  payload = dispatch.payload,
+                  metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
+                  correlationId = Some(dispatch.correlationId)
+                )
+                injectAndBroadcast(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs)
+            }
+        }
+        .handleErrorWith(e => logger.warn(s"TaskLedgerDueReminder tick failed: ${e.getMessage}"))
+    }
 
   private def processDueTasks(due: List[EventTask], now: Long): IO[Unit] =
     for
       evaluated <- due.traverse(t => evalCondition(t, now))
       (fireable, deferred) = evaluated.partition(_._2)
+      probeOutputs = fireable.flatMap { case (t, _, outOpt) => outOpt.map(t.id -> _) }.toMap
       _ <- deferred.map(_._1).traverse_(t => deferTask(t, now))
       claimed <- claimForFire(fireable.map(_._1), now)
       grouped <- claimed.traverse(t => resolveSession(t.targetSessionId).map(sid => (sid, t))).map { pairs =>
         pairs.groupBy(_._1).view.mapValues(_.map(_._2)).toList
       }
       _ <- grouped.traverse_ {
-        case (sid, single :: Nil) => fireSingle(sid, single, now)
+        case (sid, single :: Nil) => fireSingle(sid, single, now, probeOutputs.get(single.id))
         case (sid, many) if many.size >= 2 =>
-          fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now)
+          fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now, probeOutputs)
         case _ => IO.unit
       }
     yield ()
 
-  private def evalCondition(task: EventTask, now: Long): IO[(EventTask, Boolean)] =
+  private def applyShellEdgeSemantics(c: EventTriggerSpec.Conditional, raw: ConditionOutcome): ConditionOutcome =
+    val isEdge =
+      c.probeKind == ConditionalProbeKind.ShellProbe &&
+        c.probeMode.exists(_.trim.equalsIgnoreCase("edge"))
+    if !isEdge then raw
+    else
+      val curState = if raw.verdict == ConditionVerdict.Met then "met" else "unmet"
+      val shouldFire = curState == "met" && !c.conditionState.contains("met")
+      ConditionOutcome(
+        verdict = if shouldFire then ConditionVerdict.Met else ConditionVerdict.Unmet,
+        nextState = Some(curState),
+        output = if shouldFire then raw.output else None
+      )
+
+  private def evalCondition(task: EventTask, now: Long): IO[(EventTask, Boolean, Option[String])] =
     task.triggerSpec match
       case c: EventTriggerSpec.Conditional =>
-        val legacyMirror = ScheduledTask(
-          id = task.id,
-          sessionId = task.targetSessionId,
-          content = task.content,
-          triggerAt = c.nextCheckAt,
-          createdAt = task.createdAt,
-          repeat = c.repeat,
-          condition = Some(c.probeParam),
-          conditionState = c.conditionState
-        )
         TaskConditionEvaluator
           .dispatch(c.probeParam)
-          .evaluate(legacyMirror, c.probeParam)
-          .flatMap { outcome =>
+          .evaluate(task.id, c.conditionState, c.probeParam)
+          .flatMap { rawOutcome =>
+            val outcome = applyShellEdgeSemantics(c, rawOutcome)
             val updatedSpec = c.copy(conditionState = outcome.nextState)
             val updatedTask = task.copy(triggerSpec = updatedSpec, updatedAt = now)
             val saveState =
@@ -125,13 +156,13 @@ class EventTaskService(
                   }
                   .void
               else IO.unit
-            saveState.as((updatedTask, outcome.verdict == ConditionVerdict.Met))
+            saveState.as((updatedTask, outcome.verdict == ConditionVerdict.Met, outcome.output))
           }
           .handleErrorWith { e =>
             logger.warn(s"Conditional probe failed for ${task.id}: ${e.getMessage}") *>
-              IO.pure((task, false))
+              IO.pure((task, false, None))
           }
-      case _ => IO.pure((task, true))
+      case _ => IO.pure((task, true, None))
 
   private def deferTask(task: EventTask, now: Long): IO[Unit] =
     task.triggerSpec match
@@ -316,10 +347,25 @@ class EventTaskService(
         }
     }
 
-  private def fireSingle(resolvedSessionId: String, task: EventTask, now: Long): IO[Unit] =
+  private def truncateProbeOutput(raw: String): String =
+    val t = raw.trim
+    if t.length <= MaxInjectedProbeOutputChars then t
+    else t.take(MaxInjectedProbeOutputChars) + "\n...(truncated)"
+
+  private def fireSingle(
+    resolvedSessionId: String,
+    task: EventTask,
+    now: Long,
+    probeOutput: Option[String] = None
+  ): IO[Unit] =
     val note = catchupNote(task, now)
     val refLine = task.referencePath.map(p => s"\n参考路径：$p").getOrElse("")
-    val payload = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine"
+    val probeLine = probeOutput
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map(o => s"\n探针输出：\n${truncateProbeOutput(o)}")
+      .getOrElse("")
+    val payload = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine$probeLine"
     val meta = Json.obj(
       "taskId" -> task.id.asJson,
       "kind" -> task.kind.wire.asJson,
@@ -335,11 +381,22 @@ class EventTaskService(
     )
     injectAndBroadcast(resolvedSessionId, payload, event, meta, now)
 
-  private def fireMergedGroup(resolvedSessionId: String, tasks: List[EventTask], now: Long): IO[Unit] =
+  private def fireMergedGroup(
+    resolvedSessionId: String,
+    tasks: List[EventTask],
+    now: Long,
+    probeOutputs: Map[String, String] = Map.empty
+  ): IO[Unit] =
     val body = tasks.zipWithIndex
       .map { case (t, idx) =>
         val note = catchupNote(t, now)
-        s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}"
+        val probeLine = probeOutputs
+          .get(t.id)
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .map(o => s"\n探针输出：\n${truncateProbeOutput(o)}")
+          .getOrElse("")
+        s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}$probeLine"
       }
       .mkString("\n\n")
     val payload = s"[事件任务合并触发 · ${tasks.size} 项]\n$body"
