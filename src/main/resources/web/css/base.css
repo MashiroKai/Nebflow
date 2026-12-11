@@ -97,6 +97,7 @@
   --color-frame-border-light: #eeeff1;
   --color-frame-hover: #e5e6e9;
   --color-frame-active: #d8d9dd;
+  --conv-pinned-bg: color-mix(in srgb, var(--color-frame-hover) 58%, transparent);
   --color-frame-input-bg: #f5f6f8;
   --color-frame-input-border: #ddd;
   --color-frame-input-text: #3a3d45;
@@ -230,6 +231,7 @@ html[data-theme="dark"] {
   --color-frame-border-light: #1c1f27;
   --color-frame-hover: #242730;
   --color-frame-active: #2a2d36;
+  --conv-pinned-bg: rgba(255, 255, 255, 0.055);
   --color-frame-input-bg: #0e1117;
   --color-frame-input-border: #2a2d35;
   --color-frame-input-text: #c8cad0;
@@ -279,6 +281,7 @@ html[data-theme="light"] {
   --color-frame-border-light: #eeeff1;
   --color-frame-hover: #e5e6e9;
   --color-frame-active: #d8d9dd;
+  --conv-pinned-bg: color-mix(in srgb, var(--color-frame-hover) 58%, transparent);
   --color-frame-input-bg: #f5f6f8;
   --color-frame-input-border: #ddd;
   --color-frame-input-text: #3a3d45;

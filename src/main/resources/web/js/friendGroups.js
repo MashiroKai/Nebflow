@@ -35,7 +35,7 @@ import { errKind } from './friendsApi.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 头像已解码节点复用池（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
-import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback, createAvatarElement } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -171,21 +171,7 @@ function el(tag, cls, text) {
 }
 
 function avatarEl(person, size) {
-  const a = el('span', `fm-avatar fm-avatar-${size}`);
-  // sessperf Phase B（2026-09-20）：与 `messages.js` / `contacts.js` 的第三份同族
-  // 实现一并收敛到 `avatarRender.avatarNodeFor`（本地层 objectURL 优先 → 未命中
-  // 回落既有解码池 + 远端 URL）。非头像兜底（首字母）判据与改前逐字相同。
-  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
-  const node = person ? avatarNodeFor(person) : null;
-  if (node) {
-    attachAvatarFallback(node, a, fallback);
-    a.appendChild(node);
-  } else {
-    // O④：群头像 = 标题首字母占位（无自定义群头像）；成员头像同既有首字母兜底。
-    a.textContent = fallback;
-  }
-  a.setAttribute('aria-hidden', 'true');
-  return a;
+  return createAvatarElement(person, size);
 }
 
 /** 危险操作确认（window.__showConfirm 既有先例，contacts.js:423 同款兜底）。 */

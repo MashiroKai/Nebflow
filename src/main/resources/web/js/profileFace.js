@@ -39,7 +39,7 @@ import { h } from './dom.js';
 import * as api from './friendsApi.js';
 import { personLabel, conversationSnapshot, openChatWithFriend } from './messages.js';
 import { onMessage } from './ws.js';
-import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from './avatarRender.js';
+import { createAvatarElement } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
@@ -67,21 +67,9 @@ function el(tag, cls, text) {
   return e;
 }
 
-/** 头像节点（复用 `avatarRender.avatarNodeFor` 唯一实现；无头像 ⇒ 首字母）。 */
+/** 头像节点（复用 `avatarRender.createAvatarElement` 唯一实现；无头像 ⇒ 首字母/字形）。 */
 function avatarNode(person, size) {
-  const wrap = el('span', `fm-avatar fm-avatar-${size}`);
-  const fallback = avatarFallbackText(person);
-  const node = person ? avatarNodeFor(person) : null;
-  if (node) {
-    attachAvatarFallback(node, wrap, fallback);
-    wrap.appendChild(node);
-  } else if (fallback) {
-    wrap.textContent = fallback;
-  } else {
-    renderDefaultAvatarGlyph(wrap);
-  }
-  wrap.setAttribute('aria-hidden', 'true');
-  return wrap;
+  return createAvatarElement(person, size);
 }
 
 /** 主体显示名（好友 = 备注 > 显示名 > NL 号；群 = 群名，同列表/窗头口径）。 */

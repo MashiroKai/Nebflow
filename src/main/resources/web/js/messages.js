@@ -178,7 +178,7 @@ import {
 } from './sendState.js';
 // 头像复用池 + 九宫格内容签名（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（判据与池都在那边，本模块只消费）。
-import { avatarImgNode, avatarCellsSignature, avatarNodeFor } from './avatarRender.js';
+import { avatarImgNode, avatarCellsSignature, avatarNodeFor, avatarFallbackText } from './avatarRender.js';
 // 本地优先层（sessperf Phase B · 2026-09-20；卡
 // `.nebflow/20260920_184900_sessperf-local-first-card__chain-sessperf.md` §4①②③）：
 // 唯一属主 = `localStore.js`（IndexedDB）。本模块**只消费**其冻结接口面：
@@ -1013,6 +1013,26 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
     // direct 为 null（会话列表取数失败）⇒ **keep last known**：既有行一个不动，
     // 也不写名册快照（失败读数不得成为下一次首帧的「真值」）。
     if (fr) { friendsCache = fr.friends || []; friendsFetchedAt = Date.now(); friendsRefreshed = true; }
+    // 好友档案（含异步补齐/更新的 avatarUrl）同步回会话列表，确保列表与对话框头像单源一致。
+    if (Array.isArray(friendsCache) && friendsCache.length && Array.isArray(conversations) && conversations.length) {
+      const friendById = new Map();
+      for (const f of friendsCache) {
+        if (f && f.userId != null) friendById.set(String(f.userId), f);
+      }
+      for (const c of conversations) {
+        if (!c || c.kind === 'group' || c.kind === 'device' || !c.friend || c.friend.userId == null) continue;
+        const f = friendById.get(String(c.friend.userId));
+        if (!f) continue;
+        const nextAvatar = (typeof f.avatarUrl === 'string' && f.avatarUrl.trim())
+          ? f.avatarUrl.trim()
+          : (c.friend.avatarUrl || '');
+        const nextName = f.name || c.friend.name || '';
+        const nextNeblinkId = f.neblinkId || c.friend.neblinkId || '';
+        if (nextAvatar !== (c.friend.avatarUrl || '') || nextName !== (c.friend.name || '') || nextNeblinkId !== (c.friend.neblinkId || '')) {
+          c.friend = { ...c.friend, avatarUrl: nextAvatar, name: nextName, neblinkId: nextNeblinkId };
+        }
+      }
+    }
     // 写路径（本地层唯一写入口）：合并后的**最终快照**落盘 ⇒ 下一次面板首帧零网络。
     if (isLocalStoreEnabled()) {
       // 会话/设备快照只在**本次取数成功**时刷新（`direct` 非 null）——失败读数不落盘，
@@ -1081,12 +1101,18 @@ function rosterSignature(list) {
   const parts = [];
   for (const c of list || []) {
     if (!c) continue;
+    const groupRoster = c.kind === 'group'
+      ? (groupMemberAvatars.get(String(c.conversationId)) || c.memberAvatars)
+      : null;
     parts.push(
       c.conversationId,
       (c.friend && c.friend.remark) || '',
       (c.friend && c.friend.name) || '',
+      (c.friend && c.friend.neblinkId) || '',
+      (c.friend && c.friend.avatarUrl) || '',
       c.remark || '',
       c.title || '',
+      groupRoster ? avatarCellsSignature(groupRoster, c.memberCount, groupTitleOf(c)) : '',
       (c.lastMessage && c.lastMessage.id) || '',
       convSortTimestamp(c),
       convPinned(c) ? 1 : 0,
@@ -1630,6 +1656,41 @@ function updateBotSessionRowInPlace(row, s) {
   }
 }
 
+function convAvatarSignature(conv) {
+  if (!conv) return '';
+  if (conv.kind === 'device') {
+    return `device:${(conv.device && conv.device.platform) || ''}`;
+  }
+  if (conv.kind === 'group') {
+    const roster = groupMemberAvatars.get(String(conv.conversationId));
+    const list = (roster && roster.length) ? roster : conv.memberAvatars;
+    return `group:${avatarCellsSignature(list, conv.memberCount, groupTitleOf(conv))}`;
+  }
+  const f = conv.friend || {};
+  const url = typeof f.avatarUrl === 'string' ? f.avatarUrl.trim() : '';
+  return `direct:${f.userId || ''}:${url}:${avatarFallbackText(f)}`;
+}
+
+function renderConvAvatarInto(avatarCol, conv) {
+  if (!avatarCol || !conv) return;
+  const sig = convAvatarSignature(conv);
+  if (avatarCol.dataset.avatarSig === sig && avatarCol.firstElementChild) return;
+  avatarCol.dataset.avatarSig = sig;
+  const isGroup = conv.kind === 'group';
+  const isDevice = conv.kind === 'device';
+  let node;
+  if (isDevice) {
+    node = deviceAvatarEl(conv.device, 40);
+  } else if (isGroup) {
+    const roster = groupMemberAvatars.get(String(conv.conversationId));
+    node = groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
+      || avatarEl({ name: groupTitleOf(conv) }, 40);
+  } else {
+    node = avatarEl(conv.friend, 40);
+  }
+  avatarCol.replaceChildren(node);
+}
+
 function updateConvRowInPlace(row, conv) {
   row.__conv = conv;
   const isGroup = conv.kind === 'group';
@@ -1639,6 +1700,9 @@ function updateConvRowInPlace(row, conv) {
   row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
   if (isPinned) row.dataset.pinned = '1';
   else delete row.dataset.pinned;
+
+  const avatarCol = row.querySelector('.fm-conv-avatar-col');
+  if (avatarCol) renderConvAvatarInto(avatarCol, conv);
 
   const rowName = isDevice ? deviceLabel(conv.device) : (isGroup ? groupTitleOf(conv) : personLabel(conv.friend));
   const nameEl = row.querySelector('.fm-row-name');
@@ -1840,16 +1904,7 @@ function convRow(conv) {
   // `avatarEl` 的**首字母占位**（与好友/群同款），与联系人面板里那台设备的
   // 图标不一致（红读数见本批报告 §①）。单聊行照旧朋友档案。
   const avatarCol = el('div', 'fm-conv-avatar-col');
-  const avatarPerson = isGroup ? { name: groupTitleOf(conv) } : conv.friend;
-  if (isDevice) {
-    avatarCol.appendChild(deviceAvatarEl(conv.device, 40));
-  } else if (isGroup) {
-    const roster = groupMemberAvatars.get(String(conv.conversationId));
-    avatarCol.appendChild(groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
-      || avatarEl(avatarPerson, 40));
-  } else {
-    avatarCol.appendChild(avatarEl(avatarPerson, 40));
-  }
+  renderConvAvatarInto(avatarCol, conv);
   row.appendChild(avatarCol);
   const meta = el('div', 'fm-row-meta');
   const top = el('div', 'fm-conv-top');
