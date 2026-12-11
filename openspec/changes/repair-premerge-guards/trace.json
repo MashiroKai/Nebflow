@@ -26,7 +26,11 @@
     {
       "requirement": "PG-REQ-001",
       "scenario": "PG-SCN-002",
-      "implementation": ["scripts/check-local-coupling.mjs", "scripts/tests/check-local-coupling.test.mjs", "scripts/tests/test-visual-report-paths.py"],
+      "implementation": [
+        "scripts/check-local-coupling.mjs",
+        "scripts/tests/check-local-coupling.test.mjs",
+        "scripts/tests/test-visual-report-paths.py"
+      ],
       "tests": [],
       "manual": {
         "reason": "Production local-identity scanning and executable example path resolution need both focused tests and a full source scan.",
@@ -40,14 +44,22 @@
       "implementation": [
         "scripts/check-scala-layers.mjs",
         "src/main/resources/web/css/glass.css",
-        "src/main/resources/web/css/mobile-todo-apple.css",
+        {
+          "path": "src/main/resources/web/css/mobile-todo-apple.css",
+          "deleted": true
+        },
         "src/main/resources/web/css/split.css",
         "src/main/resources/web/js/chatSearch.js",
         "src/main/resources/web/js/mediaOpenRoute.js",
         "src/main/resources/web/js/messages.js",
         "src/test/scala/nebflow/cli/GatewayClientPortSpec.scala"
       ],
-      "tests": [{"path": "src/test/scala/nebflow/cli/GatewayClientPortSpec.scala", "name": "readPort refuses the brand default for an unconfigured isolated root"}],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/cli/GatewayClientPortSpec.scala",
+          "name": "readPort refuses the brand default for an unconfigured isolated root"
+        }
+      ],
       "manual": {
         "reason": "Static source gates do not prove browser appearance or authorize architectural migrations.",
         "steps": "Run the design, glass, input, type, component and Scala layering gates; compile source and inspect any remaining dependency failures without editing exemption baselines.",

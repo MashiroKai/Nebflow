@@ -6,8 +6,14 @@
       "requirement": "FTI-REQ-003",
       "scenario": "FTI-SCN-006",
       "implementation": [
-        "src/main/resources/web/js/mobile/todoAppleFace.js",
-        "src/main/resources/web/css/mobile-todo-apple.css",
+        {
+          "path": "src/main/resources/web/js/mobile/todoAppleFace.js",
+          "deleted": true
+        },
+        {
+          "path": "src/main/resources/web/css/mobile-todo-apple.css",
+          "deleted": true
+        },
         "openspec/changes/frontend-todo-create-sheet/proposal.md",
         "openspec/changes/frontend-todo-create-sheet/design.md",
         "openspec/changes/frontend-todo-create-sheet/tasks.md",
@@ -24,14 +30,41 @@
     {
       "requirement": "FTI-REQ-004",
       "scenario": "FTI-SCN-007",
-      "implementation": ["src/main/resources/web/js/mobile/todoAppleFace.js", "src/main/resources/web/js/todoStore.js", "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala", "src/main/scala/nebflow/gateway/WsTasksWorkspaceHandlers.scala"],
-      "tests": [{"path":"src/test/scala/nebflow/gateway/ws/TodoUnifyFramesSpec.scala", "name":"FTI-SCN-007 correlated create retry returns same durable row and rejects identity collision"}]
+      "implementation": [
+        {
+          "path": "src/main/resources/web/js/mobile/todoAppleFace.js",
+          "deleted": true
+        },
+        "src/main/resources/web/js/todoStore.js",
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
+        },
+        "src/main/scala/nebflow/gateway/WsTasksWorkspaceHandlers.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FTI-REQ-005",
       "scenario": "FTI-SCN-008",
-      "implementation": ["src/main/resources/web/js/mobile/todoAppleFace.js", "src/main/resources/web/js/input.js"],
-      "tests": [{"path":"tests/todo-create-sheet.spec.mjs", "name":"FTI-SCN-008 mobile reply keeps primary draft and attachments"}]
+      "implementation": [
+        {
+          "path": "src/main/resources/web/js/mobile/todoAppleFace.js",
+          "deleted": true
+        },
+        "src/main/resources/web/js/input.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/todo-create-sheet.spec.mjs",
+          "name": "FTI-SCN-008 mobile reply keeps primary draft and attachments"
+        }
+      ]
     }
   ]
 }

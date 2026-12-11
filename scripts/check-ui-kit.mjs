@@ -151,7 +151,7 @@ if (headerRightMatch) {
 
 // 4d. 电脑端窗口/弹窗关闭钮统一审计（禁止头部残留 .ds-close-btn / .panel-btn 关闭钮）
 const DESKTOP_WINDOW_CLOSE_TARGETS = [
-  ['src/main/resources/web/index.html', /<button[^>]*id="(settings-modal-close|social-modal-close|secrets-modal-close|daemon-close-btn|todo-close-btn|vmo-exit|modal-close|delete-close|conflict-close|memory-modal-close|rules-modal-close)"[^>]*>/g, 11],
+  ['src/main/resources/web/index.html', /<button[^>]*id="(settings-modal-close|social-modal-close|secrets-modal-close|daemon-close-btn|vmo-exit|modal-close|delete-close|conflict-close|memory-modal-close|rules-modal-close)"[^>]*>/g, 10],
 ];
 for (const [rel, re, expected] of DESKTOP_WINDOW_CLOSE_TARGETS) {
   const src = read(rel);

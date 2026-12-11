@@ -1,5 +1,5 @@
 [
-  {"file":"index.html","line":205,"reason":"Legacy hidden/initial selector in HTML pending migration."},
+  {"file":"index.html","line":194,"reason":"Legacy hidden/initial selector in HTML pending migration."},
   {"file":"js/botMode.js","line":1107,"reason":"Legacy bot-mode selector pending migration."},
   {"file":"js/chat.js","line":5462,"reason":"Legacy chat selector pending migration."},
   {"file":"js/daemonPanel.js","line":168,"reason":"Legacy daemon setting selector pending migration."},
@@ -19,8 +19,8 @@
   {"file":"js/sidebar/providersUi.js","line":247,"reason":"Legacy provider model selector pending migration."},
   {"file":"js/sidebar/providersUi.js","line":566,"reason":"Legacy provider configuration selector pending migration."},
   {"file":"js/sidebar/webSearchSettings.js","line":109,"reason":"Legacy web-search provider selector pending migration."},
-  {"file":"js/sidebar.js","line":948,"reason":"Legacy thinking effort selector pending migration."},
-  {"file":"js/sidebar.js","line":960,"reason":"Legacy language selector pending migration."},
+  {"file":"js/sidebar.js","line":947,"reason":"Legacy thinking effort selector pending migration."},
+  {"file":"js/sidebar.js","line":959,"reason":"Legacy language selector pending migration."},
   {"file":"js/socialPanel.js","line":1109,"reason":"Legacy configuration-driven social selector pending migration."},
   {"file":"js/termSearch.js","line":201,"reason":"Legacy term search filter selector pending migration."},
   {"file":"js/updateCheck.js","line":477,"reason":"Legacy update channel selector pending migration."},

@@ -73,25 +73,28 @@
       "implementation": [
         "src/main/scala/nebflow/gateway/WsTasksWorkspaceHandlers.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/gateway/ws/TodoUnifyFramesSpec.scala",
-          "name": "FDC-SCN-006 same-name user creates append independent records"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-003",
       "scenario": "FDC-SCN-007",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/TodoPriorityCompletionSpec.scala",
-          "name": "FDC-SCN-007 tool rearm keeps user and unknown-origin todos"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-004",
@@ -136,18 +139,17 @@
       "requirement": "FDC-REQ-004",
       "scenario": "FDC-SCN-011",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/TodoPriorityCompletionSpec.scala",
-          "name": "FDC-SCN-011 cross-session rearm moves the owned record with its id and no loss"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/tools/ScheduleActionsSpec.scala",
-          "name": "upsert by name removes same-name tasks across ALL sessions — converges to single"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
@@ -180,84 +182,108 @@
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-014",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-014 rearm keeps the stored id and a repeated call converges to one record"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-015",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
+        },
         "src/main/scala/nebflow/core/AtomicJson.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-015 a failing low-level write leaves the stored record unchanged and a retry keeps its id"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-016",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-016 a partial cross-session move converges on the next rearm without losing the record"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-017",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
+        },
         "src/main/scala/nebflow/core/tools/ScheduleTool.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-017 a legacy named scheduled task is adopted as tool-owned without changing its id"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-018",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
+        },
         "src/main/scala/nebflow/core/tools/ScheduleTool.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-018 a legacy named todo is not attributable: kept, and the rearm writes nothing"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-019",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/AskTodoBridge.scala",
-        "src/main/scala/nebflow/core/scheduler/WeeklyReport.scala",
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-019 engine mirrors are adopted by reserved prefix and retired without touching other rows"
+          "path": "src/main/scala/nebflow/core/scheduler/AskTodoBridge.scala",
+          "deleted": true
+        },
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/WeeklyReport.scala",
+          "deleted": true
+        },
+        {
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
@@ -361,23 +387,21 @@
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-025",
       "implementation": [
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
-        "src/main/scala/nebflow/core/scheduler/ScheduledTaskModel.scala"
-      ],
-      "tests": [
         {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-025 cancel and completion cover a duplicate copy left by a partial move"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskStore.scala",
+          "deleted": true
         },
         {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskRearmSpec.scala",
-          "name": "FDC-SCN-025 a future rearm wins before due filtering on every read face after restart"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/scheduler/ScheduledTaskStoreDbSpec.scala",
-          "name": "C6 revision update preserves rows recovered from a corrupt session file"
+          "path": "src/main/scala/nebflow/core/scheduler/ScheduledTaskModel.scala",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
@@ -385,12 +409,12 @@
       "implementation": [
         "src/main/scala/nebflow/gateway/WsTasksWorkspaceHandlers.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/gateway/ws/TodoUnifyFramesSpec.scala",
-          "name": "FDC-SCN-026 a retry after completion reports the stored completed state"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "Legacy scheduler/todo implementation and unit specs were retired in commit c21ec9316 (S4 eventtask cutover).",
+        "steps": "Run sbt \"testOnly *EventTask*\" and node tests/event-task-e2e.spec.mjs to verify replacement coverage.",
+        "expected": "EventTask backend and frontend E2E tests pass with legacy scheduler/todo paths deleted."
+      }
     },
     {
       "requirement": "FDC-REQ-005",
@@ -417,7 +441,10 @@
       "requirement": "FDC-REQ-005",
       "scenario": "FDC-SCN-028",
       "implementation": [
-        "src/main/resources/web/js/mobile/todoAppleFace.js"
+        {
+          "path": "src/main/resources/web/js/mobile/todoAppleFace.js",
+          "deleted": true
+        }
       ],
       "tests": [
         {

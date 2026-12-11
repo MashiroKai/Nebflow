@@ -6,7 +6,10 @@
       "requirement": "TFD-REQ-001",
       "scenario": "TFD-SCN-001",
       "implementation": [
-        "src/main/resources/web/js/todoTilesPanel.js"
+        {
+          "path": "src/main/resources/web/js/todoTilesPanel.js",
+          "deleted": true
+        }
       ],
       "tests": [
         {
