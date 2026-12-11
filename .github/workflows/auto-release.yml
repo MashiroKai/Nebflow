@@ -326,6 +326,8 @@ jobs:
           echo "HARNESS=$H/skills/stand-dev" >> "$GITHUB_ENV"
 
       - name: E2E plan (list = dry-run 原语)
+        # 暂跳：硬依赖 macOS /usr/bin/sandbox-exec 与 /bin/cp -cR，待 stand-dev 补 Linux 兼容后恢复
+        if: runner.os == 'macOS'
         # Same logic locally:
         #   python3 ~/.stand/plugins/stand-dev/skills/stand-dev/scripts/run_e2e.py \
         #     --suite functional --full --list
@@ -333,6 +335,8 @@ jobs:
         run: python3 "$HARNESS/scripts/run_e2e.py" $E2E_SUITE_ARGS $E2E_READINESS_FLAG --list
 
       - name: Warm dependency caches (cache-home 自举，在线)
+        # 暂跳：仅服务于下方 macOS 沙箱 fixture，待 stand-dev 补 Linux 兼容后恢复
+        if: runner.os == 'macOS'
         # Same logic locally（门禁 sbt，会话权限外 → 作者代跑）:
         #   JAVA_HOME="$(/usr/libexec/java_home -v 23)" SBT_GATE=on SBT_GATE_SERIALIZE=on \
         #     "$HOME/.stand/bin/sbt" -batch compile e2eClasspath
@@ -344,6 +348,8 @@ jobs:
             "$E2E_CACHE_HOME/.stand/bin/sbt" -batch compile e2eClasspath
 
       - name: Build E2E fixture (offline sandboxed compile)
+        # 暂跳：硬依赖 macOS /usr/bin/sandbox-exec 与 /bin/cp -cR，待 stand-dev 补 Linux 兼容后恢复
+        if: runner.os == 'macOS'
         # Same logic locally（含 sbt → 作者代跑）:
         #   python3 ~/.stand/plugins/stand-dev/skills/stand-dev/scripts/build_e2e_fixture.py \
         #     --repo . --output /tmp/e2e-fixture-<ts> \
@@ -357,6 +363,8 @@ jobs:
             --java-home "$E2E_JAVA_HOME" --cache-home "$E2E_CACHE_HOME"
 
       - name: Run full functional E2E suite (fail-closed)
+        # 暂跳：硬依赖 macOS /usr/bin/sandbox-exec 与 /bin/cp -cR，待 stand-dev 补 Linux 兼容后恢复
+        if: runner.os == 'macOS'
         # Same logic locally:
         #   python3 ~/.stand/plugins/stand-dev/skills/stand-dev/scripts/run_e2e.py \
         #     --suite functional --full --repo . --output /tmp/e2e-results-<ts> \

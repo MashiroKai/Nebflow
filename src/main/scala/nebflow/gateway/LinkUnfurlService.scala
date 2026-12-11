@@ -279,18 +279,20 @@ object LinkUnfurlService:
       deadline: Long
     ): Hop =
       val candidates = if addrs.size == 1 then addrs ++ addrs else addrs
-      var lastErr: Throwable = null
-      val it = candidates.iterator
-      while it.hasNext do
-        val addr = it.next()
-        if lastErr == null || deadline - now() > 1500L then
-          try return fetchOnce(uri, host, addr, deadline)
-          catch
-            case e: Throwable =>
-              lastErr = e
-              if !it.hasNext then throw e
-        else throw lastErr
-      throw (if lastErr != null then lastErr else new RuntimeException("no resolved address"))
+      @annotation.tailrec
+      def loop(rem: List[InetAddress], lastErr: Option[Throwable]): Hop = rem match
+        case Nil =>
+          throw lastErr.getOrElse(new RuntimeException("no resolved address"))
+        case addr :: tail =>
+          lastErr match
+            case Some(err) if deadline - now() <= 1500L => throw err
+            case _ =>
+              scala.util.Try(fetchOnce(uri, host, addr, deadline)) match
+                case scala.util.Success(hop) => hop
+                case scala.util.Failure(e) =>
+                  if tail.isEmpty then throw e
+                  else loop(tail, Some(e))
+      loop(candidates, None)
 
     private def fetchOnce(
       uri: URI,
