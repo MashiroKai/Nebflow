@@ -225,9 +225,9 @@ object ModelDecision:
     if ctx.isAskSession || ctx.callPoint.contains("small-llm") then Some(nebflow.core.SchemePolicy.smallLlmModel())
     else None
 
-  /** `CandidateSource.NebulaChain` 的候选（主链 = `SchemePolicy.nebulaChain()`，同 getCandidatesForAgent 口径）。 */
+  /** `CandidateSource.NebulaChain` 的候选（默认链 = `SchemePolicy.botDefaultChain()`，同 getCandidatesForAgent 口径）。 */
   def nebulaCandidates(registry: ProviderRegistry): IO[List[ModelCandidate]] =
-    candidatesOf(registry, nebflow.core.SchemePolicy.nebulaChain())
+    candidatesOf(registry, nebflow.core.SchemePolicy.botDefaultChain())
 
   /** `CandidateSource.SmallLlmModel` 的候选（与既有分支逐字同：smallLlmModel ⇒ getCandidatesForAgent）。 */
   def smallLlmCandidates(registry: ProviderRegistry): IO[List[ModelCandidate]] =
@@ -244,7 +244,7 @@ object ModelDecision:
         .flatMap(_.get(name))
         .flatMap(_.preferred)
         .orElse(if name == "delegate-judge" then currentConfig.judge.flatMap(_.utilityModel) else None)
-      def mainRoute = registry.getCandidatesForAgent(nebflow.core.SchemePolicy.nebulaChain())
+      def mainRoute = registry.getCandidatesForAgent(nebflow.core.SchemePolicy.botDefaultChain())
       explicitRoute match
         case Some(ref) =>
           registry.scheduleRestrictionFor(ref).flatMap {

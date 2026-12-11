@@ -151,33 +151,101 @@ const SUBAGENT_LEGACY_EXACT = new Set([
 ]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** @type {Map<string, string>|null} */
-let botNamesCache = null;
-async function ensureBotNames(buckets) {
+/** @type {Map<string, any>|null} */
+let botDirectory = null;
+/**
+ * Bot 目录缓存（`GET /api/bots`：id → 记录，含 name / avatar / avatarUrl）。
+ * 面板「按 Bot 拆分」的每一行都要头像与 Bot 名，所以这里存整条记录，不只名字。
+ */
+async function ensureBotDirectory(buckets) {
   const hasBot = (buckets || []).some((b) => /^(bot:|bot-sess-)/i.test(String(b.key || '')));
-  if (!hasBot || botNamesCache !== null) return;
+  if (!hasBot || botDirectory !== null) return;
   try {
     const resp = await fetch('/api/bots', { headers: authHeaders() });
-    if (!resp.ok) { botNamesCache = new Map(); return; }
+    if (!resp.ok) { botDirectory = new Map(); return; }
     const data = await resp.json();
     const map = new Map();
     for (const b of (data?.bots || (Array.isArray(data) ? data : []))) {
-      if (b && b.id && b.name) map.set(String(b.id), String(b.name));
+      if (b && b.id) map.set(String(b.id), b);
     }
-    botNamesCache = map;
+    botDirectory = map;
   } catch {
-    botNamesCache = new Map();
+    botDirectory = new Map();
   }
 }
 
-/** Map raw/canonical agent bucket keys to human-readable 3-class labels. */
+function botRecordOf(botId) {
+  const id = String(botId || '');
+  const fromState = Array.isArray(state.bots)
+    ? state.bots.find((b) => b && (b.id === id || b.sessionId === 'bot-sess-' + id))
+    : null;
+  return fromState || (botDirectory ? botDirectory.get(id) : null) || null;
+}
+
+const BOT_DEFAULT_ID = 'bot-default';
+const HEX_COLOR_RE = /^#([0-9a-f]{3,8})$/i;
+
+/**
+ * Bot 头像节点（按 Bot 拆分批，2026-12-11）：有上传头像 ⇒
+ * `<img src="/api/bots/:id/avatar">`；无头像 ⇒ `/api/bots` 的 `avatar` color/pattern
+ * 首字块兜底（色块 + Bot 名首字），绝不留空位。
+ */
+function botAvatarNode(botId, size = 20) {
+  const id = String(botId || '');
+  const bot = botRecordOf(id);
+  const wrap = el('span', 'ud-bot-avatar');
+  wrap.style.width = size + 'px';
+  wrap.style.height = size + 'px';
+  wrap.style.flex = '0 0 ' + size + 'px';
+  const url = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = (bot && bot.name) ? String(bot.name) : id;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.width = size;
+    img.height = size;
+    img.addEventListener('error', () => {
+      img.replaceWith(botInitialBlock(bot, id, size));
+    }, { once: true });
+    wrap.appendChild(img);
+    return wrap;
+  }
+  wrap.appendChild(botInitialBlock(bot, id, size));
+  return wrap;
+}
+
+/** 无上传头像时的首字块（颜色取自 `/api/bots` 的 `avatar.color`）。 */
+function botInitialBlock(bot, botId, size) {
+  const block = el('span', 'ud-bot-initial');
+  const raw = bot && bot.avatar && typeof bot.avatar.color === 'string' ? bot.avatar.color.trim() : '';
+  const color = HEX_COLOR_RE.test(raw) ? raw : '';
+  if (color) block.style.background = color;
+  block.style.width = size + 'px';
+  block.style.height = size + 'px';
+  block.style.fontSize = Math.max(9, Math.round(size * 0.5)) + 'px';
+  const name = (bot && bot.name) ? String(bot.name).trim() : String(botId || '');
+  block.textContent = (name.replace(/^bot:/, '').charAt(0) || 'B').toUpperCase();
+  return block;
+}
+
+/** 用量类别（第二维）显示名。 */
+export function categoryLabel(rawKey) {
+  const k = String(rawKey || '').trim().toLowerCase();
+  if (!k) return '';
+  const direct = 'usage.cat.' + k;
+  const label = t(direct);
+  return label === direct ? k : label;
+}
+
+/** Map raw/canonical usage bucket keys to human-readable labels (按 Bot 拆分). */
 export function agentDisplayName(rawKey) {
   const k = String(rawKey || '').trim();
   if (!k) return '';
   const lower = k.toLowerCase();
-  if (lower === 'nebula' || lower === 'main' || lower.startsWith('ask-') || lower.startsWith('temp-') || UUID_RE.test(lower)) {
-    return t('usage.agentLabel.main');
-  }
+  // 临时会话单独成行（不混进任何 Bot）
+  if (lower === 'temp') return t('usage.agentLabel.temp');
   if (lower === 'small-llm') return t('usage.agentLabel.smallLlm');
   if (AGENT_SITE_KEYS[lower]) return t(AGENT_SITE_KEYS[lower]);
   if (lower.startsWith('delegate-card:')) return t('usage.agentLabel.cardDigest');
@@ -186,11 +254,16 @@ export function agentDisplayName(rawKey) {
   }
   if (lower.startsWith('bot:') || lower.startsWith('bot-sess-')) {
     const botId = lower.startsWith('bot:') ? k.slice(4) : k.slice('bot-sess-'.length);
-    const bot = Array.isArray(state.bots)
-      ? state.bots.find((b) => b && (b.id === botId || b.sessionId === 'bot-sess-' + botId))
-      : null;
-    const name = (bot && bot.name) ? bot.name : (botNamesCache?.get(botId) || botId);
-    return t('usage.agentLabel.bot', { name });
+    const bot = botRecordOf(botId);
+    const name = (bot && bot.name) ? String(bot.name) : '';
+    if (name) return t('usage.agentLabel.bot', { name });
+    return botId === BOT_DEFAULT_ID ? t('usage.agentLabel.botDefault') : botId;
+  }
+  if (lower === 'nebula' || lower === 'main' || lower.startsWith('ask-') || UUID_RE.test(lower)) {
+    // 历史桶键（按 Bot 拆分前记成 Nebula / main）：归平台默认 Bot
+    const bot = botRecordOf(BOT_DEFAULT_ID);
+    const name = (bot && bot.name) ? String(bot.name) : '';
+    return name ? t('usage.agentLabel.bot', { name }) : t('usage.agentLabel.botDefault');
   }
   return k;
 }
@@ -557,7 +630,7 @@ async function loadSummary() {
     topModel = tm ? tm.key : '';
     topModelCost = tm ? (tm.costEquivalent || 0) : 0;
 
-    await ensureBotNames(agents.buckets);
+    await ensureBotDirectory(agents.buckets);
     populateFilterOptions(agents);
     renderSummary();
     const emptyEl = document.getElementById('usage-empty');
@@ -724,7 +797,25 @@ function renderSummaryCards() {
     hitSub, true);
   cards.push(hitCard);
 
-  cards.push(card(t('usage.topAgent'), topAgent ? agentDisplayName(topAgent) : t('usage.noData'), '', topAgent ? fmtTokens(topAgentCost) : ''));
+  // 最耗 agent 卡片（按 Bot 拆分批）：头像 + Bot 名，名字不截断（`.ud-topagent-name`
+  // 允许换行，见 usage.css）。无 Bot 归属的桶键（子智能体 / 小 LLM 站点）照旧纯文本。
+  const topAgentLabel = topAgent ? agentDisplayName(topAgent) : '';
+  let topAgentValue = t('usage.noData');
+  if (topAgent) {
+    const node = el('span', 'ud-topagent');
+    if (/^(bot:|bot-sess-)/i.test(topAgent)) {
+      const botId = topAgent.toLowerCase().startsWith('bot:')
+        ? topAgent.slice(4)
+        : topAgent.slice('bot-sess-'.length);
+      node.appendChild(botAvatarNode(botId, 22));
+    }
+    const nm = el('span', 'ud-topagent-name', topAgentLabel);
+    nm.title = topAgentLabel;
+    node.appendChild(nm);
+    topAgentValue = node;
+  }
+
+  cards.push(card(t('usage.topAgent'), topAgentValue, topAgentLabel, topAgent ? fmtTokens(topAgentCost) : ''));
   cards.push(card(t('usage.topModel'), topModel || t('usage.noData'), '', topModel ? fmtTokens(topModelCost) : ''));
 
   for (const c of cards) wrap.appendChild(c);
@@ -732,9 +823,12 @@ function renderSummaryCards() {
 function card(label, value, title, sub, trend) {
   const c = el('div', 'ud-card');
   c.setAttribute('role', 'group');
-  c.setAttribute('aria-label', label + ' ' + value);
+  const isNode = value && typeof value === 'object' && value.nodeType === 1;
+  c.setAttribute('aria-label', label + ' ' + (isNode ? (value.textContent || '') : value));
   const l = el('div', 'ud-card-label', label);
-  const v = el('div', 'ud-card-value', value);
+  const v = el('div', 'ud-card-value' + (isNode ? ' ud-card-value-node' : ''));
+  if (isNode) v.appendChild(value);
+  else v.textContent = value;
   if (title) c.title = title;
   c.append(l, v);
   if (sub) {
@@ -1086,6 +1180,8 @@ async function loadDrill(dateKey) {
   const to = addDays(from, 1);
   const fp = filterParams();
   const dimFp = heatDim !== 'total' && heatDimValue ? { [heatDim]: heatDimValue } : {};
+  // 行内「类别明细」二次聚合沿用同一窗口（含维度过滤）。
+  drillWindow = { from, to, extra: dimFp };
   drill.innerHTML = '';
   const header = el('div', 'ud-drill-header');
   const dTitle = el('span', '', t('usage.drilldownTitle', { date: fmtDateLong(from) }));
@@ -1129,6 +1225,9 @@ async function loadDrill(dateKey) {
       drill.appendChild(el('div', 'ud-drill-empty', t('usage.drillEmpty')));
       return;
     }
+    // 头像目录必须在画排行/画表之前就位（Bot 行要 `<img>` 而不是首字块兜底）：钻取面
+    // 是「按 Bot 拆分」的主要读面，不能只靠概览面预热目录。
+    if (drillDim === 'agent') await ensureBotDirectory(buckets);
     renderRank(rankWrap, buckets);
     renderTable(drill, buckets);
   } catch (err) {
@@ -1152,7 +1251,18 @@ function renderRank(wrap, buckets) {
     for (const b of rows) {
       const hr = hitRateOf(b) || 0;
       const row = el('div', 'ud-rank-row');
-      const key = el('span', 'ud-rank-key', drillDim === 'agent' ? agentDisplayName(b.key) : b.key);
+      const key = el('span', 'ud-rank-key');
+      if (drillDim === 'agent') {
+        if (/^(bot:|bot-sess-)/i.test(String(b.key || ''))) {
+          const botId = String(b.key).toLowerCase().startsWith('bot:')
+            ? String(b.key).slice(4)
+            : String(b.key).slice('bot-sess-'.length);
+          key.appendChild(botAvatarNode(botId, 16));
+        }
+        key.appendChild(el('span', 'ud-keyname', agentDisplayName(b.key)));
+      } else {
+        key.textContent = b.key;
+      }
       if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider') key.title = t('usage.noCacheReported');
       const bar = el('div', 'ud-rank-bar');
       const fill = el('div', 'ud-rank-bar-fill');
@@ -1190,9 +1300,15 @@ function renderTable(drill, buckets) {
   for (const b of sorted) {
     const tr = document.createElement('tr');
     tr.setAttribute('role', 'row');
+    // 归属键落成行属性（按 Bot 拆分批 2026-12-11）：Bot 行/子智能体行/临时会话行都要
+    // 可被「同一行」定位（头像、展开钮、类别明细行都挂在它下面），键值保持原始 token
+    // （`bot:<id>` / `subagent` / `temp` …），显示名才走本地化。
+    if (drillDim === 'agent') tr.dataset.agentKey = String(b.key || '');
     const tdKey = document.createElement('td');
     tdKey.setAttribute('role', 'rowheader');
-    tdKey.textContent = drillDim === 'agent' ? agentDisplayName(b.key) : b.key;
+    tdKey.className = 'ud-keycell';
+    if (drillDim === 'agent') renderAgentKeyCell(tdKey, String(b.key || ''));
+    else tdKey.textContent = b.key;
     if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider' && !hasCacheData(b)) tdKey.title = t('usage.noCacheReported');
     tr.appendChild(tdKey);
     const vals = [b.count || 0, b.inputTokens || 0, b.outputTokens || 0, b.cacheReadTokens || 0, b.cacheWriteTokens || 0, totalOf(b)];
@@ -1212,9 +1328,101 @@ function renderTable(drill, buckets) {
     }
     tr.appendChild(tdH);
     tbody.appendChild(tr);
+    if (drillDim === 'agent') {
+      const detail = document.createElement('tr');
+      detail.setAttribute('role', 'row');
+      detail.className = 'ud-catrow';
+      detail.dataset.catFor = String(b.key || '');
+      detail.hidden = true;
+      const td = document.createElement('td');
+      td.colSpan = cols.length;
+      detail.appendChild(td);
+      tbody.appendChild(detail);
+    }
   }
   table.appendChild(tbody);
   drill.appendChild(table);
+}
+
+/** 钻取窗口（表内展开类别明细时按同一窗口二次聚合）。 */
+let drillWindow = { from: 0, to: 0 };
+
+/**
+ * 归属键单元格（按 Bot 拆分批）：Bot 行 = 头像 + Bot 名 + 类别展开钮；其余键原样。
+ * 展开后按 `dim=category&agent=<key>` 二次聚合，行内列出该 Bot 的类别明细
+ * （default / subagent / small-llm / temp …），临时会话单独成行。
+ */
+function renderAgentKeyCell(td, key) {
+  const row = el('div', 'ud-keyrow');
+  const cluster = el('span', 'ud-keylabel');
+  if (/^(bot:|bot-sess-)/i.test(key)) {
+    const botId = key.toLowerCase().startsWith('bot:') ? key.slice(4) : key.slice('bot-sess-'.length);
+    cluster.appendChild(botAvatarNode(botId, 20));
+  }
+  const label = agentDisplayName(key);
+  const nameEl = el('span', 'ud-keyname', label);
+  nameEl.title = label;
+  cluster.appendChild(nameEl);
+  row.appendChild(cluster);
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'ud-cat-toggle glass-control cfg-btn cfg-btn-sm';
+  toggle.textContent = t('usage.cat.expand');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-label', t('usage.cat.expand') + ' — ' + label);
+  row.appendChild(toggle);
+  td.appendChild(row);
+  // 明细行必须在**点击时**解析：本函数在 `tr.appendChild(tdKey)` 之前调用，
+  // 渲染期 `td.parentElement` 仍是 null（此前读 null ⇒ 展开永远停在 hidden）。
+  const detailRowOf = () => /** @type {HTMLElement|null} */ (td.parentElement?.nextElementSibling || null);
+  toggle.addEventListener('click', async () => {
+    const detailRow = detailRowOf();
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    if (open) {
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.textContent = t('usage.cat.expand');
+      if (detailRow) { detailRow.hidden = true; }
+      return;
+    }
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.textContent = t('usage.cat.collapse');
+    if (!detailRow) return;
+    detailRow.hidden = false;
+    const cell = /** @type {HTMLElement} */ (detailRow.firstElementChild);
+    if (!cell || cell.dataset.loaded === '1') return;
+    cell.innerHTML = '';
+    cell.appendChild(el('div', 'ud-cat-loading', t('usage.loading')));
+    try {
+      const agg = await fetchAgg({
+        ...filterParams(),
+        ...(drillWindow.extra || {}),
+        dim: 'category',
+        agent: key,
+        from: drillWindow.from,
+        to: drillWindow.to,
+      });
+      cell.innerHTML = '';
+      const list = el('div', 'ud-cat-list');
+      list.appendChild(el('div', 'ud-cat-title', t('usage.cat.title')));
+      const cats = (agg.buckets || []).slice().sort((a, b2) => totalOf(b2) - totalOf(a));
+      if (cats.length === 0) list.appendChild(el('div', 'ud-cat-empty', t('usage.noData')));
+      for (const c of cats) {
+        const line = el('div', 'ud-cat-line');
+        line.dataset.cat = String(c.key);
+        line.append(
+          el('span', 'ud-cat-name', categoryLabel(c.key)),
+          el('span', 'ud-cat-total', fmtTokens(totalOf(c))),
+          el('span', 'ud-cat-calls', String(c.count || 0)),
+        );
+        list.appendChild(line);
+      }
+      cell.appendChild(list);
+      cell.dataset.loaded = '1';
+    } catch {
+      cell.innerHTML = '';
+      cell.appendChild(el('div', 'ud-cat-empty', t('usage.loadError')));
+    }
+  });
 }
 
 // ── i18n ────────────────────────────────────────────────────────────

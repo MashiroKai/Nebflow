@@ -6,16 +6,16 @@ import nebflow.shared.AgentModelConfig
 import scala.jdk.CollectionConverters.*
 
 /**
- * 会话模型三类收敛（2026-12-11 拍板）：
- *   - 主会话默认模型（`main` → `Nebula`，含 `ask-` / `temp-`）
- *   - Bot 模型（`BotIdentityResolver`）
+ * 会话模型三类收敛 + Bot 默认模型槽（2026-12-11 拍板）：
+ *   - Bot 默认模型（`bot-default`，含 `ask-` / `temp-`）——模型类与根 agent 身份解耦，
+ *     槽目录 `agents/bot-default/`；`main` / `Nebula` 只是历史**别名**。
  *   - 子智能体默认模型（`subagent`，所有 `delegate-*` 无论 mode 为何或缺席/未知，
  *     以及 `subagent-` / `dispatcher-` / `dag-` / `node-` / `kernel-` 统一归此槽）
  *   - 通用小 LLM（`small-llm` 辅助调用槽）
  */
 class ModelRolesSpec extends FunSuite:
 
-  test("small LLM slot is settable and resolves its own chain before main") {
+  test("small LLM slot is settable and resolves its own chain before the Bot default slot") {
     assert(ModelRoles.isSlot("small-llm"))
     assert(ModelRoles.isVirtualSlot("small-llm"))
     assert(SchemePolicy.isSettable("small-llm"))
@@ -24,7 +24,7 @@ class ModelRolesSpec extends FunSuite:
     try
       nebflow.shared.PathUtil.setDataRoot(tmp)
       os.write.over(
-        tmp / "agents" / "Nebula" / "agent.json",
+        tmp / "agents" / "bot-default" / "agent.json",
         """{"model":{"preferred":"p/main"}}""",
         createFolders = true
       )
@@ -55,7 +55,7 @@ class ModelRolesSpec extends FunSuite:
     try
       nebflow.shared.PathUtil.setDataRoot(tmp)
       os.write.over(
-        tmp / "agents" / "Nebula" / "agent.json",
+        tmp / "agents" / "bot-default" / "agent.json",
         """{"model":{"preferred":"p/main"}}""",
         createFolders = true
       )
@@ -64,7 +64,7 @@ class ModelRolesSpec extends FunSuite:
       assertEquals(
         events.count(e =>
           e.getLevel == ch.qos.logback.classic.Level.WARN &&
-            e.getFormattedMessage.contains("falling back to the main model")
+            e.getFormattedMessage.contains("falling back to the Bot default model")
         ),
         1
       )
@@ -84,26 +84,32 @@ class ModelRolesSpec extends FunSuite:
     end try
   }
 
-  test("converged slots = main/subagent/small-llm; legacy kernel/dispatcher/node retired") {
+  test("converged slots = bot-default/subagent/small-llm; legacy kernel/dispatcher/node retired") {
     assertEquals(
       ModelRoles.Slots.map(_._1),
-      List("main", "subagent", "small-llm")
+      List("bot-default", "subagent", "small-llm")
     )
     val byWire = ModelRoles.Slots.map { case (w, _, slot) => w -> slot }.toMap
-    assertEquals(byWire("main"), SchemePolicy.NebulaName)
+    assertEquals(byWire("bot-default"), ModelRoles.BotDefaultSlot)
     assertEquals(byWire("subagent"), "subagent")
     assertEquals(byWire("small-llm"), "small-llm")
+    // 旧类别标识 `main` 不再在册（只剩别名语义）。
+    assert(!ModelRoles.Slots.exists(_._1 == "main"))
+    assert(!ModelRoles.Slots.exists(_._1 == "Nebula"))
   }
 
-  test("virtual slots = subagent/small-llm; isSlot rejects retired hidden slots") {
-    assertEquals(ModelRoles.VirtualSlots, Set("subagent", "small-llm"))
-    List("subagent", "small-llm").foreach(n => assert(ModelRoles.isVirtualSlot(n)))
-    List("main", "Nebula").foreach(n => assert(!ModelRoles.isVirtualSlot(n)))
-    List("main", "Nebula", "subagent", "small-llm").foreach(n => assert(ModelRoles.isSlot(n)))
+  test("virtual slots = bot-default/subagent/small-llm; isSlot rejects retired hidden slots") {
+    assertEquals(ModelRoles.VirtualSlots, Set("bot-default", "subagent", "small-llm"))
+    List("bot-default", "subagent", "small-llm").foreach(n => assert(ModelRoles.isVirtualSlot(n)))
+    List("kernel", "node", "project-dispatcher", "nebflow").foreach(n => assert(!ModelRoles.isVirtualSlot(n)))
+    List("bot-default", "subagent", "small-llm").foreach(n => assert(ModelRoles.isSlot(n)))
     List("kernel", "node", "dispatcher", "project-dispatcher", "nebflow", "kernel-agent", "").foreach { n =>
       assert(!ModelRoles.isSlot(n), s"retired/unknown '$n' must not be a slot")
     }
-    assertEquals(ModelRoles.canonicalSlotName("main"), "Nebula")
+    // 历史别名归一到同一规范槽目录（REST 兼容面靠这条）。
+    assertEquals(ModelRoles.canonicalSlotName("bot-default"), "bot-default")
+    assertEquals(ModelRoles.canonicalSlotName("main"), "bot-default")
+    assertEquals(ModelRoles.canonicalSlotName("Nebula"), "bot-default")
     assertEquals(ModelRoles.canonicalSlotName("subagent"), "subagent")
     assertEquals(ModelRoles.canonicalSlotName("small-llm"), "small-llm")
     assertEquals(ModelRoles.canonicalSlotName("Coder"), "Coder")
@@ -128,9 +134,9 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.slotOfSessionId(Some("dag-node-1-2")), Some("subagent"))
     assertEquals(ModelRoles.slotOfSessionId(Some("node-proj-1")), Some("subagent"))
     assertEquals(ModelRoles.slotOfSessionId(Some("kernel-xyz")), Some("subagent"))
-    // main family
-    assertEquals(ModelRoles.slotOfSessionId(Some("ask-a0d6ad6e")), Some("Nebula"))
-    assertEquals(ModelRoles.slotOfSessionId(Some("temp-a0d6ad6e")), Some("Nebula"))
+    // Bot default family
+    assertEquals(ModelRoles.slotOfSessionId(Some("ask-a0d6ad6e")), Some("bot-default"))
+    assertEquals(ModelRoles.slotOfSessionId(Some("temp-a0d6ad6e")), Some("bot-default"))
     // unclassified
     assertEquals(ModelRoles.slotOfSessionId(Some("sess-0001")), None)
     assertEquals(ModelRoles.slotOfSessionId(Some("")), None)
@@ -193,7 +199,7 @@ class ModelRolesSpec extends FunSuite:
     end try
   }
 
-  test("pinOwnerSlot owns subagent/main families, not slotless background families or blank ids") {
+  test("pinOwnerSlot owns subagent/bot-default families, not slotless background families or blank ids") {
     assertEquals(ModelRoles.pinOwnerSlot("delegate-kernel-9f8e7d6c"), Some("subagent"))
     assertEquals(ModelRoles.pinOwnerSlot("delegate-abc123", Some("subagent")), Some("subagent"))
     assertEquals(ModelRoles.pinOwnerSlot("delegate-abc123"), Some("subagent"))
@@ -201,12 +207,12 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.pinOwnerSlot("dispatcher-1a2b3c4d"), Some("subagent"))
     assertEquals(ModelRoles.pinOwnerSlot("dag-node-1-2"), Some("subagent"))
     assertEquals(ModelRoles.pinOwnerSlot("subagent-1a2b3c4d"), Some("subagent"))
-    assertEquals(ModelRoles.pinOwnerSlot("ask-a0d6ad6e"), Some(SchemePolicy.NebulaName))
+    assertEquals(ModelRoles.pinOwnerSlot("ask-a0d6ad6e"), Some(ModelRoles.BotDefaultSlot))
 
     val mainId = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
     assertEquals(ModelRoles.slotOfSessionId(Some(mainId)), None)
-    assertEquals(ModelRoles.pinOwnerSlot(mainId), Some(SchemePolicy.NebulaName))
-    assertEquals(ModelRoles.pinOwnerSlot("  sess-0001 "), Some(SchemePolicy.NebulaName))
+    assertEquals(ModelRoles.pinOwnerSlot(mainId), Some(ModelRoles.BotDefaultSlot))
+    assertEquals(ModelRoles.pinOwnerSlot("  sess-0001 "), Some(ModelRoles.BotDefaultSlot))
 
     val unowned = List("subtask-1a2b3c4d", "workflow-1a2b3c4d", "external-codex-7cf3", "", "   ")
     unowned.foreach { id =>
@@ -215,24 +221,31 @@ class ModelRolesSpec extends FunSuite:
     nebflow.shared.SessionScope.BackgroundAgentPrefixes.foreach { prefix =>
       assertNotEquals(
         ModelRoles.pinOwnerSlot(s"${prefix}1a2b3c4d"),
-        Some(SchemePolicy.NebulaName),
-        s"background family '$prefix' must not be owned by the main slot"
+        Some(ModelRoles.BotDefaultSlot),
+        s"background family '$prefix' must not be owned by the Bot default slot"
       )
     }
   }
 
-  test("ask session reads main/Nebula sidecar") {
+  test("ask session reads the bot-default sidecar (not the root agent home)") {
     val original = nebflow.shared.PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-ask-model-role-")
     try
       nebflow.shared.PathUtil.setDataRoot(tmp)
       os.write.over(
-        tmp / "agents" / "Nebula" / "agent.json",
+        tmp / "agents" / "bot-default" / "agent.json",
         """{"model":{"preferred":"zhipu/glm-5.3-flash"}}""",
         createFolders = true
       )
       val chain = ModelRoles.slotChainOf(Some("ask-a0d6ad6e"))
       assertEquals(chain.flatMap(_.preferred), Some("zhipu/glm-5.3-flash"))
+      // 根 agent 家里的 model 字段已不是权威读面（迁移后它根本不存在）。
+      os.write.over(
+        tmp / "agents" / "Nebula" / "agent.json",
+        """{"name":"Nebula"}""",
+        createFolders = true
+      )
+      assertEquals(ModelRoles.slotChainOf(Some("ask-a0d6ad6e")).flatMap(_.preferred), Some("zhipu/glm-5.3-flash"))
     finally
       nebflow.shared.PathUtil.setDataRoot(original)
       os.remove.all(tmp)
@@ -245,8 +258,8 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.effectiveModel(None, Some("sess-0001")), None)
   }
 
-  test("write gate: only converged 3-slot model names are settable") {
-    List("main", "subagent", "small-llm", "Nebula").foreach { n =>
+  test("write gate: converged slots and their historical aliases are settable") {
+    List("bot-default", "subagent", "small-llm", "main", "Nebula").foreach { n =>
       assert(SchemePolicy.isSettable(n), s"$n must be settable")
     }
     List("kernel", "dispatcher", "node", "project-dispatcher", "nebflow", "general").foreach { n =>

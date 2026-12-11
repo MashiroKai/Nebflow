@@ -6,11 +6,11 @@
   {"file":"js/fleetUpdate.js","line":306,"reason":"Legacy fleet update selector pending migration."},
   {"file":"js/llmFailureCard.js","line":395,"reason":"Legacy LLM failure card selector pending migration."},
   {"file":"js/mcpCard.js","line":224,"reason":"Legacy MCP card selector pending migration."},
-  {"file":"js/modelPanel.js","line":394,"reason":"Legacy model-add selector pending migration."},
-  {"file":"js/modelPanel.js","line":815,"reason":"Legacy role model selector pending migration."},
-  {"file":"js/modelPanel.js","line":1124,"reason":"Legacy small model selector pending migration."},
-  {"file":"js/modelPanel.js","line":1400,"reason":"Legacy provider group selector pending migration."},
-  {"file":"js/modelPanel.js","line":1501,"reason":"Small-LLM panel group selector pending migration."},
+  {"file":"js/modelPanel.js","line":399,"reason":"Legacy model-add selector pending migration."},
+  {"file":"js/modelPanel.js","line":820,"reason":"Legacy role model selector pending migration."},
+  {"file":"js/modelPanel.js","line":1129,"reason":"Legacy small model selector pending migration."},
+  {"file":"js/modelPanel.js","line":1409,"reason":"Legacy provider group selector pending migration."},
+  {"file":"js/modelPanel.js","line":1510,"reason":"Small-LLM panel group selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":92,"reason":"Legacy orb state selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":100,"reason":"Legacy orb base selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":114,"reason":"Legacy orb source selector pending migration."},
@@ -24,5 +24,5 @@
   {"file":"js/socialPanel.js","line":1109,"reason":"Legacy configuration-driven social selector pending migration."},
   {"file":"js/termSearch.js","line":201,"reason":"Legacy term search filter selector pending migration."},
   {"file":"js/updateCheck.js","line":477,"reason":"Legacy update channel selector pending migration."},
-  {"file":"js/usageDashboard.js","line":249,"reason":"Legacy usage filter selectors pending migration."}
+  {"file":"js/usageDashboard.js","line":322,"reason":"Legacy usage filter selectors pending migration."}
 ]

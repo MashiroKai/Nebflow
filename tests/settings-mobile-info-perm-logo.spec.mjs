@@ -40,7 +40,7 @@ function buildApiStubs() {
       },
     },
     '/api/safety': { body: { defaultMode: 'confirm-edits' } },
-    '/api/agents/Nebula/model': {
+    '/api/agents/bot-default/model': {
       body: {
         mode: 'explicit',
         chain: { preferred: 'anthropic/claude-sonnet-4', fallbacks: [] },
@@ -164,7 +164,7 @@ async function run() {
 
     // Open 3-model defaults disclosure via touch tap
     await pMob.locator('[data-settings-disclosure="models"]').tap();
-    await pMob.waitForSelector('#model-chain-section-body [data-role="Nebula"]', { state: 'visible' });
+    await pMob.waitForSelector('#model-chain-section-body [data-role="bot-default"]', { state: 'visible' });
     await settle(pMob, 250);
 
     // Verify redundant hint text removed
@@ -238,7 +238,7 @@ async function run() {
     await pDesk.click('#settings-btn');
     await pDesk.waitForSelector('#settings-modal', { state: 'visible' });
     await pDesk.click('[data-settings-disclosure="models"]');
-    await pDesk.waitForSelector('#model-chain-section-body [data-role="Nebula"]', { state: 'visible' });
+    await pDesk.waitForSelector('#model-chain-section-body [data-role="bot-default"]', { state: 'visible' });
     assert.equal(await pDesk.locator('#model-chain-hint').count(), 0, 'desktop: #model-chain-hint must be removed');
 
     await assertSafetySingleRowAndNoDuplicate(pDesk, 'desktop');

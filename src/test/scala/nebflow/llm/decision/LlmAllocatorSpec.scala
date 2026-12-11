@@ -107,7 +107,7 @@ class LlmAllocatorSpec extends CatsEffectSuite:
           IO { chosen = model.flatMap(_.preferred); Nil }
       IO {
         os.write.over(
-          tmp / "agents" / "Nebula" / "agent.json",
+          tmp / "agents" / "bot-default" / "agent.json",
           """{"model":{"preferred":"p/main"}}""",
           createFolders = true
         )

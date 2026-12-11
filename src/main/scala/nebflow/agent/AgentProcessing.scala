@@ -96,34 +96,55 @@ private[agent] object AgentProcessing:
           // Structured usage telemetry (token dashboard): record provider/model/
           // agent/session + token buckets for every successful LLM call. model
           // arrives as "providerId/modelId" from aggregateChunks.
+          //
+          // 用量按 Bot 拆分批（2026-12-11 拍板）：行上带**归属 Bot**
+          // （`botId`）+ **类别**（第二维：default / subagent / temp）。归属解析
+          // 走 `BotIdentityResolver.resolveBotIdForUsageRecord`——主腿 = 本会话
+          // 自身的 Bot（根会话 / ask 归 `bot-default`）、子智能体腿沿
+          // `AgentRecord.ownerBotId` 父链继承；解析失败只降级为 None（面板显示
+          // 「未归属」），绝不丢行、绝不阻断轮次。
           val usageRecordIO: IO[Unit] =
             (result.usage, result.model) match
               case (Some(u), Some(modelRef)) =>
                 val idx = modelRef.indexOf('/')
                 val (provider, model) =
                   if idx > 0 then (modelRef.take(idx), modelRef.drop(idx + 1)) else ("unknown", modelRef)
-                val isBotSession = state.sessionId.exists(id => id.startsWith("bot-sess-") || id.startsWith("bot:"))
+                val isTempSession = state.sessionId.exists(_.trim.startsWith("temp-"))
                 val usageClass =
                   if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
-                  else if isBotSession then Some("bot")
-                  else Some(nebflow.core.ModelRoles.MainWire)
-                resources.usageRecordStore
-                  .record(
-                    nebflow.core.LlmUsageRecord(
-                      timestamp = System.currentTimeMillis(),
-                      provider = provider,
-                      model = model,
-                      agent = agentDef.name,
-                      sessionId = state.sessionId,
-                      inputTokens = u.inputTokens,
-                      outputTokens = u.outputTokens,
-                      cacheReadTokens = u.cacheReadTokens.getOrElse(0),
-                      cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
-                      requestId = result.requestId,
-                      usageClass = usageClass,
-                      siteId = Some(nebflow.llm.kernel.KernelCallSites.MainAgent.id)
-                    )
-                  )
+                  else if isTempSession then Some(nebflow.core.UsageAggCache.CategoryTemp)
+                  else Some(nebflow.core.UsageAggCache.CategoryDefault)
+                val botIdIO: IO[Option[String]] =
+                  resources.agentRegistry.get
+                    .flatMap { reg =>
+                      BotIdentityResolver.resolveBotIdForUsageRecord(
+                        state.sessionId,
+                        reg,
+                        resources.sessionStore
+                      )
+                    }
+                    .handleErrorWith(_ => IO.pure(None))
+                botIdIO
+                  .flatMap { botId =>
+                    resources.usageRecordStore
+                      .record(
+                        nebflow.core.LlmUsageRecord(
+                          timestamp = System.currentTimeMillis(),
+                          provider = provider,
+                          model = model,
+                          agent = agentDef.name,
+                          sessionId = state.sessionId,
+                          inputTokens = u.inputTokens,
+                          outputTokens = u.outputTokens,
+                          cacheReadTokens = u.cacheReadTokens.getOrElse(0),
+                          cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
+                          requestId = result.requestId,
+                          usageClass = usageClass,
+                          siteId = Some(nebflow.llm.kernel.KernelCallSites.MainAgent.id),
+                          botId = botId
+                        )
+                      )
+                  }
                   .handleErrorWith(e =>
                     // 2026-09-10 死日志修复：warn 已返回 IO[Unit]，再包 IO(...) 得 IO[IO[Unit]]（静默）。
                     NebflowLogger

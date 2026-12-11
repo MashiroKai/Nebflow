@@ -41,7 +41,8 @@ const PROVIDERS = {
 };
 const MAIN = { preferred: 'cmdcode/deepseek/deepseek-v4-flash', fallbacks: [] };
 const SUBAGENT = { preferred: 'IricalGpt/gpt-6.1-terra', fallbacks: [] };
-const sim = { chains: { Nebula: MAIN, subagent: SUBAGENT }, puts: [] };
+// 三类收敛批（2026-12-11）：Bot 默认链住在独立槽目录 `bot-default`（不再叫 Nebula）。
+const sim = { chains: { 'bot-default': MAIN, subagent: SUBAGENT }, puts: [] };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -90,7 +91,7 @@ await page.route('**/api/**', (r) => {
       sim.chains[role] = body && body.model ? body.model : null;
     }
     const own = sim.chains[role];
-    const effective = own || sim.chains.Nebula;
+    const effective = own || sim.chains['bot-default'];
     return r.fulfill({
       json: {
         mode: own ? 'explicit' : 'follow', chain: own, effectiveChain: effective,
@@ -121,33 +122,23 @@ await sleep(600);
 await page.click('#settings-btn');
 const disclosure = page.locator('#model-chain-section [data-settings-disclosure="models"]');
 if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
-await page.waitForSelector('#model-chain-section-body [data-role="Nebula"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
+await page.waitForSelector('#model-chain-section-body [data-role="bot-default"] .mp-settings-role-model', { state: 'visible', timeout: 15000 });
 await sleep(350);
 
-/* ── 档位（渐进披露批 2026-11-21 作者令）：分叉注记只在**开档**渲染；关档披露体收起
- * 且清空（不是置灰——注记与 follower 卡一并不渲染）。③④ 的「槽行回显 / 清除独立配置」
- * 必须在开档验（开关真点击）。 */
+/* ── 3-model-defaults 批（fe114a90d，2026-12-10）起设置页没有档位开关：三类默认模型行
+ * 恒在册，分叉注记随之恒渲染（无需先「开档」）。本 helper 只等行铺出。 */
 async function enterSeparate() {
-  const sw = page.locator('#model-mode-switch');
-  if (await sw.getAttribute('aria-checked') !== 'true') {
-    await sw.click();
-    await page.waitForFunction(
-      () => document.querySelector('#model-mode-switch')?.getAttribute('aria-checked') === 'true',
-      null, { timeout: 5000 });
-  }
   await page.waitForSelector('#model-role-select-subagent', { state: 'visible', timeout: 15000 });
   await sleep(250);
 }
 
 const note = page.locator('#model-chain-diverged-note');
-/* ① 关档：注记零残留（渐进披露：收起 = 不渲染） */
-ok('① 关档不渲染分叉注记（披露体零子件）', await note.count() === 0);
 await enterSeparate();
-/* ① 开档：注记在场 + 文案 */
+/* ① 注记在场 + 文案 */
 ok('① 分叉注记在场（subagent 显式 ⇒ 设置页节点破分叉）', await note.count() === 1);
 const noteText = (await note.textContent() || '').trim();
 ok('① 注记文案含类别标签与「不受主链影响」',
-  noteText.includes('subagent') && noteText.includes('已独立配置') && noteText.includes('不受主链影响'), noteText);
+  noteText.includes('子智能体') && noteText.includes('已独立配置') && noteText.includes('不受主链影响'), noteText);
 ok('① 注记不把主agent行算作分叉（只报 follower 槽）', !noteText.includes('主agent') && !noteText.includes('Main agent'), noteText);
 
 /* ①-b switch 批的排版判据：引导语与类别名分成两级（引导语 1 行 + 胶囊 n 枚），
@@ -165,7 +156,7 @@ const noteParts = await page.evaluate(() => {
 });
 ok('①-b 注记 = 引导语 + 类别胶囊（类别名不再串在句子里）',
   !!noteParts && noteParts.lead === '已独立配置，不受主链影响' &&
-  noteParts.chips.length === 1 && noteParts.chips[0].startsWith('subagent') &&
+  noteParts.chips.length === 1 && noteParts.chips[0].startsWith('子智能体') &&
   noteParts.styles.every((s) => s.ws === 'nowrap') && !noteParts.wrapped,
   JSON.stringify(noteParts));
 
@@ -185,10 +176,10 @@ await page.waitForFunction(() => !document.querySelector('#model-chain-diverged-
 ok('④ 清除 subagent 独立配置后注记离场', await note.count() === 0);
 ok('④ 清除走既有 PUT 通道（model:null）', sim.puts.some((p) => p.role === 'subagent' && p.model === null));
 
-/* ⑤ 切回关档 ⇒ 披露体清空，注记零残留 */
-await page.locator('#model-mode-switch').click();
-await page.waitForFunction(() => document.querySelector('#model-chain-config .mp-config-inner')?.children.length === 0, null, { timeout: 5000 });
-ok('⑤ 关档回切后披露体清空（注记不渲染）', await note.count() === 0);
+/* ⑤ 清零后注记零残留（同一个注记节点被移除，不留空壳） */
+ok('⑤ 注记节点离场且不留空壳', await page.evaluate(() =>
+  !document.querySelector('#model-chain-diverged-note') &&
+  !document.querySelector('#model-chain-section-body > .mp-note-fork')));
 
 const NOISE = /favicon|net::ERR|WebSocket|404|ResizeObserver loop/i;
 ok('零 console error / 零 pageerror', errors.filter((e) => !NOISE.test(e)).length === 0, errors.slice(0, 3).join(' | '));

@@ -127,7 +127,7 @@ export function resolvedChainChipsHtml(model) {
 /** Source note key for a GET /agents/:name/model response. */
 export function modelSourceNoteKey(model) {
   if (model?.resolvedFrom === 'own-chain') return 'model.independent';
-  if (model?.resolvedFrom === 'nebula-chain') return 'model.followsNebula';
+  if (model?.resolvedFrom === 'nebula-chain') return 'model.followsBotDefault';
   return 'model.seedNote';
 }
 
@@ -148,14 +148,19 @@ export function modelSourceNoteKey(model) {
 // 原「执行 agent(nebflow)」不再是配置类——它的 sidecar 仍是 kernel/node/subagent
 // 槽为空时的兜底链（引擎面兼容），但面板不再提供入口。
 const PANEL_HIDDEN_ROLES = [];
-const ALL_ROLES = ['Nebula', 'subagent'];
+/** Bot 默认模型槽的规范名（单点 = 后端 `ModelRoles.BotDefaultSlot`）。
+ *  🔴 它**不是**根 agent 的身份名：根 agent 仍叫 `Nebula`（`rootName.js` 的
+ *  `ROOT_AGENT_KEY`），但模型类与根身份已解耦（2026-12-11 拍板）——面板里的角色键
+ *  用槽名 `bot-default`，绝不再拿 agent 名当类别名。 */
+const BOT_DEFAULT = 'bot-default';
+const ALL_ROLES = [BOT_DEFAULT, 'subagent'];
 const ROLES = ALL_ROLES.filter((r) => !PANEL_HIDDEN_ROLES.includes(r));
 const SMALL_LLM = 'small-llm';
-const FOLLOWER_ROLES = ROLES.filter((r) => r !== 'Nebula');
+const FOLLOWER_ROLES = ROLES.filter((r) => r !== BOT_DEFAULT);
 /** Frontend mirror of SchemePolicy.SettableAgents (the /model write gate). */
 export const SETTABLE_ROLES = new Set([...ROLES, SMALL_LLM]);
 const ROLE_KEY = {
-  'Nebula': 'model.roleNebula',
+  [BOT_DEFAULT]: 'model.roleBotDefault',
   'subagent': 'model.roleSubagent',
 };
 
@@ -274,7 +279,7 @@ function allRolesUnreadable() {
 }
 
 function nebulaEffectiveRefs() {
-  return chainRefs(roleState.get('Nebula')?.data?.effectiveChain);
+  return chainRefs(roleState.get(BOT_DEFAULT)?.data?.effectiveChain);
 }
 
 function forkedRoles() {
@@ -440,12 +445,12 @@ function buildChainEditor(container, role, commit) {
 function statusChipHtml(role) {
   const st = roleState.get(role);
   const forked = (st?.chain || null) !== null;
-  if (role === 'Nebula') {
+  if (role === BOT_DEFAULT) {
     return `<span class="mp-status mp-status-main">${esc(t('model.mainChain', rootNameParams()))}</span>`;
   }
   return forked
     ? `<span class="mp-status mp-status-fork">${esc(t('model.independent'))}</span>`
-    : `<span class="mp-status">${esc(t('model.followsNebula', rootNameParams()))}</span>`;
+    : `<span class="mp-status">${esc(t('model.followsBotDefault', rootNameParams()))}</span>`;
 }
 
 /** Fork action shared by Nebula (seed → explicit) and followers (follow → fork). */
@@ -473,13 +478,13 @@ function buildNebulaBlock(container, commit) {
   block.className = 'mp-roleblock mp-roleblock-nebula';
   block.innerHTML = `
     <div class="mp-role-head">
-      <span class="mp-role-name">${esc(roleLabel('Nebula'))}</span>
-      ${statusChipHtml('Nebula')}
+      <span class="mp-role-name">${esc(roleLabel(BOT_DEFAULT))}</span>
+      ${statusChipHtml(BOT_DEFAULT)}
     </div>
     <div class="mp-role-body"></div>`;
   const body = /** @type {HTMLElement} */ (block.querySelector('.mp-role-body'));
 
-  const noChain = (roleState.get('Nebula')?.chain || null) === null;
+  const noChain = (roleState.get(BOT_DEFAULT)?.chain || null) === null;
   // Unified mode: the failover-order note + the line naming the followers.
   // （面板 chrome——设置页回退链节不渲染这两行注记。）
   if (!noChain && panelMode === 'unified') {
@@ -500,7 +505,7 @@ function buildNebulaBlock(container, commit) {
  *  （链编辑器）。两侧逐字节同款，样式与保存通道同源。
  *  精简批（作者令 2026-11-01）：「清空链」钮整块退役——链面只剩排序/加/删。 */
 function buildNebulaChainFace(body, commit) {
-  const st = roleState.get('Nebula');
+  const st = roleState.get(BOT_DEFAULT);
   const noChain = (st?.chain || null) === null;
 
   if (noChain) {
@@ -516,10 +521,10 @@ function buildNebulaChainFace(body, commit) {
       preview.innerHTML = resolvedChainChipsHtml(st.data);
       body.appendChild(preview);
     }
-    buildForkButton(body, 'Nebula', commit);
+    buildForkButton(body, BOT_DEFAULT, commit);
     return;
   }
-  buildChainEditor(body, 'Nebula', commit);
+  buildChainEditor(body, BOT_DEFAULT, commit);
 }
 
 function buildFollowerBlock(container, role, commit) {
@@ -546,7 +551,7 @@ function buildFollowerBlock(container, role, commit) {
       // Follow state: live preview of the Nebula primary chain (re-read after
       // every save) + the explicit fork action. No copy is materialized here.
       body.innerHTML = `
-        <div class="mp-note">${esc(t('model.followsNebula', rootNameParams()))} — ${esc(t('model.effectivePreview'))}</div>
+        <div class="mp-note">${esc(t('model.followsBotDefault', rootNameParams()))} — ${esc(t('model.effectivePreview'))}</div>
         <div class="mp-preview">${resolvedChainChipsHtml(st.data)}</div>`;
       if (role === 'kernel') {
         const kn = document.createElement('div');
@@ -771,10 +776,10 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
   // 五类行恒在册 ⇒ 行序/数量断言与 /model 面板的五类口径一致。
   for (const role of roles) {
     const st = roleState.get(role);
-    const titleText = role === 'Nebula'
+    const titleText = role === BOT_DEFAULT
       ? t('model.defaultBot')
       : role === 'subagent' ? t('model.defaultSubagent') : roleLabel(role);
-    const infoText = role === 'Nebula'
+    const infoText = role === BOT_DEFAULT
       ? t('model.defaultBotInfo')
       : role === 'subagent' ? t('model.defaultSubagentInfo') : '';
     const row = settingsModelCard(titleText, `model-role-select-${role}`, '', infoText);
@@ -805,11 +810,11 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
       const effective = chainRefs(st.data.effectiveChain)[0] || '';
       const status = document.createElement('div');
       status.className = 'mp-note';
-      status.textContent = role === 'Nebula'
+      status.textContent = role === BOT_DEFAULT
         ? t('model.defaultBotStatus')
         : role === 'subagent'
           ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.defaultSubagentFollow'))
-          : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsNebula', rootNameParams()));
+          : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams()));
       row.appendChild(status);
       {
         const select = document.createElement('select');
@@ -817,20 +822,20 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
         select.className = 'mp-add-select mp-settings-role-model';
         select.setAttribute('aria-label', `${roleLabel(role)} — ${t('model.addModel')}`);
         const refs = getAllModelRefs();
-        if (role !== 'Nebula') {
+        if (role !== BOT_DEFAULT) {
           const inherit = document.createElement('option');
           inherit.value = '';
-          inherit.textContent = t('model.followsNebula', rootNameParams());
+          inherit.textContent = t('model.followsBotDefault', rootNameParams());
           select.appendChild(inherit);
         }
         for (const ref of refs) {
           const option = document.createElement('option');
           option.value = ref;
           option.textContent = ref;
-          if (ref === effective && (role === 'Nebula' || st.data.mode === 'explicit')) option.selected = true;
+          if (ref === effective && (role === BOT_DEFAULT || st.data.mode === 'explicit')) option.selected = true;
           select.appendChild(option);
         }
-        if (!effective && role === 'Nebula') {
+        if (!effective && role === BOT_DEFAULT) {
           const placeholder = document.createElement('option');
           placeholder.value = '';
           placeholder.textContent = t('model.seedNote');
@@ -840,7 +845,7 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
         select.addEventListener('change', async () => {
           const selectedValue = select.value;
           const selectedChain = selectedValue ? [selectedValue] : null;
-          const previousValue = (role === 'Nebula' || st.data.mode === 'explicit') ? effective : '';
+          const previousValue = (role === BOT_DEFAULT || st.data.mode === 'explicit') ? effective : '';
           select.disabled = true;
           let submitted = false;
           const dismiss = () => {
@@ -867,7 +872,7 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
           } catch { /* fallback to cached runningCount */ }
           if (!select.isConnected) return;
           if (!canShowConfirm()) { dismiss(); return; }
-          const modelLabel = selectedValue || t('model.followsNebula', rootNameParams());
+          const modelLabel = selectedValue || t('model.followsBotDefault', rootNameParams());
           const roleLabelText = roleLabel(role);
           const message = runningCount === null
             ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
@@ -1082,7 +1087,7 @@ function renderFollowSummary(container) {
     container.insertBefore(note, anchor ? anchor.nextSibling : container.firstChild);
   }
   // switch 批：与分叉注记同一结构（引导语 + 类别胶囊），折行只发生在类别之间。
-  paintNoteChips(note, t('model.followsNebula', rootNameParams()), names);
+  paintNoteChips(note, t('model.followsBotDefault', rootNameParams()), names);
 }
 
 /**
@@ -1096,7 +1101,7 @@ function orderSectionHead(container) {
   // 首项 = 顶部操作条（主操作「使用此配置」所在）——它必须留在节内第一件，
   // 故列在顺序表最前；其余读数/配置面依次跟随。
   const order = ['#mp-mode-top', '#model-chain-modes', '#model-chain-mode-state',
-    '[data-role="Nebula"]', '#model-chain-config'];
+    '[data-role="bot-default"]', '#model-chain-config'];
   let anchor = container.firstElementChild;
   for (const sel of order) {
     const el = /** @type {HTMLElement|null} */ (container.querySelector(sel));
@@ -1239,9 +1244,13 @@ function syncRows(draft, parent, anchor) {
 function renderChainSectionBody(container) {
   const list = ensureGroupList(container);
   const draft = document.createElement('div');
-  renderSettingsRoleSelector(draft, container, ['Nebula', 'subagent']);
+  renderSettingsRoleSelector(draft, container, [BOT_DEFAULT, 'subagent']);
   draft.appendChild(buildSmallLlmRow(container));
   syncRows(draft, container, list);
+  // 分叉披露注记（model-route 分叉不可见批）：三类默认模型行恒在册 ⇒ 这行**必须**
+  // 与行同时渲染，否则子智能体独立钉住某模型时设置页没有任何一行点破「它不受
+  // Bot 默认链影响」（fe114a90d 精简档位开关时漏了这条调用，注记自此不再出现）。
+  renderChainSectionDivergedNote(container);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
 }

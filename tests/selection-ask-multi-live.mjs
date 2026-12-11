@@ -164,8 +164,8 @@ try {
     : { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin', HOME: privateHome, NEBFLOW_HOME_DIR: root, MOCK_PORT: String(mockPort) };
   mkdirSync(root, { recursive: true });
   writeFileSync(`${root}/stand.json`, JSON.stringify({ workSchedule: { enabled: false }, safety: { defaultMode: 'auto-all' }, llm: { providers: { mock: { baseUrl: `http://127.0.0.1:${mockPort}/v1/`, apiKey: 'fixture-only-placeholder', protocol: 'openai', models: [{ id: 'mock-1', contextWindow: 128000 }] } }, fallback: { preferred: 'mock/mock-1' } } }));
-  mkdirSync(`${root}/agents/Nebula`, { recursive: true });
-  writeFileSync(`${root}/agents/Nebula/agent.json`, JSON.stringify({ name: 'Nebula', model: { preferred: 'mock/mock-1' } }));
+  mkdirSync(`${root}/agents/bot-default`, { recursive: true });
+  writeFileSync(`${root}/agents/bot-default/agent.json`, JSON.stringify({ model: { preferred: 'mock/mock-1' } }));
   writeFileSync(`${root}/onboarding.json`, JSON.stringify({ state: 'skipped' }));
   console.log(`repo=${repo}`);
   console.log(`root=${root} mockPort=${mockPort} artifacts=${artifacts}`);

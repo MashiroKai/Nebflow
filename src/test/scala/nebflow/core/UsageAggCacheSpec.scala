@@ -91,8 +91,8 @@ class UsageAggCacheSpec extends FunSuite:
   }
 
   test("costEquivalent is recomputed on the merged totals; per-cell truncation is not additive") {
-    val c1 = UsageAggCell("2026-12-31T22", "p", "m", "a", UsageCounters(1L, 1000L, 0L, 905L, 0L))
-    val c2 = UsageAggCell("2026-12-31T22", "p", "m", "a", UsageCounters(1L, 1000L, 0L, 907L, 0L))
+    val c1 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 905L, 0L))
+    val c2 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 907L, 0L))
     val agg = UsageAggCache.build(List(c1, c2), None, None, None, None)
     assertEquals(agg.costEquivalent, (2000L - 1812L) + (1812L * 0.1).toLong)
     val perCell = ((1000L - 905L) + (905L * 0.1).toLong) + ((1000L - 907L) + (907L * 0.1).toLong)
@@ -104,12 +104,12 @@ class UsageAggCacheSpec extends FunSuite:
 
   test("mergeCells is order independent, additive per key, and sorted by key") {
     val a = List(
-      UsageAggCell("2026-12-31T20", "p1", "m", "a", UsageCounters(1L, 10L, 0L, 0L, 0L)),
-      UsageAggCell("2026-12-31T21", "p2", "m", "a", UsageCounters(2L, 20L, 0L, 0L, 0L))
+      UsageAggCell("2026-12-31T20", "p1", "m", "a", "default", UsageCounters(1L, 10L, 0L, 0L, 0L)),
+      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(2L, 20L, 0L, 0L, 0L))
     )
     val b = List(
-      UsageAggCell("2026-12-31T21", "p2", "m", "a", UsageCounters(3L, 30L, 0L, 0L, 0L)),
-      UsageAggCell("2026-12-31T22", "p1", "m", "a", UsageCounters(4L, 40L, 0L, 0L, 0L))
+      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(3L, 30L, 0L, 0L, 0L)),
+      UsageAggCell("2026-12-31T22", "p1", "m", "a", "default", UsageCounters(4L, 40L, 0L, 0L, 0L))
     )
     val ab = UsageAggCache.mergeCells(a, b)
     val ba = UsageAggCache.mergeCells(b, a)
@@ -132,7 +132,7 @@ class UsageAggCacheSpec extends FunSuite:
       1,
       zone.getId,
       UsageAggWatermark(0L, 0L, 0L, 0L, "", ""),
-      List(UsageAggCell(hk, "p", "m", "a", UsageCounters(1L, 1L, 0L, 0L, 0L))),
+      List(UsageAggCell(hk, "p", "m", "a", "default", UsageCounters(1L, 1L, 0L, 0L, 0L))),
       Map(hk -> HourSpan(0L, 10L))
     )
     assertEquals(UsageAggCache.interiorCells(cache, Some(hs + 60_000L), Some(he), zone).size, 0)

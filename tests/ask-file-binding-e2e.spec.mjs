@@ -104,10 +104,10 @@ async function start() {
       },
     },
   }));
-  // Nebula 主链（ownChainOf 唯一读面：<dataRoot>/agents/Nebula/agent.json 的 model.preferred；
-  // model-chains.json 不是解析器的 consult 面 —— 2026-11-30 E2E 调试实测 MODEL-CHAIN-EMPTY 根因）。
-  mkdirSync(join(data, 'agents', 'Nebula'), { recursive: true });
-  writeFileSync(join(data, 'agents', 'Nebula', 'agent.json'), JSON.stringify({ model: { preferred: 'mock/mock-model', fallbacks: [] } }));
+  // Bot 默认链（ownChainOf 唯一读面：<dataRoot>/agents/bot-default/agent.json 的 model.preferred；
+  // agents/Nebula/agent.json 只存根会话身份，2026-12-11 起不再承载模型链）。
+  mkdirSync(join(data, 'agents', 'bot-default'), { recursive: true });
+  writeFileSync(join(data, 'agents', 'bot-default', 'agent.json'), JSON.stringify({ model: { preferred: 'mock/mock-model', fallbacks: [] } }));
   writeFileSync(join(data, 'model-chains.json'), JSON.stringify({
     version: 1,
     defaultPreset: 'general',
@@ -267,7 +267,7 @@ async function askOnce(page, frames, server) {
     let chainView = 'unavailable';
     try {
       const token2 = JSON.parse(readFileSync(join(server.data, 'auth.json'), 'utf8'));
-      const r = await fetch(`${server.base}/api/agents/Nebula/model`, { headers: { Authorization: `Bearer ${token2}` } });
+      const r = await fetch(`${server.base}/api/agents/bot-default/model`, { headers: { Authorization: `Bearer ${token2}` } });
       chainView = `${r.status} ${(await r.text()).slice(0, 220)}`;
     } catch (e2) { chainView = `fetch-err ${e2.message}`; }
     throw new Error(`askOnce no textDelta. frameTypes=${JSON.stringify(types)} askErrors=${JSON.stringify(askErr)}\nchainView=${chainView}\n--- server log ---\n${(server && server.log ? server.log() : '').slice(-2500)}`);

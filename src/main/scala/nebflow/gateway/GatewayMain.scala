@@ -708,6 +708,14 @@ object GatewayMain extends IOApp:
               // 二次启动 already-clean ⇒ 零写盘、不建审计目录。失败不阻断启动。
             try nebflow.core.RetiredSidecarModelMigration.runAtBoot()
             catch case e: Exception => logger.warn(s"retired sidecar model migration failed: ${e.getMessage}")
+              // Bot 默认模型槽搬迁批（模型类与根 agent 身份解耦，2026-12-11）：
+              // agents/Nebula/agent.json 的 model/modelChain/preferredModel/fallbackModels
+              // 搬到独立槽目录 agents/bot-default/agent.json（原始字节 + sha256 备份进
+              // migrations/bot-default-slot/<ts>，manifest.json 可逐字节回滚）。只碰两个
+              // agent.json；根身份字段与 system.md/memory.md/avatar/projects/ 一字节不动。
+              // 二次启动 already-clean ⇒ 零写盘、不建审计目录。失败不阻断启动。
+            try nebflow.core.BotDefaultSlotMigration.runAtBoot()
+            catch case e: Exception => logger.warn(s"bot-default slot migration failed: ${e.getMessage}")
               // config-single-source batch — boot face:
               //  · legacy-name compat: PathUtil.configJsonPath prefers `stand.json`
               //    and falls back to reading a legacy `nebflow.json` in place (one
@@ -921,7 +929,8 @@ object GatewayMain extends IOApp:
                                 else
                                   try
                                     val policy = nebflow.core.SchemePolicy
-                                    val (primary, source) = policy.resolveModel(policy.NebulaName, policy.nebulaChain())
+                                    val (primary, source) =
+                                      policy.resolveModel(policy.BotDefaultName, policy.botDefaultChain())
                                     val chain = primary.preferred.toList ++ primary.fallbacks
                                     val resolved = chain.flatMap { ref =>
                                       try
@@ -1123,6 +1132,19 @@ object GatewayMain extends IOApp:
                                             nebflow.llm.kernel.LlmKernel.UsageSink.install(
                                               sharedResources.usageRecordStore.record
                                             )
+                                            // 用量按 Bot 拆分批（2026-12-11 拍板）：内核不持有
+                                            // SessionStore，归属解析经注入式钩子装进来（会话 → Bot
+                                            // 的权威解析 = BotIdentityResolver）。未装/失败 = 行上
+                                            // 不带 botId（聚合侧按 agent/session 推断），零回归。
+                                            nebflow.llm.kernel.LlmKernel.UsageBotResolver.install { sid =>
+                                              sharedResources.agentRegistry.get.flatMap { reg =>
+                                                nebflow.agent.BotIdentityResolver.resolveBotIdForUsageRecord(
+                                                  sid,
+                                                  reg,
+                                                  sharedResources.sessionStore
+                                                )
+                                              }
+                                            }
                                             // ── provider 并发占坑装配（provider-concurrency 批，2026-11-06）──
                                             // ① 终态释放钩子：actor 退出的唯一收尸点 = actorLoop.guarantee
                                             //   （正常自停 / 外部 stop / 崩溃 / TTL / cancel 全走它）；钩子

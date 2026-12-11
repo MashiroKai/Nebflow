@@ -168,7 +168,11 @@ class UsageRecordStoreSpec extends FunSuite:
     s.record(record(4000L, provider = "kimi", agent = "Nebula", input = 4000)).unsafeRunSync()
     val agg = s.aggregate(Some("agent"), None, None, provider = Some("107")).unsafeRunSync()
     val buckets = agg.buckets.map(b => b.key -> b.inputTokens).toMap
-    assertEquals(buckets, Map("Nebula" -> 400L, "Backend" -> 200L), "kimi records excluded before grouping")
+    assertEquals(
+      buckets,
+      Map("bot:bot-default" -> 400L, "Backend" -> 200L),
+      "kimi records excluded before grouping"
+    )
   }
 
   test("model and agent filters, and combined filters") {
@@ -185,7 +189,7 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(byAgent.totalInput, 400L)
     // combined: all three must match (AND)
     val combined = s
-      .aggregate(None, None, None, provider = Some("107"), model = Some("m-a"), agent = Some("Nebula"))
+      .aggregate(None, None, None, provider = Some("107"), model = Some("m-a"), agent = Some("bot:bot-default"))
       .unsafeRunSync()
     assertEquals(combined.count, 1)
     assertEquals(combined.totalInput, 100L)
@@ -376,7 +380,7 @@ class UsageRecordStoreSpec extends FunSuite:
     val dir = os.temp.dir()
     val s = store(dir)
     val mainUuid = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
-    // Main sessions -> Nebula
+    // 根会话（历史记成 Nebula）-> bot:bot-default
     s.record(record(1000L, agent = "Nebula", sessionId = Some(mainUuid), input = 100)).unsafeRunSync()
     s.record(record(2000L, agent = "Nebula", sessionId = Some("ask-1234"), input = 200)).unsafeRunSync()
     s.record(record(3000L, agent = mainUuid, sessionId = Some(mainUuid), input = 300)).unsafeRunSync()
@@ -398,7 +402,7 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(
       byAgent.buckets.map(b => b.key -> b.inputTokens).toMap,
       Map(
-        "Nebula" -> 600L,
+        "bot:bot-default" -> 600L,
         "bot:bot-alpha" -> 400L,
         "subagent" -> 4500L,
         "session-auto-title" -> 50L
@@ -424,8 +428,8 @@ class UsageRecordStoreSpec extends FunSuite:
   ) {
     // The cache schema version is part of the contract: a canonical-agent change
     // invalidates every persisted cell table, so rows written under v2 would keep
-    // the old (subagent-folded) keys.
-    assertEquals(UsageAggCache.SchemaVersion, 3)
+    // the old (subagent-folded) keys. v4 adds the category dimension + bot keys.
+    assertEquals(UsageAggCache.SchemaVersion, 4)
 
     val dir = os.temp.dir()
     val s = store(dir)

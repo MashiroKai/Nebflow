@@ -43,22 +43,22 @@ object RetiredSidecarModelMigration:
 
   /** 单条审计记录。`originalPath` 为 dataRoot 相对路径（正斜杠），`backupPath` 为审计目录内相对路径。 */
   final case class Entry(
-      role: String,
-      originalPath: String,
-      backupPath: Option[String],
-      sha256: Option[String],
-      sizeBytes: Long,
-      strippedFields: List[String],
-      status: String
+    role: String,
+    originalPath: String,
+    backupPath: Option[String],
+    sha256: Option[String],
+    sizeBytes: Long,
+    strippedFields: List[String],
+    status: String
   )
 
   /** 迁移结果（同时是 manifest.json 的主体）。 */
   final case class MigrationReport(
-      migratedAt: String,
-      epochMs: Long,
-      dataRoot: String,
-      auditDir: Option[String],
-      entries: List[Entry]
+    migratedAt: String,
+    epochMs: Long,
+    dataRoot: String,
+    auditDir: Option[String],
+    entries: List[Entry]
   )
 
   given io.circe.Encoder[Entry] = deriveEncoder[Entry]
@@ -92,9 +92,9 @@ object RetiredSidecarModelMigration:
     if needMigration.isEmpty then
       MigrationReport(migratedAt, epochMs, dataRoot.toString, None, inspected.map(toCleanEntry(dataRoot, _)))
     else
-      val auditDir = dataRoot / os.RelPath(RootRel) / s"${
-          java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").format(java.time.LocalDateTime.now())
-        }-$epochMs"
+      val auditDir = dataRoot / os.RelPath(
+        RootRel
+      ) / s"${java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").format(java.time.LocalDateTime.now())}-$epochMs"
       os.makeDir.all(auditDir)
       val migratedEntries = needMigration.map { insp =>
         val backup = auditDir / insp.role / "agent.json"
@@ -190,12 +190,12 @@ object RetiredSidecarModelMigration:
   private val StatusPending = "pending-migrate"
 
   private final case class Inspection(
-      role: String,
-      file: os.Path,
-      bytes: Array[Byte],
-      json: Json,
-      presentFields: List[String],
-      status: String
+    role: String,
+    file: os.Path,
+    bytes: Array[Byte],
+    json: Json,
+    presentFields: List[String],
+    status: String
   )
 
   /** 逐角色检查遗留 sidecar（只读：本步骤绝不写盘）。 */

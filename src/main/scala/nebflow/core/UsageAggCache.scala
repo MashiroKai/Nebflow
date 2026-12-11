@@ -34,8 +34,12 @@ object UsageCounters:
   given Decoder[UsageCounters] = deriveDecoder
 
 /**
- * One cell of the aggregate cache: a (provider, model, agent) triple inside one
+ * One cell of the aggregate cache: a (provider, model, agent, category) tuple inside one
  * local-time hour (the hour key format is the store's `hourKey`).
+ *
+ * `agent` 是**归属键**（`bot:<id>` / `bot:bot-default` / `subagent` / `small-llm` 站点 id /
+ * `temp`），`category` 是第二维（`default` / `subagent` / `small-llm` / `temp` /
+ * `system`）——面板按 Bot 拆行、行内展开类别明细就是这两个维度的组合读面。
  *
  * The hour is the time granularity because it is the finest key any query shape
  * needs: `dim=hour` groups by it, `dim=day` groups by its date part, and every
@@ -44,7 +48,14 @@ object UsageCounters:
  * hours fully inside the window plus (b) an exact re-read of the (at most two)
  * hours an edge cuts — see `UsageRecordStore.edgeCells`.
  */
-final case class UsageAggCell(hourKey: String, provider: String, model: String, agent: String, counters: UsageCounters)
+final case class UsageAggCell(
+  hourKey: String,
+  provider: String,
+  model: String,
+  agent: String,
+  category: String,
+  counters: UsageCounters
+)
 
 object UsageAggCell:
   given Encoder[UsageAggCell] = deriveEncoder
@@ -107,10 +118,31 @@ object UsageAggCacheFile:
  */
 object UsageAggCache:
 
-  val SchemaVersion: Int = 3
+  /**
+   * 缓存 schema。**4**（按 Bot 拆分 + 类别第二维批）：`UsageAggCell` 增加 `category`
+   * 列、归属键口径改为 `bot:<id>`，旧缓存（≤3）在 schema 闸处判为过期 ⇒ 整份重建
+   * （`UsageRecordStore` 的 V-级校验：schemaVersion 不匹配 = 重建，不是错误）。
+   */
+  val SchemaVersion: Int = 4
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
-  val Dims: Set[String] = Set("provider", "model", "agent", "hour", "day")
+  val Dims: Set[String] = Set("provider", "model", "agent", "category", "hour", "day")
+
+  /** 用量类别（第二维）词汇。 */
+  val CategoryDefault = "default"
+  val CategorySubagent = "subagent"
+  val CategorySmallLlm = "small-llm"
+  val CategoryTemp = "temp"
+  val CategorySystem = "system"
+
+  /** 根会话的归属 Bot（`bot-default` = 平台默认 Bot；历史行里记成 `Nebula`）。 */
+  val RootSessionBotId: String = nebflow.core.BotTaskIsolation.DefaultBotId
+
+  /** 根会话归属键。 */
+  val RootSessionKey: String = s"bot:$RootSessionBotId"
+
+  /** 临时会话归属键（单独成行，不混进任何 Bot）。 */
+  val TempSessionKey: String = CategoryTemp
 
   private val UuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$".r
 
@@ -137,8 +169,7 @@ object UsageAggCache:
     else
       val lower = s.toLowerCase
       if AuxiliarySiteIds.contains(lower) then Some(lower)
-      else if lower.startsWith("delegate-card:") then
-        Some(nebflow.llm.kernel.KernelCallSites.DelegateCardDigest.id)
+      else if lower.startsWith("delegate-card:") then Some(nebflow.llm.kernel.KernelCallSites.DelegateCardDigest.id)
       else None
 
   private def classifyAgentOrSessionToken(raw: String): Option[String] =
@@ -156,26 +187,92 @@ object UsageAggCache:
       then Some(ModelRoles.SubagentWire)
       else if lower.startsWith("bot-sess-") then Some(s"bot:${s.drop("bot-sess-".length)}")
       else if lower.startsWith("bot:") then Some(s"bot:${s.drop("bot:".length)}")
+      else if lower.startsWith("temp-") then Some(TempSessionKey)
       else if lower.startsWith("ask-") ||
-        lower.startsWith("temp-") ||
         lower == "nebula" ||
         lower == "main" ||
+        lower == ModelRoles.BotDefaultSlot ||
         UuidPattern.matches(lower)
-      then Some(SchemePolicy.NebulaName)
+      then Some(RootSessionKey)
       else None
 
+  /** 归属 Bot ID 的规范拼写（去空白；空 = None）。 */
+  private def normalizeBotId(raw: Option[String]): Option[String] =
+    raw.map(_.trim).filter(_.nonEmpty).map { id =>
+      if id.toLowerCase.startsWith("bot:") then id.drop("bot:".length) else id
+    }
+
   /**
-   * Canonicalize a usage record into the converged 3-class usage key:
-   *   - explicit `usageClass` / `siteId` (new rows) take precedence over string heuristics;
-   *   - auxiliary kernel call sites (`delegate-card-digest`, `delegate-judge`, `cold-pre-compact`,
-   *     `session-auto-title`, etc.) always precede `delegate-` subagent prefix rules;
-   *   - main sessions -> `"Nebula"`, Bot sessions -> `"bot:<id>"`, subagents -> `"subagent"`.
+   * Canonicalize a usage record into (归属键, 类别) —— 按 Bot 拆分的两个正交维。
+   *
+   * 归属键（`agent` 维）：
+   *   - 辅助 kernel 调用点（`delegate-card-digest` / `session-auto-title` / `cold-pre-compact` …）
+   *     → 该站点 id（面板就此展开明细）；
+   *   - 子智能体 → `subagent`；临时会话 → `temp`（单独成行，不混进任何 Bot）；
+   *   - 有 `botId` 的行 → `bot:<id>`；根会话（历史记成 `Nebula` / `main` / `ask-` /
+   *     UUID 会话）→ `bot:bot-default`；`bot-sess-<id>` → `bot:<id>`。
+   *
+   * 类别（第二维）按 `usageClass` 归一：旧值 `main` / `bot` ⇒ `default`；追不到归属
+   * ⇒ `system`（面板把 `system` 归到「未归属」）。
    */
-  def canonicalAgent(r: LlmUsageRecord): String =
-    canonicalAgent(r.agent, r.sessionId, r.usageClass, r.siteId)
+  def canonicalize(
+    agent: String,
+    sessionId: Option[String],
+    usageClass: Option[String],
+    siteId: Option[String],
+    botId: Option[String]
+  ): (String, String) =
+    val normalizedSite = siteId.map(_.trim).filter(_.nonEmpty)
+    val normalizedClass = usageClass.map(_.trim.toLowerCase).filter(_.nonEmpty)
+    val providedBotId = normalizeBotId(botId)
+    val auxSiteKey = normalizedSite
+      .flatMap(classifyAuxiliarySite)
+      .orElse(classifyAuxiliarySite(agent))
+      .orElse(sessionId.flatMap(classifyAuxiliarySite))
+    normalizedClass match
+      case Some(ModelRoles.SmallLlmWire) =>
+        (
+          normalizedSite
+            .flatMap(classifyAuxiliarySite)
+            .orElse(normalizedSite)
+            .orElse(auxSiteKey)
+            .getOrElse(ModelRoles.SmallLlmWire),
+          CategorySmallLlm
+        )
+      case Some(ModelRoles.SubagentWire) => (ModelRoles.SubagentWire, CategorySubagent)
+      case Some("temp") => (TempSessionKey, CategoryTemp)
+      case Some("system") => (agent.trim, CategorySystem)
+      case Some("default") | Some("bot") | Some("main") =>
+        (defaultKey(agent, sessionId, providedBotId), CategoryDefault)
+      case _ =>
+        auxSiteKey match
+          case Some(site) => (site, CategorySmallLlm)
+          case None =>
+            val token = sessionId.flatMap(classifyAgentOrSessionToken).orElse(classifyAgentOrSessionToken(agent))
+            token match
+              case Some(ModelRoles.SubagentWire) => (ModelRoles.SubagentWire, CategorySubagent)
+              case Some(TempSessionKey) => (TempSessionKey, CategoryTemp)
+              case Some(_) => (defaultKey(agent, sessionId, providedBotId), CategoryDefault)
+              case None =>
+                if agent.trim.isEmpty then ("", CategorySystem)
+                else (agent.trim, CategorySystem)
+  end canonicalize
+
+  def canonicalize(r: LlmUsageRecord): (String, String) =
+    canonicalize(r.agent, r.sessionId, r.usageClass, r.siteId, r.botId)
+
+  /** 类别（第二维）。 */
+  def canonicalCategory(r: LlmUsageRecord): String = canonicalize(r)._2
+
+  /**
+   * 归属键。历史行（无 `botId`）按 agent/session 推断：`Nebula` / `main` / `ask-` /
+   * 主会话 UUID → `bot:bot-default`；`bot-sess-<id>` / `bot:<id>` → `bot:<id>`；
+   * `delegate-*` → `subagent`（未归属子智能体）。
+   */
+  def canonicalAgent(r: LlmUsageRecord): String = canonicalize(r)._1
 
   def canonicalAgent(agent: String, sessionId: Option[String]): String =
-    canonicalAgent(agent, sessionId, None, None)
+    canonicalize(agent, sessionId, None, None, None)._1
 
   def canonicalAgent(
     agent: String,
@@ -183,33 +280,19 @@ object UsageAggCache:
     usageClass: Option[String],
     siteId: Option[String]
   ): String =
-    val normalizedSite = siteId.map(_.trim).filter(_.nonEmpty)
-    val normalizedClass = usageClass.map(_.trim.toLowerCase).filter(_.nonEmpty)
-    normalizedClass match
-      case Some(ModelRoles.SmallLlmWire) =>
-        normalizedSite
-          .flatMap(classifyAuxiliarySite)
-          .orElse(normalizedSite)
-          .orElse(classifyAuxiliarySite(agent))
-          .orElse(sessionId.flatMap(classifyAuxiliarySite))
-          .getOrElse(ModelRoles.SmallLlmWire)
-      case Some(ModelRoles.SubagentWire) =>
-        ModelRoles.SubagentWire
-      case Some(ModelRoles.MainWire) =>
-        SchemePolicy.NebulaName
-      case Some("bot") =>
+    canonicalize(agent, sessionId, usageClass, siteId, None)._1
+
+  /** `default` 类别的归属键：显式 `botId` 优先，其次会话/agent 推断，根会话归默认 Bot。 */
+  private def defaultKey(agent: String, sessionId: Option[String], providedBotId: Option[String]): String =
+    providedBotId
+      .map(id => s"bot:$id")
+      .orElse {
         sessionId
           .flatMap(classifyAgentOrSessionToken)
-          .orElse(classifyAgentOrSessionToken(agent))
-          .getOrElse(agent.trim)
-      case _ =>
-        normalizedSite
-          .flatMap(classifyAuxiliarySite)
-          .orElse(classifyAuxiliarySite(agent))
-          .orElse(sessionId.flatMap(classifyAuxiliarySite))
-          .orElse(sessionId.flatMap(classifyAgentOrSessionToken))
-          .orElse(classifyAgentOrSessionToken(agent))
-          .getOrElse(agent.trim)
+          .filter(_ != TempSessionKey)
+          .orElse(classifyAgentOrSessionToken(agent).filter(_ != TempSessionKey))
+      }
+      .getOrElse(RootSessionKey)
 
   private val HourKeyPattern = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$".r
 
@@ -245,19 +328,20 @@ object UsageAggCache:
     )
 
   def cellOf(r: LlmUsageRecord, hourKey: String): UsageAggCell =
-    UsageAggCell(hourKey, r.provider, r.model, canonicalAgent(r), countersOf(r))
+    val (key, category) = canonicalize(r)
+    UsageAggCell(hourKey, r.provider, r.model, key, category, countersOf(r))
 
   /** Merge two disjoint cell tables (prefix + delta); output order is the on-disk invariant. */
   def mergeCells(base: List[UsageAggCell], delta: List[UsageAggCell]): List[UsageAggCell] =
-    val acc = scala.collection.mutable.LinkedHashMap.empty[(String, String, String, String), UsageCounters]
+    val acc = scala.collection.mutable.LinkedHashMap.empty[(String, String, String, String, String), UsageCounters]
     def add(c: UsageAggCell): Unit =
-      val k = (c.hourKey, c.provider, c.model, c.agent)
+      val k = (c.hourKey, c.provider, c.model, c.agent, c.category)
       acc.update(k, acc.getOrElse(k, UsageCounters.zero) + c.counters)
     base.foreach(add)
     delta.foreach(add)
     acc.toList
-      .sortBy { case ((h, p, m, a), _) => (h, p, m, a) }
-      .map { case ((h, p, m, a), c) => UsageAggCell(h, p, m, a, c) }
+      .sortBy { case ((h, p, m, a, cat), _) => (h, p, m, a, cat) }
+      .map { case ((h, p, m, a, cat), c) => UsageAggCell(h, p, m, a, cat, c) }
 
   /** Merge two span tables: the union of the byte ranges carrying each hour key. */
   def mergeSpans(base: Map[String, HourSpan], delta: Map[String, HourSpan]): Map[String, HourSpan] =
@@ -317,6 +401,9 @@ object UsageAggCache:
    * Build the aggregate from ready-to-sum cells. Mirrors the full-recompute path
    * exactly: filter (equality on provider/model/agent) → group by dim → sort by key
    * → totals → cost recomputed on the merged totals.
+   *
+   * `dim=category` 是**第二维**读面：面板展开某个 Bot 行时带 `agent=<归属键>` 过滤
+   * 再加 `dim=category`，得到该 Bot 的类别明细（default / subagent / small-llm …）。
    */
   def build(
     cells: Iterable[UsageAggCell],
@@ -332,6 +419,7 @@ object UsageAggCache:
       case Some("provider") => c => c.provider
       case Some("model") => c => c.model
       case Some("agent") => c => c.agent
+      case Some("category") => c => c.category
       case Some("hour") => c => c.hourKey
       case Some("day") => c => dayKey(c.hourKey)
       case _ => _ => "" // totals only

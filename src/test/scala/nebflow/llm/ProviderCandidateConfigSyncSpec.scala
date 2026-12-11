@@ -78,12 +78,12 @@ class ProviderCandidateConfigSyncSpec extends CatsEffectSuite:
       createFolders = true
     )
 
-  /** Nebula 的显式主链（= `/model` 面写的那份，全局默认链的锚）。 */
+  /** Bot 默认模型槽的显式链（= `/model` 面写的那份，全局默认链的锚）。 */
   private def writeNebulaChain(root: os.Path, preferred: String, fallbacks: List[String]): Unit =
     val fb = fallbacks.map(x => s""""$x"""").mkString(",")
     os.write.over(
-      root / "agents" / "Nebula" / "agent.json",
-      s"""{"name":"Nebula","model":{"preferred":"$preferred","fallbacks":[$fb]}}""",
+      root / "agents" / "bot-default" / "agent.json",
+      s"""{"name":"bot-default","model":{"preferred":"$preferred","fallbacks":[$fb]}}""",
       createFolders = true
     )
 

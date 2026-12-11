@@ -66,8 +66,8 @@ async function start() {
     safety: { defaultMode: 'auto-all' },
     plugins: { sources: { 'stand-dev': { enabled: false } } },
   }));
-  mkdirSync(join(data, 'agents', 'Nebula'), { recursive: true });
-  writeFileSync(join(data, 'agents', 'Nebula', 'agent.json'), JSON.stringify({ model: { preferred: 'mock/mock-model', fallbacks: [] } }));
+  mkdirSync(join(data, 'agents', 'bot-default'), { recursive: true });
+  writeFileSync(join(data, 'agents', 'bot-default', 'agent.json'), JSON.stringify({ model: { preferred: 'mock/mock-model', fallbacks: [] } }));
   writeFileSync(join(data, 'onboarding.json'), JSON.stringify({ state: 'skipped' }));
   // 预置存档（隔离 data 根 canvas_tabs.json，boot 前）：A（长名 md，激活）+ B。
   const archive = {

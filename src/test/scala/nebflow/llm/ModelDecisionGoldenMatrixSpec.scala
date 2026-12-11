@@ -61,7 +61,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
 
   test("G-slot 槽已配置：组合 == 旧 slotChainOf，候选 == 旧 getCandidatesForAgent(槽链)，槽优先于钉链") {
     withTempDataRoot { root =>
-      writeAgent(root, nebflow.core.SchemePolicy.NebulaName, "b/m1")
+      writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "b/m1")
       val sid = Some("ask-golden-slot-1") // ask 会话 ⇒ 主槽（MainWire）
       val pin = ProviderConcurrency.pinAt(List("a" -> "m1"), 0)
       for
@@ -104,7 +104,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
 
   test("G-small 小模型：smallLlmCandidates == 旧 getCandidatesForAgent(smallLlmModel)；ask/small-llm 分流，普通调用不分流") {
     withTempDataRoot { root =>
-      writeAgent(root, nebflow.core.SchemePolicy.NebulaName, "b/m1")
+      writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "b/m1")
       for
         r <- regWith(cfgWith())
         legacy <- r.getCandidatesForAgent(Some(nebflow.core.SchemePolicy.smallLlmModel()))
@@ -123,7 +123,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
 
   test("G-small-kernel N1 第4步调用点：LlmKernel.candidates(SmallLlmModel) == 旧直调 getCandidatesForAgent(smallLlmModel)") {
     withTempDataRoot { root =>
-      writeAgent(root, nebflow.core.SchemePolicy.NebulaName, "b/m1")
+      writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "b/m1")
       for
         r <- regWith(cfgWith())
         legacy <- r.getCandidatesForAgent(Some(nebflow.core.SchemePolicy.smallLlmModel()))
@@ -145,13 +145,13 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
 
   test("G-resolve resolveSource == LlmKernel.candidates（K7 单点委托）：SmallLlmModel 与 NebulaChain 与旧直调逐项相等") {
     withTempDataRoot { root =>
-      writeAgent(root, nebflow.core.SchemePolicy.NebulaName, "b/m1")
+      writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "b/m1")
       for
         r <- regWith(cfgWith())
         viaKernelS <- LlmKernel.candidates(r, LlmKernel.CandidateSource.SmallLlmModel)
         viaResolveS <- ModelDecision.resolveSource(r, LlmKernel.CandidateSource.SmallLlmModel)
         viaKernelN <- LlmKernel.candidates(r, LlmKernel.CandidateSource.NebulaChain)
-        legacyN <- r.getCandidatesForAgent(nebflow.core.SchemePolicy.nebulaChain())
+        legacyN <- r.getCandidatesForAgent(nebflow.core.SchemePolicy.botDefaultChain())
       yield
         assertEquals(keys(viaResolveS), keys(viaKernelS))
         assertEquals(keys(viaKernelN), keys(legacyN))
@@ -163,12 +163,12 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
   test("G-decision 决策路由：显式 ref 可解 ⇒ 钉首位并与全局链去重；未配 ⇒ 与 nebula 主链候选一致") {
     val routes = Map("rerank" -> AgentModelConfig(Some("b/m1"), Nil))
     withTempDataRoot { root =>
-      writeAgent(root, nebflow.core.SchemePolicy.NebulaName, "a/m1")
+      writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "a/m1")
       for
         r <- regWith(cfgWith(Some(routes)))
         routed <- ModelDecision.decisionRouteCandidates(r, "rerank")
         unrouted <- ModelDecision.decisionRouteCandidates(r, "not-configured")
-        mainLegacy <- r.getCandidatesForAgent(nebflow.core.SchemePolicy.nebulaChain())
+        mainLegacy <- r.getCandidatesForAgent(nebflow.core.SchemePolicy.botDefaultChain())
       yield
         assertEquals(routed.headOption.map(c => c.providerId -> c.model), Some("b" -> "m1"), "显式 ref 必须钉首位")
         assertEquals(routed.map(c => c.providerId -> c.model).distinct.size, routed.size, "与全局链去重")

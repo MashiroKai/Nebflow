@@ -2021,12 +2021,21 @@ private[gateway] object PresenceRoutes:
         }
 
       // GET /agents/:name/model — the agent's model-chain read face (the /model
-      // contract). mode = "explicit" when the agent carries a non-empty own
+      // contract). mode = "explicit" when the slot carries a non-empty own
       // chain, "follow" otherwise; chain = the own stored chain (null when
       // following); effectiveChain = what the engine resolves (own chain >
-      // Nebula primary chain > seed chain); resolvedFrom names the resolution
+      // Bot 默认模型链路 > seed chain); resolvedFrom names the resolution
       // source; current = the healthy head of the effective chain; settable =
       // whether PUT accepts writes for this agent.
+      //
+      // 🔴 槽名面（2026-12-11 拍板）：正式面 = `/agents/bot-default/model`。
+      // 历史拼写 `/agents/Nebula/model`（模型类曾经住在根 agent 家里）与
+      // `/agents/main/model`（三类收敛批的类别标识）是**兼容别名**——两条都经
+      // `ModelRoles.canonicalSlotName` 归一到同一个规范目录 `agents/bot-default/`，
+      // 读写照旧生效（老客户端/老脚本零改动，也不会写进没人读的旧目录）。
+      // 选择别名而非拒绝的理由：`Nebula` 在 2026-12-11 之前是**正式**写面（设置页、
+      // /model 面板、CLI 与多条 E2E 都在用），一次硬拒会静默打断已在跑的旧面；
+      // 别名是纯向前兼容，规范落点仍单点（`agents/bot-default/agent.json`）。
       //
       // chain-face (modelcfg batch): this is the ONE shape the /model panel and
       // the CLI read (`web/js/modelPanel.js` keys on `effectiveChain` and
@@ -2041,9 +2050,9 @@ private[gateway] object PresenceRoutes:
         withAuth(req) {
           if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
           else
-            // 模型粒度批：wire 拼写（main / dispatcher）归一到槽目录名，读面与写面
-            // 同点（`agents/<槽>/agent.json` 是唯一被引擎读取的位置——不归一 ⇒
-            // `PUT /agents/main/model` 静默写进没人读的 agents/main/）。
+            // 槽名归一（wire 拼写 / 历史别名 / 槽目录名同点）：`agents/<槽>/agent.json`
+            // 是唯一被引擎读取的位置——不归一 ⇒ `PUT /agents/Nebula/model` 静默写进
+            // 没人读的 agents/Nebula/。
             val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
             for
               // 模型粒度批（2026-11-06 20:36 作者令五类槽）：kernel/node/subagent 是
@@ -2077,7 +2086,10 @@ private[gateway] object PresenceRoutes:
                     runningCount <- sharedResources.runningSlotCount(slotName)
                     body <- Ok(
                       Json.obj(
-                        "name" -> agentName.asJson,
+                        // 规范槽名（别名请求回读到的也是规范名——单一真相，避免面板
+                        // 把 `Nebula` 当成第二个槽维护）。
+                        "name" -> slotName.asJson,
+                        "requestedName" -> agentName.asJson,
                         "mode" -> mode.asJson,
                         "chain" -> own.asJson,
                         "effectiveChain" -> effective.asJson,
@@ -2100,17 +2112,18 @@ private[gateway] object PresenceRoutes:
             end for
         }
 
-      // PUT /agents/:name/model — write the agent's own model chain (the /model
+      // PUT /agents/:name/model — write the slot's own model chain (the /model
       // write face; gate = SchemePolicy.SettableAgents). Body:
       // {"model": {"preferred": "...", "fallbacks": ["...", ...]}} sets an own
-      // chain (Nebula = the primary chain, a follower write = a fork); null
-      // model or an empty chain returns the agent to the follow state (the
-      // key is removed). Takes effect on the next turn via the per-turn def
-      // reload.
+      // chain (bot-default = the platform default chain, a follower write = a
+      // fork); null model or an empty chain returns the slot to the follow
+      // state (the key is removed). Takes effect on the next turn via the
+      // per-turn def reload. 历史拼写 `Nebula` / `main` 与正式名
+      // `bot-default` 都写进同一个规范目录（见 GET 段的别名说明）。
       case req @ PUT -> Root / "agents" / agentName / "model" =>
         withAuth(req) {
-          // 模型粒度批：写面同样归一到槽目录名（判定/落盘/热应用全用规范形；不归一
-          // ⇒ wire 拼写会就地建出没人读的 agents/main/ sidecar——静默空写）。
+          // 写面同样归一到槽目录名（判定/落盘/热应用全用规范形；不归一 ⇒ wire
+          // 拼写会就地建出没人读的 agents/main/ sidecar——静默空写）。
           val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
           if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
           else if !nebflow.core.SchemePolicy.isSettable(slotName) then
@@ -2119,7 +2132,7 @@ private[gateway] object PresenceRoutes:
                 "error" ->
                   (s"Agent '$agentName' does not accept a model chain: only "
                     + nebflow.core.SchemePolicy.SettableAgents.toList.sorted.mkString(", ")
-                    + " are settable. Other agents follow the Nebula primary chain.").asJson
+                    + " are settable. Other agents follow the Bot default chain.").asJson
               )
             )
           else
@@ -2198,7 +2211,7 @@ private[gateway] object PresenceRoutes:
                               // first) never serves a stale order. Failure is loud but
                               // non-fatal for the sidecar write that already landed.
                               val configLeg =
-                                if slotName != nebflow.core.SchemePolicy.NebulaName then IO.unit
+                                if slotName != nebflow.core.SchemePolicy.BotDefaultName then IO.unit
                                 else
                                   // fallback 废除批：镜像进 llm.fallback 的链只带 preferred
                                   // （该段已退役为「全局默认模型」面，fallbacks 不再被读——
