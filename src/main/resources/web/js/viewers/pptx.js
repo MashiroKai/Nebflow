@@ -2,7 +2,7 @@
 import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
 
 function readUint16LE(u8, off) {
   return u8[off] | (u8[off + 1] << 8);
@@ -309,7 +309,11 @@ export async function viewPptx(pane, ctx) {
     <div class="ppt-slide-body"></div>
     <div class="ppt-slide-footer">
       <span class="ppt-slide-docname"></span>
-      <span class="ppt-slide-page"></span>
+      <div class="ppt-slide-pager">
+        <button class="ppt-pager-btn" type="button" data-ppt-nav="prev" aria-label="上一页" title="上一页">‹</button>
+        <span class="ppt-slide-page"></span>
+        <button class="ppt-pager-btn" type="button" data-ppt-nav="next" aria-label="下一页" title="下一页">›</button>
+      </div>
     </div>
   `;
 
@@ -331,6 +335,8 @@ export async function viewPptx(pane, ctx) {
   const bodyEl = slideFrame.querySelector('.ppt-slide-body');
   const docNameEl = slideFrame.querySelector('.ppt-slide-docname');
   const pageEl = slideFrame.querySelector('.ppt-slide-page');
+  const prevPageBtn = slideFrame.querySelector('[data-ppt-nav="prev"]');
+  const nextPageBtn = slideFrame.querySelector('[data-ppt-nav="next"]');
   const notesInput = notesBar.querySelector('.ppt-notes-input');
 
   let currentIdx = 0;
@@ -348,6 +354,8 @@ export async function viewPptx(pane, ctx) {
     titleEl.textContent = s.title;
     docNameEl.textContent = fileName || 'presentation.pptx';
     pageEl.textContent = `第 ${currentIdx + 1} 页 / 共 ${slides.length} 页`;
+    if (prevPageBtn) prevPageBtn.disabled = currentIdx <= 0;
+    if (nextPageBtn) nextPageBtn.disabled = currentIdx >= slides.length - 1;
     notesInput.value = s.notes || '';
 
     let bodyHtml = '';
@@ -417,6 +425,7 @@ export async function viewPptx(pane, ctx) {
       keys.forEach((k) => delete dirtyNotes[k]);
       if (data?.mtimeMs) shell.setMtime(data.mtimeMs);
       shell.setDirty(false);
+      renderFab();
       shell.showToast('已保存演讲备注');
     } catch {
       shell.showToast('保存备注请求失败');
@@ -426,7 +435,9 @@ export async function viewPptx(pane, ctx) {
   function renderFab() {
     const items = [
       {
-        label: showThumbs ? '隐藏目录' : '目录',
+        family: 'nf-pptx-slides-fab',
+        iconHtml: OFFICE_FAB_ICONS.slides,
+        title: showThumbs ? '隐藏幻灯片目录' : '展开幻灯片目录',
         active: showThumbs,
         onClick: () => {
           showThumbs = !showThumbs;
@@ -435,29 +446,9 @@ export async function viewPptx(pane, ctx) {
         }
       },
       {
-        label: '‹ 上一页',
-        active: false,
-        onClick: () => {
-          if (currentIdx > 0) {
-            currentIdx--;
-            renderSlide();
-            renderFab();
-          }
-        }
-      },
-      {
-        label: '下一页 ›',
-        active: false,
-        onClick: () => {
-          if (currentIdx < slides.length - 1) {
-            currentIdx++;
-            renderSlide();
-            renderFab();
-          }
-        }
-      },
-      {
-        label: showNotes ? '隐藏备注' : '备注',
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.notes,
+        title: showNotes ? '隐藏演讲备注' : '展开演讲备注',
         active: showNotes,
         onClick: () => {
           showNotes = !showNotes;
@@ -468,12 +459,31 @@ export async function viewPptx(pane, ctx) {
     ];
     if (canEdit) {
       items.push({
-        label: '保存备注',
-        active: false,
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.save,
+        title: '保存演讲备注',
+        primary: Object.keys(dirtyNotes).length > 0,
         onClick: saveNotes
       });
     }
     shell.setFabItems(items);
+  }
+
+  if (prevPageBtn) {
+    prevPageBtn.addEventListener('click', () => {
+      if (currentIdx > 0) {
+        currentIdx--;
+        renderSlide();
+      }
+    });
+  }
+  if (nextPageBtn) {
+    nextPageBtn.addEventListener('click', () => {
+      if (currentIdx < slides.length - 1) {
+        currentIdx++;
+        renderSlide();
+      }
+    });
   }
 
   if (canEdit) {
@@ -482,6 +492,7 @@ export async function viewPptx(pane, ctx) {
       slides[currentIdx].notes = val;
       dirtyNotes[String(currentIdx + 1)] = val;
       shell.setDirty(true);
+      renderFab();
     });
   }
 

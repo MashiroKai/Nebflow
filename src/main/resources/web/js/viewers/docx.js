@@ -2,7 +2,7 @@
 import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
 
 let mammothFramePromise = null;
 function loadMammothInSandbox() {
@@ -172,8 +172,6 @@ export async function viewDocx(pane, ctx) {
       <button class="fmt-btn" type="button" data-cmd="italic" title="斜体"><i>I</i></button>
       <button class="fmt-btn" type="button" data-cmd="insertUnorderedList" title="项目列表">• 列表</button>
       <button class="fmt-btn" type="button" data-cmd="highlight" title="荧光强调">荧光</button>
-      <span class="fmt-sep"></span>
-      <button class="fmt-btn is-primary" type="button" data-action="save">保存</button>
     `;
   }
 
@@ -217,6 +215,7 @@ export async function viewDocx(pane, ctx) {
       }
       if (data?.mtimeMs) shell.setMtime(data.mtimeMs);
       shell.setDirty(false);
+      updateFab();
       shell.showToast('已保存修改到文档');
     } catch {
       shell.showToast('保存请求失败');
@@ -230,16 +229,21 @@ export async function viewDocx(pane, ctx) {
     }
     shell.setFabItems([
       {
-        label: formatBar.hidden ? '排版条' : '收起排版',
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.format,
+        title: formatBar.hidden ? '展开排版条' : '收起排版条',
         active: !formatBar.hidden,
         onClick: () => {
           formatBar.hidden = !formatBar.hidden;
+          workspace.classList.toggle('has-fmt-bar', !formatBar.hidden);
           updateFab();
         }
       },
       {
-        label: '保存',
-        active: false,
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.save,
+        title: '保存修改',
+        primary: shell.isDirty(),
         onClick: saveDocx
       }
     ]);
@@ -249,10 +253,14 @@ export async function viewDocx(pane, ctx) {
     paper.addEventListener('focus', () => {
       if (formatBar.hidden) {
         formatBar.hidden = false;
+        workspace.classList.add('has-fmt-bar');
         updateFab();
       }
     });
-    paper.addEventListener('input', () => shell.setDirty(true));
+    paper.addEventListener('input', () => {
+      shell.setDirty(true);
+      updateFab();
+    });
 
     formatBar.querySelectorAll('[data-cmd]').forEach((btn) => {
       btn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -274,11 +282,9 @@ export async function viewDocx(pane, ctx) {
           document.execCommand(cmd, false, null);
         }
         shell.setDirty(true);
+        updateFab();
       });
     });
-
-    const saveBtn = formatBar.querySelector('[data-action="save"]');
-    if (saveBtn) saveBtn.addEventListener('click', saveDocx);
   }
 
   updateFab();

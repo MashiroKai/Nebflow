@@ -1,4 +1,4 @@
-// officeShell.js — Stand 轻量 Office 统一顶栏、打开方式菜单、合胶囊 FAB 与外部保存自动刷新
+// officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、左下角组胶囊 + 打开方式 + 外部保存自动刷新）
 import { openDropdownMenu } from '../dropdownMenu.js';
 
 const ICONS = {
@@ -8,6 +8,14 @@ const ICONS = {
   excel: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#217346"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>',
   libre: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#4B5563"/><path d="M8 7h5l3 3v7H8V7z" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>',
   sys: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>'
+};
+
+export const OFFICE_FAB_ICONS = {
+  format: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h6M7 4v16M13 8h7M16.5 8v12M13 14h6"/></svg>',
+  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>',
+  slides: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9h4M7 13h6"/></svg>',
+  notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="14 3 14 9 20 9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  addRow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="10" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="9.5" y1="19.5" x2="14.5" y2="19.5"/></svg>'
 };
 
 const appsCache = new Map();
@@ -70,7 +78,10 @@ async function fetchOfficeApps(fmt) {
 }
 
 /**
- * 挂载轻量 Office 统一外壳（居中标题胶囊 + 右侧项目同款「打开方式」双钮 + 外部保存自动刷新 + 视口合胶囊 FAB）。
+ * 挂载轻量 Office Canvas 原生外壳：
+ * - 零双顶栏：复用真实 Canvas `#canvas-header` 居中标题胶囊与 `.t-dot` 脏状态指示；
+ * - 遵循 `--cv-safe-top` / `--canvas-bottom-clearance` 安全留白；
+ * - 左下角 `.nf-office-fab-row` 挂载 Canvas 标准图标合胶囊（`.stand-fab-group.is-pill`）与「打开方式」玻璃双钮（`.project-open-split`）。
  */
 export function createOfficeShell(pane, opts) {
   if (typeof pane._officeShellCleanup === 'function') {
@@ -79,9 +90,6 @@ export function createOfficeShell(pane, opts) {
   }
 
   const fmt = opts.fmt || 'docx';
-  const badge = opts.badge || fmt.toUpperCase();
-  const badgeClass = opts.badgeClass || `badge-${fmt}`;
-  const fileName = opts.fileName || `document.${fmt}`;
   const absPath = opts.absPath || '';
   const readOnly = !!opts.readOnly;
   const onRefresh = typeof opts.onRefresh === 'function' ? opts.onRefresh : null;
@@ -99,39 +107,54 @@ export function createOfficeShell(pane, opts) {
   shellEl.className = 'office-shell';
   shellEl.setAttribute('aria-label', 'Stand 轻量 Office 视图');
 
-  // ── Topbar ──
-  const topbar = document.createElement('div');
-  topbar.className = 'office-topbar';
+  // ── Toast & External Change Conflict Banner ──
+  const toastEl = document.createElement('div');
+  toastEl.className = 'office-toast nf-glass';
+  toastEl.hidden = true;
 
-  const titlePill = document.createElement('div');
-  titlePill.className = 'office-title-pill nf-glass';
+  const conflictBanner = document.createElement('div');
+  conflictBanner.className = 'office-external-banner nf-glass';
+  conflictBanner.hidden = true;
+  const conflictMsg = document.createElement('span');
+  conflictMsg.textContent = '检测到外部编辑器已保存新版本，当前存在未保存修改';
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'fmt-btn is-primary';
+  reloadBtn.textContent = '重新加载';
+  const ignoreBtn = document.createElement('button');
+  ignoreBtn.type = 'button';
+  ignoreBtn.className = 'fmt-btn';
+  ignoreBtn.textContent = '保留当前';
+  conflictBanner.append(conflictMsg, reloadBtn, ignoreBtn);
 
-  const badgeEl = document.createElement('span');
-  badgeEl.className = `office-file-badge ${badgeClass}`;
-  badgeEl.textContent = badge;
+  let pendingExternalMtime = 0;
+  reloadBtn.addEventListener('click', () => {
+    conflictBanner.hidden = true;
+    if (pendingExternalMtime) loadedMtimeMs = pendingExternalMtime;
+    if (onRefresh) onRefresh();
+  });
+  ignoreBtn.addEventListener('click', () => {
+    conflictBanner.hidden = true;
+    if (pendingExternalMtime) loadedMtimeMs = pendingExternalMtime;
+  });
 
-  const nameEl = document.createElement('span');
-  nameEl.className = 'office-filename';
-  nameEl.textContent = fileName;
-  nameEl.title = absPath || fileName;
+  // ── Main Content Container (respects Canvas --cv-safe-top & --canvas-bottom-clearance) ──
+  const mainEl = document.createElement('div');
+  mainEl.className = 'office-main canvas-viewer-safe-top canvas-viewer-safe-bottom';
 
-  const syncDot = document.createElement('span');
-  syncDot.className = 'office-sync-dot';
+  // ── Bottom-Left Canvas Corner Row (.nf-office-fab-row) ──
+  const fabRow = document.createElement('div');
+  fabRow.className = 'nf-office-fab-row';
 
-  const syncText = document.createElement('span');
-  syncText.className = 'office-sync-text';
-  syncText.textContent = readOnly ? '只读预览' : '已保存';
+  const fabPillGroup = document.createElement('div');
+  fabPillGroup.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group';
+  fabPillGroup.hidden = true;
+  fabRow.appendChild(fabPillGroup);
 
-  titlePill.append(badgeEl, nameEl, syncDot, syncText);
-  topbar.appendChild(titlePill);
-
-  // ── Right Open-With Split (.project-open-split) ──
+  // ── Open-With Split Pill (.project-open-split) ──
   if (absPath && !readOnly) {
-    const openWrap = document.createElement('div');
-    openWrap.className = 'office-open-wrap';
-
     const split = document.createElement('div');
-    split.className = 'project-open-split';
+    split.className = 'project-open-split nf-glass';
 
     const primaryBtn = document.createElement('button');
     primaryBtn.type = 'button';
@@ -157,8 +180,7 @@ export function createOfficeShell(pane, opts) {
     caretBtn.textContent = '▾';
 
     split.append(primaryBtn, caretBtn);
-    openWrap.appendChild(split);
-    topbar.appendChild(openWrap);
+    fabRow.appendChild(split);
 
     const renderPrimaryApp = () => {
       const pref = loadPref(fmt);
@@ -298,50 +320,16 @@ export function createOfficeShell(pane, opts) {
     });
   }
 
-  // ── Toast & External Change Conflict Banner ──
-  const toastEl = document.createElement('div');
-  toastEl.className = 'office-toast nf-glass';
-  toastEl.hidden = true;
-
-  const conflictBanner = document.createElement('div');
-  conflictBanner.className = 'office-external-banner nf-glass';
-  conflictBanner.hidden = true;
-  const conflictMsg = document.createElement('span');
-  conflictMsg.textContent = '检测到外部编辑器已保存新版本，当前存在未保存修改';
-  const reloadBtn = document.createElement('button');
-  reloadBtn.type = 'button';
-  reloadBtn.className = 'fmt-btn is-primary';
-  reloadBtn.textContent = '重新加载';
-  const ignoreBtn = document.createElement('button');
-  ignoreBtn.type = 'button';
-  ignoreBtn.className = 'fmt-btn';
-  ignoreBtn.textContent = '保留当前';
-  conflictBanner.append(conflictMsg, reloadBtn, ignoreBtn);
-
-  let pendingExternalMtime = 0;
-  reloadBtn.addEventListener('click', () => {
-    conflictBanner.hidden = true;
-    if (pendingExternalMtime) loadedMtimeMs = pendingExternalMtime;
-    if (onRefresh) onRefresh();
-  });
-  ignoreBtn.addEventListener('click', () => {
-    conflictBanner.hidden = true;
-    if (pendingExternalMtime) loadedMtimeMs = pendingExternalMtime;
-  });
-
-  // ── Main Content Container ──
-  const mainEl = document.createElement('div');
-  mainEl.className = 'office-main';
-
-  // ── Viewport FAB Auto-Merging Pill ──
-  const fabBar = document.createElement('div');
-  fabBar.className = 'ui-panel-fab-bar';
-  const fabPillGroup = document.createElement('div');
-  fabPillGroup.className = 'ui-pill-group nf-glass';
-  fabBar.appendChild(fabPillGroup);
-
-  shellEl.append(topbar, toastEl, conflictBanner, mainEl, fabBar);
+  shellEl.append(conflictBanner, mainEl, toastEl, fabRow);
   pane.appendChild(shellEl);
+
+  function syncCanvasDirtyIndicator(isDirty) {
+    if (!pane.classList.contains('active')) return;
+    const canvasTitle = document.getElementById('canvas-title');
+    if (canvasTitle) canvasTitle.classList.toggle('is-dirty', !!isDirty);
+    const mobileTitle = document.querySelector('.mf-cv-title');
+    if (mobileTitle) mobileTitle.classList.toggle('is-dirty', !!isDirty);
+  }
 
   function showToast(msg) {
     if (disposed) return;
@@ -353,22 +341,31 @@ export function createOfficeShell(pane, opts) {
 
   function setDirty(isDirty) {
     dirty = !!isDirty;
-    syncDot.classList.toggle('is-dirty', dirty);
-    if (!readOnly) {
-      syncText.textContent = dirty ? '未保存' : '已保存';
-    }
+    syncCanvasDirtyIndicator(dirty);
   }
 
   function setFabItems(items) {
     fabPillGroup.innerHTML = '';
-    const valid = (items || []).filter(Boolean);
-    fabBar.hidden = valid.length === 0;
+    const valid = (items || []).filter(Boolean).slice(0, 3);
+    fabPillGroup.hidden = valid.length === 0;
     valid.forEach((item) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ui-pill-btn' + (item.active ? ' is-active' : '');
-      btn.textContent = item.label;
-      if (item.title) btn.title = item.title;
+      btn.className = 'stand-fab-pill-btn canvas-button ' + (item.family === 'nf-pptx-slides-fab' ? 'nf-pptx-slides-fab' : 'nf-office-toolbox-fab') + (item.primary ? ' ui-pill-btn-primary' : '');
+      if (item.iconHtml) {
+        btn.innerHTML = item.iconHtml;
+      } else {
+        btn.textContent = item.label || '';
+      }
+      const label = item.title || item.label || '';
+      if (label) {
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+      }
+      if (typeof item.active === 'boolean') {
+        btn.setAttribute('aria-pressed', item.active ? 'true' : 'false');
+      }
+      if (item.disabled) btn.disabled = true;
       btn.addEventListener('click', item.onClick);
       fabPillGroup.appendChild(btn);
     });
@@ -421,6 +418,7 @@ export function createOfficeShell(pane, opts) {
       activeMenu.remove();
       activeMenu = null;
     }
+    syncCanvasDirtyIndicator(false);
   }
 
   pane._officeShellCleanup = destroy;

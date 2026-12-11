@@ -144,11 +144,74 @@ const PPTX_BYTES = buildZip([
   ]
 ]);
 
+async function openInRealCanvas(page, detail, mobile) {
+  await page.evaluate(async (d) => {
+    window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: d }));
+    if (document.body.classList.contains('mobile-layer')) {
+      const { dockTo } = await import('/js/mobile/navController.js');
+      dockTo('canvas');
+    }
+  }, detail);
+}
+
+function rectsOverlap(a, b) {
+  if (!a || !b || a.width === 0 || b.width === 0 || a.height === 0 || b.height === 0) return false;
+  return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+}
+
+async function assertNoCanvasCollision(page, mobile) {
+  const report = await page.evaluate((isMobile) => {
+    const rectOf = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const paneSel = isMobile ? '.mf-cv-host > .canvas-tab-pane.active' : '#canvas-content > .canvas-tab-pane.active';
+    const pane = document.querySelector(paneSel);
+    const fabRow = rectOf(`${paneSel} .nf-office-fab-row`);
+    const askFab = rectOf(isMobile ? '.mf-cv-page .ask-fab, .ask-fab' : '#canvas-panel .ask-fab');
+    const mfDots = isMobile ? rectOf('.mf-dots') : null;
+    const header = rectOf(isMobile ? '.mf-cv-toolbar' : '#canvas-header');
+    const fmtBar = rectOf(`${paneSel} .word-format-bar`);
+    const toast = rectOf(`${paneSel} .office-toast`);
+    const dupTopbar = document.querySelectorAll(`${paneSel} .office-topbar, ${paneSel} .office-title-pill`).length;
+    return {
+      hasPane: !!pane,
+      dupTopbar,
+      fabRow,
+      askFab,
+      mfDots,
+      header,
+      fmtBar,
+      toast,
+      docW: document.documentElement.scrollWidth,
+      winW: window.innerWidth
+    };
+  }, mobile);
+
+  assert.ok(report.hasPane, 'active Canvas pane must exist');
+  assert.equal(report.dupTopbar, 0, 'must NOT render duplicate .office-topbar or .office-title-pill inside Canvas');
+  assert.ok(report.docW <= report.winW, `horizontal overflow: docW=${report.docW} > winW=${report.winW}`);
+  assert.ok(!rectsOverlap(report.fabRow, report.askFab), `nf-office-fab-row overlaps ask-fab: ${JSON.stringify({ fabRow: report.fabRow, askFab: report.askFab })}`);
+  assert.ok(!rectsOverlap(report.fabRow, report.mfDots), `nf-office-fab-row overlaps mf-dots: ${JSON.stringify({ fabRow: report.fabRow, mfDots: report.mfDots })}`);
+  assert.ok(!rectsOverlap(report.header, report.fmtBar), `canvas-header overlaps word-format-bar: ${JSON.stringify({ header: report.header, fmtBar: report.fmtBar })}`);
+  assert.ok(!rectsOverlap(report.toast, report.fmtBar), `toast overlaps word-format-bar`);
+  assert.ok(!rectsOverlap(report.toast, report.fabRow), `toast overlaps fabRow`);
+}
+
 async function runScenario({ browser, width, height, theme, mobile }) {
   const calls = { openInApp: [], docxSave: [], xlsxSave: [], pptxSave: [] };
   let metaMtime = 1700000000000;
 
-  const s = await createSession(browser, {
+  const context = await browser.newContext({
+    viewport: { width, height },
+    colorScheme: theme,
+    hasTouch: mobile
+  });
+  const s = await createSession({ newPage: () => context.newPage() }, {
     width,
     height,
     colorScheme: theme,
@@ -229,49 +292,49 @@ async function runScenario({ browser, width, height, theme, mobile }) {
   });
 
   await s.boot();
+  if (mobile) {
+    await page.waitForSelector('body.mobile-layer');
+  }
   await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
 
-  // Create a full-viewport host pane to mount real fileViewers.js renderFile
-  await page.evaluate(() => {
-    const host = document.createElement('div');
-    host.id = 'e2e-office-host';
-    host.style.cssText = 'position:fixed;inset:0;z-index:5000;background:var(--color-bg);display:flex;flex-direction:column;';
-    document.body.appendChild(host);
-  });
-
   const tag = `${mobile ? 'mobile-390' : 'desktop'}-${theme}`;
+  const paneSel = mobile ? '.mf-cv-host > .canvas-tab-pane.active' : '#canvas-content > .canvas-tab-pane.active';
 
-  // ── 1. Word (.docx) ──
-  await page.evaluate(async () => {
-    const { renderFile } = await import('/js/fileViewers.js');
-    const host = document.getElementById('e2e-office-host');
-    await renderFile(host, { itemType: 'docx', absPath: 'D:/docs/sample.docx', fileName: '季度产品规划.docx', size: 1024 });
-  });
-  await page.locator('.word-paper').waitFor({ state: 'visible' });
-  assert.ok((await page.locator('.word-paper').innerText()).includes('2026 Q4'), 'docx content rendered');
-  assert.equal(await page.locator('.word-format-bar').isVisible(), false, 'format bar hidden initially');
-  assert.equal(await page.locator('.word-format-bar .ui-close-btn').count(), 0, 'no top-left X on format bar');
+  // ── 1. Word (.docx) inside real Canvas ──
+  await openInRealCanvas(page, {
+    id: 'file:D:/docs/sample.docx',
+    itemType: 'docx',
+    title: '季度产品规划.docx',
+    absPath: 'D:/docs/sample.docx',
+    pinned: true
+  }, mobile);
+  await page.locator(`${paneSel} .word-paper`).waitFor({ state: 'visible' });
+  await page.waitForTimeout(250);
+  assert.ok((await page.locator(`${paneSel} .word-paper`).innerText()).includes('2026 Q4'), 'docx content rendered in real Canvas');
+  assert.equal(await page.locator(`${paneSel} .word-format-bar`).isVisible(), false, 'format bar hidden initially');
+  assert.equal(await page.locator(`${paneSel} .word-format-bar .ui-close-btn`).count(), 0, 'no top-left X on format bar');
 
-  // Click paper -> format bar appears
-  await page.locator('.word-paper').click();
-  await page.locator('.word-format-bar').waitFor({ state: 'visible' });
+  if (!mobile) {
+    const headTitle = await page.locator('#canvas-title-name').innerText();
+    assert.ok(headTitle.includes('季度产品规划'), `real Canvas header must show filename, got: ${headTitle}`);
+  }
+
+  // Click paper -> format bar appears + edit -> Canvas header dirty dot + sapphire save icon
+  await page.locator(`${paneSel} .word-paper`).click();
+  await page.locator(`${paneSel} .word-format-bar`).waitFor({ state: 'visible' });
+  await page.locator(`${paneSel} .word-paper`).type(' ');
+  assert.equal(await page.locator(`${paneSel} .nf-office-pill-group .ui-pill-btn-primary`).count(), 1, 'save icon turns sapphire primary when dirty');
+  await assertNoCanvasCollision(page, mobile);
   await page.screenshot({ path: path.join(SHOTS_DIR, `docx-${tag}.png`) });
 
-  // Verify zero horizontal overflow
-  const docxOverflow = await page.evaluate(() => {
-    const shell = document.querySelector('.office-shell');
-    return { docW: document.documentElement.scrollWidth, winW: window.innerWidth, shellScroll: shell.scrollWidth, shellClient: shell.clientWidth };
-  });
-  assert.ok(docxOverflow.docW <= docxOverflow.winW && docxOverflow.shellScroll <= docxOverflow.shellClient, `docx overflow: ${JSON.stringify(docxOverflow)}`);
-
-  // Save docx
-  await page.locator('.word-format-bar [data-action="save"]').click();
-  await page.waitForFunction(() => document.querySelector('.office-toast')?.textContent?.includes('已保存'));
+  // Save docx via Canvas corner pill icon
+  await page.locator(`${paneSel} .nf-office-pill-group button[title="保存修改"]`).click();
+  await page.waitForFunction((sel) => document.querySelector(`${sel} .office-toast`)?.textContent?.includes('已保存'), paneSel);
   assert.equal(calls.docxSave.length, 1, 'docx save API called');
 
-  // Test Open-With dropdown on Desktop Light
+  // Test Open-With dropdown inside real Canvas on Desktop Light
   if (!mobile && theme === 'light') {
-    await page.locator('.office-open-wrap .project-open-caret').click();
+    await page.locator(`${paneSel} .nf-office-fab-row .project-open-caret`).click();
     const menu = page.locator('.project-open-menu');
     await menu.waitFor({ state: 'visible' });
     const menuBlur = await menu.evaluate((el) => getComputedStyle(el).backdropFilter);
@@ -282,78 +345,71 @@ async function runScenario({ browser, width, height, theme, mobile }) {
     assert.equal(calls.openInApp[0].app, 'wps-writer');
   }
 
-  // ── 2. PPT (.pptx) ──
-  await page.evaluate(async () => {
-    const { renderFile } = await import('/js/fileViewers.js');
-    const host = document.getElementById('e2e-office-host');
-    await renderFile(host, { itemType: 'pptx', absPath: 'D:/docs/deck.pptx', fileName: 'Stand_架构评审.pptx', size: 2048 });
-  });
-  await page.locator('.ppt-slide-frame').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.ppt-thumbs-drawer .ui-close-btn').count(), 0, 'no top-left X on ppt thumbs drawer');
-  assert.ok((await page.locator('.ppt-slide-title').innerText()).includes('轻量级文档体验'), 'slide 1 title rendered');
-  assert.ok((await page.locator('.ppt-notes-input').inputValue()).includes('开场强调'), 'slide 1 notes rendered');
-
-  // Verify FAB pill buttons have zero inner rounded edges
-  const fabRadii = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('#e2e-office-host .ui-pill-group .ui-pill-btn')).map((b) => getComputedStyle(b).borderRadius)
-  );
-  assert.ok(fabRadii.every((r) => r === '0px'), `FAB inner buttons must have 0px radius: ${JSON.stringify(fabRadii)}`);
+  // ── 2. PPT (.pptx) inside real Canvas ──
+  await openInRealCanvas(page, {
+    id: 'file:D:/docs/deck.pptx',
+    itemType: 'pptx',
+    title: 'Stand_架构评审.pptx',
+    absPath: 'D:/docs/deck.pptx',
+    pinned: true
+  }, mobile);
+  await page.locator(`${paneSel} .ppt-slide-frame`).waitFor({ state: 'visible' });
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator(`${paneSel} .ppt-thumbs-drawer .ui-close-btn`).count(), 0, 'no top-left X on ppt thumbs drawer');
+  assert.ok((await page.locator(`${paneSel} .ppt-slide-title`).innerText()).includes('轻量级文档体验'), 'slide 1 title rendered');
+  assert.ok((await page.locator(`${paneSel} .ppt-notes-input`).inputValue()).includes('开场强调'), 'slide 1 notes rendered');
 
   // Switch to Slide 2 via thumbnail
-  await page.locator('.ppt-thumb-item').nth(1).click();
-  assert.ok((await page.locator('.ppt-slide-title').innerText()).includes('三端一体'), 'switched to slide 2');
+  await page.locator(`${paneSel} .ppt-thumb-item`).nth(1).click();
+  assert.ok((await page.locator(`${paneSel} .ppt-slide-title`).innerText()).includes('三端一体'), 'switched to slide 2');
 
-  // Edit speaker notes and save
-  await page.locator('.ppt-notes-input').fill('第二页备注实测保存');
-  await page.locator('.ui-pill-group .ui-pill-btn', { hasText: '保存备注' }).click();
-  await page.waitForFunction(() => document.querySelector('.office-toast')?.textContent?.includes('已保存演讲备注'));
+  // Edit speaker notes and save via Canvas corner pill icon
+  await page.locator(`${paneSel} .ppt-notes-input`).fill('第二页备注实测保存');
+  await page.locator(`${paneSel} .nf-office-pill-group button[title="保存演讲备注"]`).click();
+  await page.waitForFunction((sel) => document.querySelector(`${sel} .office-toast`)?.textContent?.includes('已保存演讲备注'), paneSel);
   assert.equal(calls.pptxSave.length, 1);
   assert.equal(calls.pptxSave[0].notes['2'], '第二页备注实测保存');
 
-  const pptOverflow = await page.evaluate(() => {
-    const shell = document.querySelector('.office-shell');
-    return { docW: document.documentElement.scrollWidth, winW: window.innerWidth, shellScroll: shell.scrollWidth, shellClient: shell.clientWidth };
-  });
-  assert.ok(pptOverflow.docW <= pptOverflow.winW && pptOverflow.shellScroll <= pptOverflow.shellClient, `pptx overflow: ${JSON.stringify(pptOverflow)}`);
+  await assertNoCanvasCollision(page, mobile);
   await page.screenshot({ path: path.join(SHOTS_DIR, `pptx-${tag}.png`) });
 
-  // ── 3. Excel (.xlsx) ──
-  await page.evaluate(async () => {
-    const { renderFile } = await import('/js/fileViewers.js');
-    const host = document.getElementById('e2e-office-host');
-    await renderFile(host, { itemType: 'xlsx', absPath: 'D:/docs/budget.xlsx', fileName: '2026_Q4_研发预算.xlsx', size: 1536 });
-  });
-  await page.locator('.excel-table').waitFor({ state: 'visible' });
-  assert.ok((await page.locator('.excel-table').innerText()).includes('轻量文档引擎研发'), 'xlsx cell rendered');
+  // ── 3. Excel (.xlsx) inside real Canvas ──
+  await openInRealCanvas(page, {
+    id: 'file:D:/docs/budget.xlsx',
+    itemType: 'xlsx',
+    title: '2026_Q4_研发预算.xlsx',
+    absPath: 'D:/docs/budget.xlsx',
+    pinned: true
+  }, mobile);
+  await page.locator(`${paneSel} .excel-table`).waitFor({ state: 'visible' });
+  await page.waitForTimeout(250);
+  assert.ok((await page.locator(`${paneSel} .excel-table`).innerText()).includes('轻量文档引擎研发'), 'xlsx cell rendered');
 
   // Switch sheet tab
-  await page.locator('.excel-sheet-tab', { hasText: '人力明细' }).click();
-  assert.ok((await page.locator('.excel-table').innerText()).includes('林舟'), 'sheet 2 rendered');
-  await page.locator('.excel-sheet-tab', { hasText: '预算总览' }).click();
+  await page.locator(`${paneSel} .excel-sheet-tab`, { hasText: '人力明细' }).click();
+  assert.ok((await page.locator(`${paneSel} .excel-table`).innerText()).includes('林舟'), 'sheet 2 rendered');
+  await page.locator(`${paneSel} .excel-sheet-tab`, { hasText: '预算总览' }).click();
 
   // Double-click cell B2 and edit
-  const cellB2 = page.locator('.excel-table td[data-r="1"][data-c="1"]');
+  const cellB2 = page.locator(`${paneSel} .excel-table td[data-r="1"][data-c="1"]`);
   await cellB2.dblclick();
-  const editor = page.locator('.excel-cell-editor');
+  const editor = page.locator(`${paneSel} .excel-cell-editor`);
   await editor.waitFor({ state: 'visible' });
   await editor.fill('轻量文档引擎V2');
   await editor.press('Enter');
   assert.ok((await cellB2.innerText()).includes('轻量文档引擎V2'), 'inline edit committed');
 
-  // Save xlsx
-  await page.locator('.ui-pill-group .ui-pill-btn', { hasText: '保存' }).click();
-  await page.waitForFunction(() => document.querySelector('.office-toast')?.textContent?.includes('已保存表格修改'));
+  // Save xlsx via Canvas corner pill icon
+  await page.locator(`${paneSel} .nf-office-pill-group button[title="保存表格修改"]`).click();
+  await page.waitForFunction((sel) => document.querySelector(`${sel} .office-toast`)?.textContent?.includes('已保存表格修改'), paneSel);
   assert.equal(calls.xlsxSave.length, 1);
 
-  const xlsxOverflow = await page.evaluate(() => {
-    const shell = document.querySelector('.office-shell');
-    return { docW: document.documentElement.scrollWidth, winW: window.innerWidth, shellScroll: shell.scrollWidth, shellClient: shell.clientWidth };
-  });
-  assert.ok(xlsxOverflow.docW <= xlsxOverflow.winW && xlsxOverflow.shellScroll <= xlsxOverflow.shellClient, `xlsx overflow: ${JSON.stringify(xlsxOverflow)}`);
+  await assertNoCanvasCollision(page, mobile);
   await page.screenshot({ path: path.join(SHOTS_DIR, `xlsx-${tag}.png`) });
 
   await s.close();
-  console.log(`PASS light-office E2E [${tag}]`);
+  await context.close();
+  console.log(`PASS light-office real-Canvas E2E [${tag}]`);
 }
 
 const { mod } = loadPlaywright();

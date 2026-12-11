@@ -2,7 +2,7 @@
 import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
 
 function ensureXlsxLoaded() {
   if (window.XLSX) return Promise.resolve();
@@ -84,11 +84,22 @@ export async function viewXlsx(pane, ctx) {
       <span class="excel-cell-ref">A1</span>
       <input class="excel-formula-input" type="text" aria-label="单元格内容" ${canEdit ? '' : 'readonly'} />
     </div>
-    <div class="ui-seg-bar" role="tablist" aria-label="表格筛选">
-      <button class="ui-seg-item is-selected" data-excel-filter="all" type="button" role="tab" aria-selected="true">全部</button>
-      <button class="ui-seg-item" data-excel-filter="nonempty" type="button" role="tab" aria-selected="false">非空行</button>
-    </div>
+    <div class="ui-seg-bar" role="tablist" aria-label="表格筛选"></div>
   `;
+  const segBar = toolbar.querySelector('.ui-seg-bar');
+  [
+    { mode: 'all', label: '全部', selected: true },
+    { mode: 'nonempty', label: '非空行', selected: false }
+  ].forEach((opt) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ui-seg-item' + (opt.selected ? ' is-selected' : '');
+    b.dataset.excelFilter = opt.mode;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', opt.selected ? 'true' : 'false');
+    b.textContent = opt.label;
+    segBar.appendChild(b);
+  });
 
   const gridScroll = document.createElement('div');
   gridScroll.className = 'excel-grid-scroll';
@@ -124,6 +135,7 @@ export async function viewXlsx(pane, ctx) {
       isNumber
     });
     shell.setDirty(true);
+    updateFab();
   }
 
   function render() {
@@ -284,17 +296,23 @@ export async function viewXlsx(pane, ctx) {
       pendingEdits.clear();
       if (data?.mtimeMs) shell.setMtime(data.mtimeMs);
       shell.setDirty(false);
+      updateFab();
       shell.showToast('已保存表格修改');
     } catch {
       shell.showToast('保存请求失败');
     }
   }
 
-  if (canEdit) {
+  function updateFab() {
+    if (!canEdit) {
+      shell.setFabItems([]);
+      return;
+    }
     shell.setFabItems([
       {
-        label: '新增行',
-        active: false,
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.addRow,
+        title: '新增行',
         onClick: () => {
           const sheet = sheets[activeSheet];
           const newRowIdx = sheet.rows.length;
@@ -307,14 +325,16 @@ export async function viewXlsx(pane, ctx) {
         }
       },
       {
-        label: '保存',
-        active: false,
+        family: 'nf-office-toolbox-fab',
+        iconHtml: OFFICE_FAB_ICONS.save,
+        title: '保存表格修改',
+        primary: pendingEdits.size > 0,
         onClick: saveXlsx
       }
     ]);
-  } else {
-    shell.setFabItems([]);
   }
+
+  updateFab();
 
   render();
 }
