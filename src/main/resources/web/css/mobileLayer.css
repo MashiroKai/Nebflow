@@ -5645,6 +5645,19 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-source-to
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar {
   display: none;
 }
+/* Mobile PDF keeps its single Fit-Width zoom control on bottom-left to balance
+   Ask/Note on bottom-right (1 left + 2 right, <= 2 per side). */
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="pdf"] .canvas-zoom-bar {
+  display: flex;
+  bottom: var(--mf-row-bottom);
+  left: var(--ds-space-4);
+  height: var(--mtap-lg);
+}
+/* Mobile bottom corner FABs: hard cap <= 2 visible buttons per side */
+body.mobile-layer .stand-fab-group--bl > .stand-fab-pill-btn:nth-child(n+3),
+body.mobile-layer .stand-fab-group--br > .stand-fab-pill-btn:nth-child(n+3) {
+  display: none;
+}
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
   /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块） */
