@@ -1,8 +1,8 @@
-# Stand 自身架构调研 — tech-architecture 场景 demo
+# Nebflow 自身架构调研 — tech-architecture 场景 demo
 
 ### 结论
 
-Stand 是单 JVM 自托管的 AI agent 编排平台：`nebflow start` 起一个网关进程，浏览器 Web UI 经 WS/REST 接入；核心由编排引擎（DAG 节点调度 + 台账）、自研 Actor 之上的 Agent 运行时、61 文件的工具层、双协议 LLM 适配与 JSON 文件族持久化组成；设备互联（neblink）与飞书 / 微信渠道挂在网关上。Scala 3.5.2 + cats-effect / FS2 / sttp，`sbt assembly` 出单自包含 JAR。本文以 2026-10-04 Mac 工作树只读侦查为准（`~/Claude code/Nebflow`）。
+Nebflow 是单 JVM 自托管的 AI agent 编排平台：`nebflow start` 起一个网关进程，浏览器 Web UI 经 WS/REST 接入；核心由编排引擎（DAG 节点调度 + 台账）、自研 Actor 之上的 Agent 运行时、61 文件的工具层、双协议 LLM 适配与 JSON 文件族持久化组成；设备互联（neblink）与飞书 / 微信渠道挂在网关上。Scala 3.5.2 + cats-effect / FS2 / sttp，`sbt assembly` 出单自包含 JAR。本文以 2026-10-04 Mac 工作树只读侦查为准（`/Users/kaiyu/Claude code/Nebflow`）。
 
 图预算：2 / 3（总架构 + 数据流）。
 
@@ -20,12 +20,12 @@ Stand 是单 JVM 自托管的 AI agent 编排平台：`nebflow start` 起一个�
 | CLI | `scala/nebflow/cli`（29 文件） | start/stop、CliRouter 子命令、pid 文件、单实例守卫（pid + 端口双重）、热重启后继 `--succeed` | `Main.scala`、`SingleInstanceGuard`、`ProcessManager` |
 | Gateway | `scala/nebflow/gateway`（49 文件） | HTTP+WS 服务：WsHub/WsDispatch 主通道、REST 路由群、静态资源（web / web-dist）、PatAuth、STT/TTS、健康检查 | `GatewayMain.scala`、`WsHub.scala`、`StaticRoutes.scala` |
 | 编排引擎 | `scala/nebflow/core/project`（40 文件） | 项目级调度：ProjectActor 拆 DAG、NodeEngine 依赖门控 / 循环预算 / 取消、FlowMap 存储与事件日志、ChainLedger 台账、TaskBoard 看板、崩溃恢复 | `ProjectActor.scala`、`NodeEngine.scala`、`FlowMapStore.scala`、`ChainLedgerStore.scala` |
-| 节点邮箱 | `scala/nebflow/core/flow`（7 文件） | 节点间消息：邮箱队列持久化、空闲门、投递去重、运行中 flow 登记（团队树 FlowTreeActor 已退役删除） | `MailQueueStore.scala`、`MailDeliveryDedup.scala`、`RunningFlowRegistry.scala` |
+| 节点邮箱 | `scala/nebflow/core/flow`（13 文件） | 节点间消息：FlowTreeActor 路由、邮箱队列持久化、空闲门、投递去重 | `FlowTreeActor.scala`、`MailQueueStore.scala`、`MailDeliveryDedup.scala` |
 | 节点执行 | `scala/nebflow/core/node` | 节点执行入口，经 AgentRuntimePort 端口进入 Agent 运行时 | `NodeRunner.scala` |
 | Actor 系统 | `scala/nebflow/actor`（12 文件） | 自研 Actor：ActorSystem / Behavior / 信封 / 状态 | `ActorSystem.scala`、`Behavior.scala` |
 | Agent 运行时 | `scala/nebflow/agent`（32 文件） | AgentActor 状态机（Idle/Processing/Frozen）、会话执行、子代理 SubAgentTaskStore、InteractionHub、流式管线 | `AgentActor.scala`、`AgentSession.scala`、`InteractionHub.scala` |
 | 上下文压缩 | `scala/nebflow/core/compact`（12 文件） | 压缩队列、压缩恢复 | `CompactService.scala` |
-| 工具层 | `scala/nebflow/core/tools`（历史示例） | Bash/Read/Edit/Glob/Grep/Mail/Subagent/NodeEdit 等工具；SubTask 已退役，对应能力为 Subagent 原语 | `BashTool.scala`、`NodeEditTool.scala`、`BlockingSubagent.scala` |
+| 工具层 | `scala/nebflow/core/tools`（61 文件） | Bash/Read/Edit/Glob/Grep/Mail/SubTask/NodeEdit/Workflow/ProjectCreate 等工具；worktree 约束落在工具实现内 | `BashTool.scala`、`NodeEditTool.scala`、`SubTaskTool.scala` |
 | 插件与技能 | `core/plugin`（7）+ `core/skill`（2） | 插件 / 技能装载；seed 预装 12 插件（`resources/seed/plugins`） | plugin 包 + seed 目录 |
 | MCP 客户端 | `scala/nebflow/core/mcp`（5 文件） | 外部工具接入：McpClient/McpManager、JSON-RPC、transports | `McpClient.scala`、`JsonRpc.scala` |
 | 控制 | `core/hooks` · `core/ask` · `core/sandbox` · `core/secrets` | 前后置钩子、AskUser 通道（经网关 `WsSkillsAsksHandlers` 弹卡）、文件沙箱策略、秘钥 | `FileSandbox.scala`、`SandboxPolicy.scala` |
@@ -56,7 +56,7 @@ Stand 是单 JVM 自托管的 AI agent 编排平台：`nebflow start` 起一个�
 
 ## 附录
 
-- 侦查记录：源码树 `~/Claude code/Nebflow`（Mac 设备 Mac 实机，只读 Read/Glob/Grep/Bash，2026-10-04 21:00–21:10 +08:00）；包规模实测：core 236 / gateway 49 / agent 32 / neblink 33 / cli 29 / tools 61（.scala 文件数）。
-- 渲染记录：graphviz dot 16.1.0（本机 `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` 实测），`dot -Tpng` 真实渲染；dot 源 `C:\Users\name\.nebflow\projects\general\.nebflow\tmp\nebflow_arch.dot`、`nebflow_dataflow.dot`；输出 `~/.nebflow/plots/20261004_nebflow_architecture.png`（3372px 宽）、`20261004_nebflow_dataflow.png`（3640px 宽）。PNG 为浅色实底（core §3：PNG 无主题适配，浅底深字按亮色底校验对比度）。
+- 侦查记录：源码树 `/Users/kaiyu/Claude code/Nebflow`（Mac 设备 Mashiros-MacBook-Pro，只读 Read/Glob/Grep/Bash，2026-10-04 21:00–21:10 +08:00）；包规模实测：core 236 / gateway 49 / agent 32 / neblink 33 / cli 29 / tools 61（.scala 文件数）。
+- 渲染记录：graphviz dot 16.1.0（本机 `C:\Users\Kai\.nebflow\tools\graphviz\bin\dot.exe -V` 实测），`dot -Tpng` 真实渲染；dot 源 `C:\Users\Kai\.nebflow\projects\general\.nebflow\tmp\nebflow_arch.dot`、`nebflow_dataflow.dot`；输出 `~/.nebflow/plots/20261004_nebflow_architecture.png`（3372px 宽）、`20261004_nebflow_dataflow.png`（3640px 宽）。PNG 为浅色实底（core §3：PNG 无主题适配，浅底深字按亮色底校验对比度）。
 - 工具自检对照：mmdc 本机与 Mac 侧均未装（`mmdc --version` 实测 command not found）；npm registry 端点验活 `@mermaid-js/mermaid-cli` → 12.0.0；Mac 侧 `dot -V` → 14.1.5。
 - 遗留：桌面语音悬浮球的进程形态未入图（`packaging/` 仅见 dmg/msi/linux 安装脚本，orb 源码位置未查证）；seed 12 插件逐个职责未展开（本 demo 聚焦平台分层）；前端 js 模块群只列代表文件未逐个归类。

@@ -78,6 +78,8 @@ object PluginCommand extends CliCommand:
               val rejected = resp.hcursor.downField("rejected").as[List[Json]].getOrElse(Nil)
               val pluginLines = plugins.map { p =>
                 val name = p.hcursor.downField("name").as[String].getOrElse("?")
+                val builtin = p.hcursor.downField("builtin").as[Boolean].getOrElse(false)
+                val builtinTag = if builtin then " [内置]" else ""
                 val version = p.hcursor.downField("version").as[String].getOrElse("-")
                 val pluginType = p.hcursor.downField("type").as[String].getOrElse("project")
                 val projects = p.hcursor.downField("projects").as[List[String]].getOrElse(Nil)
@@ -109,7 +111,7 @@ object PluginCommand extends CliCommand:
                   .as[List[Json]]
                   .getOrElse(Nil)
                   .map(_.hcursor.downField("server").as[String].getOrElse("?"))
-                s"  $name  (v$version, $trust$mark)  skills: ${
+                s"  $name$builtinTag  (v$version, $trust$mark)  skills: ${
                     if skills.isEmpty then "-" else skills.mkString(",")
                   }  mcp: ${if mcp.isEmpty then "-" else mcp.mkString(",")}"
               }
@@ -174,6 +176,8 @@ object PluginCommand extends CliCommand:
                   val mountable = entries.filter(_.hcursor.downField("mountable").as[Boolean].getOrElse(false))
                   val lines = entries.map { p =>
                     val name = p.hcursor.downField("name").as[String].getOrElse("?")
+                    val builtin = p.hcursor.downField("builtin").as[Boolean].getOrElse(false)
+                    val builtinTag = if builtin then " [内置]" else ""
                     val desc = p.hcursor.downField("description").as[String].getOrElse("")
                     val mounted = p.hcursor.downField("mounted").as[Boolean].getOrElse(false)
                     val mountableP = p.hcursor.downField("mountable").as[Boolean].getOrElse(false)
@@ -192,7 +196,7 @@ object PluginCommand extends CliCommand:
                       if mounted then "[mounted]"
                       else if mountableP then "[mountable — `stand plugin mount " + name + "`]"
                       else "[mount refused: no session binding (pass --session, agents get it via Bash env)]"
-                    s"  $name  ${if desc.isEmpty then "" else "— " + desc}${
+                    s"  $name$builtinTag  ${if desc.isEmpty then "" else "— " + desc}${
                         if cap.isEmpty then "" else "  (" + cap + ")"
                       }  $state"
                   }

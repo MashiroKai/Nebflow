@@ -1,111 +1,107 @@
 ---
 name: core
-description: 全场景公共规范（铁律/嵌入路径/暗色/渲染器兼容/自检模板）；所有场景动笔前必读。
+description: 全场景公共规范（图源路线 / 铁律 / 嵌入路径 / 暗色 / 渲染器兼容 / 自检模板）；所有场景动笔前必读。
 ---
 
 # visual-report · core — 全场景公共规范
 
-本文件是七个场景 skill（academic-research / tech-architecture / engineering / office / education / eda / timing）的公共上游规范。场景 SKILL.md 只写场景增量，通用规则一律引用本文，禁止复制漂移。工具链现状与链接验证记录见 `${SKILL_DIR}/../README.md`。
+各场景 `skills/<scene>/SKILL.md` 只写场景增量，通用规则一律引用本文，禁止复制漂移。
 
 ## 1. 铁律（违反即返工）
 
-1. **禁止手画 SVG（铁律）**：一切图表必须由专业工具生成——matplotlib / graphviz(dot) / mermaid-cli / schemdraw / wavedrom / plotly 等，输出 SVG/PNG 落盘。禁止手写 `<path>`/`<rect>` 拼图、禁止文本框+箭头伪画、禁止 ASCII 画图、禁止猜坐标。工具缺失走 §5 降级，不空转。
-2. **数值逐字红线**：图内与正文数值必须与数据源逐字一致——不四舍五入、不写「约」、不脑补缺失值、不改单位与口径；源里没有的数不画不写。来源口径（实测/拟合/引用）标注跟数走。
-3. **单文档 ≤3 图（硬性）**：命中类别 n≤3 全画；n>3 只画权重前 3（结论依赖的数据关系 > 时间线 > 流程/调用链 > 三方对比 > 结构/分层），其余降级表格/文字并在首屏加一行「图预算超限」声明。被省略类别是结论唯一载体 ⇒ 拆文档。
-4. **语言跟随用户**：图内标题/轴标签/图例/注释与交付正文同语言，不混用。
-5. **图随文档、相对路径内嵌（硬性）**：撰写文档交付物时，凡正文含结构、流程、对比或数据内容，必须配图并直接内嵌在对应段落处（如 `![图题](figs/xxx.png)` 或 `![图题](xxx.svg)`）；图文件与文档放在同一目录（或同目录下的 `figs/` / `assets/` 子目录），正文一律使用**相对路径**引用。**禁止**在文档中使用绝对路径（含 `~/...`、`file://`、盘符/根路径）、**禁止**只在文末或回复里列路径而不嵌图、**禁止**把图放在与文档不相干的目录。
+1. **图只由工具生成（禁止手画）**：matplotlib / graphviz(dot) / schemdraw / wavedrom / plotly /
+   rdkit / cartopy / three.js 等真实渲染出 SVG/PNG 后落盘。禁手写 `<path>`/`<rect>` 拼图、
+   禁文本框+箭头伪画、禁 ASCII 画图、禁猜坐标。工具缺装走 §5 降级，不空转。
+2. **交付文档里禁止用 mermaid 作图**（作者令 2026-12-05 19:07）：mermaid 只属于**主会话聊天回复**
+   （聊天面渲成 SVG）；**子智能体交付的文档**（vault 文档、报告）里的图必须走上面这些工具。
+   结构 / 流程 / 架构 / 分层 / 拓扑（彩色区块 + 引线 + 虚线分组容器）的标准路线 =
+   `graphviz dot`，随包脚本 `scripts/arch-diagram.py`（`--spec plan.json --out x.svg`，`--demo` 自带三层示例）。
+   机器面 = `skills/wiki-docs/scripts/check_wiki_docs.py` 的 R23 `doc-mermaid`。
+3. **数值逐字红线**：图内与正文数值与数据源逐字一致——不四舍五入、不写「约」、不脑补缺失值、
+   不改单位与口径；来源（实测/拟合/引用）跟数走。
+4. **单文档 ≤3 图（硬性）**：命中类别 n≤3 全画；n>3 只画权重前 3（结论依赖的数据关系 >
+   时间线 > 流程/调用链 > 三方对比 > 结构/分层），其余降级表格/文字并在首屏加一行「图预算超限」
+   声明。被省略类别是结论唯一载体 ⇒ 拆文档。
+5. **语言跟随用户**：图内标题/轴标签/图例/注释与交付正文同语言，不混用。
+6. **展示权归 Nebula**：节点只落盘 + 在交付文本写绝对路径；禁止指示人类打开路径，禁止调用 Pop。
 
-## 2. 图片嵌入路径规范
+## 2. 图片嵌入路径
 
-- **文档交付物（Markdown 报告 / 方案 / 设计 / 审计 / vault 知识文档，一律适用）**：
-  - 图文件必须**与文档放在一起**——同目录，或文档同目录下的 `figs/` / `assets/` 子目录；
-  - 正文对应段落处必须直接用**相对路径**内嵌：`![信号对比](figs/chart.png)` 或 `![架构图](assets/arch.svg)`（路径含空格或中文时整体用 `<...>` 包裹）；
-  - **禁止**在文档正文中写绝对路径（`~/...`、`C:\...`、`/Users/...`、`file://`）、**禁止**用 `../` 跳出文档所在目录、**禁止**只列图路径不嵌图、**禁止**把文档配图扔进与文档不相干的全局目录。
-  - **vault 知识文档**（`.stand/docs/**`）同时遵守 `wiki-docs` 强制条款 ⑥（`<vault>/attachments/` 或 `<vault>/assets/` 的 vault 相对路径，校验器 `check_wiki_docs.py`）。
-- **无文档载体的纯聊天消息**（仅在对话中直接返回单图时）：才落数据根下 `plots/`（默认 `~/.stand/plots/`，运行时由 `PathUtil.dataRoot` 解析），供前端白名单服务（与引擎侧 `FileRefs.DataRootServedNamespaces` `src/main/scala/nebflow/core/tools/FileRefs.scala:135` 和 `NfFilePolicy.NfDataRootAllowlist` `src/main/scala/nebflow/gateway/NfFilePolicy.scala:152` 一致）。一旦有文档交付物，图必须随文档落盘并以相对路径内嵌正文。
-- 大图集（>20 张）：正文只嵌决策相关子集（对照拼图 `cmp-*`、逐项配对 `adj-*`），全量清单进附录 MANIFEST/index。
+两条面不要混：
 
-## 3. dark-mode 规范与 Card/Pop 嵌入约定
+- **交付文本 / 卡片里的嵌图**（聊天面渲染）：一律 `~/...` 绝对路径，且必须落在可服务面白名单内
+  —— 与引擎侧 `FileRefs.DataRootServedNamespaces`、`NfFilePolicy.NfDataRootAllowlist` 同一张清单：
 
-**CSS 模板（HTML 卡片外壳统一用这一份变量表）：**
+| 落位 | 说明 |
+|---|---|
+| `~/.stand/plots/**` | 出图默认位（数据根随实例走：隔离实例换根时前缀随之替换） |
+| `<ws>/.nebflow/evidence*/**` | 工作区证据树（目录名 `.nebflow` 是历史事实，不随数据根改名） |
+| `~/.stand/{projects,uploads,workspace-items,voice-models}/**` | 项目 / 上传 / 工作项 / 语音模型 |
+| `~/.stand/docs/**` | 只放人读件文档本体（图归 `plots/` 或证据树） |
+
+- 路径含空格或中文时整体用 `<...>` 包裹：`![图](~/<带 空格 目录>/a.svg)`。
+- 大图集（>20 张）：正文只嵌决策相关子集（`cmp-*` 对照拼图、`adj-*` 逐项配对），全量清单进附录。
+- **vault 知识文档里的图**是另一个渲染面：vault 内文件 + vault 相对路径（wiki-docs 条款 ⑥）。
+  一件产物两用：出图落白名单 → 同批拷进 vault → 文档引用 vault 内副本。
+
+## 3. 暗色与卡片嵌入
+
+HTML 卡片外壳只用这一份变量表（暗色跟随系统）：
 
 ```css
-:root {
-  --color-bg: #ffffff; --color-card: #ffffff; --color-text: #1b1e26;
-  --color-muted: #8a8f98; --color-accent: #5e6ad2; --color-border: #e8eaed;
-}
+:root { --color-bg:#ffffff; --color-card:#ffffff; --color-text:#1b1e26;
+        --color-muted:#8a8f98; --color-accent:#5e6ad2; --color-border:#e8eaed; }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #14161c; --color-card: #1b1e26; --color-text: #e8eaed;
-    --color-muted: #8a8f98; --color-accent: #a0a8e8; --color-border: #2a2e38;
-  }
+  :root { --color-bg:#14161c; --color-card:#1b1e26; --color-text:#e8eaed;
+          --color-muted:#8a8f98; --color-accent:#a0a8e8; --color-border:#2a2e38; }
 }
 body { background: var(--color-bg); color: var(--color-text); }
 ```
 
-**SVG 内容层约定：**
-- 线条/文字优先 `currentColor` 或内嵌 `<style>` + CSS 变量；独立 SVG 文件被 `<img>` 引用时必须内嵌 `@media (prefers-color-scheme: dark)` 块；
-- 深色底填充（面板/节点底色）可硬编码；文字/线条对比度在亮暗两主题下都 ≥4.5:1；
-- matplotlib 出图用调色板常量（中性灰 `#8a8f98`、强调 `#5e6ad2`），禁止纯黑 `#000` / 纯白 `#fff` 作数据色。
+- SVG 内容层：线条/文字优先 `currentColor` 或内嵌 `<style>` + CSS 变量；独立 SVG 被 `<img>` 引用时
+  必须内嵌 `@media (prefers-color-scheme: dark)`；深色底填充可硬编码，文字/线条对比度亮暗两主题
+  都 ≥4.5:1。matplotlib 用调色板常量（中性灰 `#8a8f98`、强调 `#5e6ad2`），禁纯黑/纯白当数据色。
+- 卡片：SVG 内联嵌（继承卡片变量）；`<img>` 嵌 SVG 时 SVG 自带暗色 media query；PNG/JPG 无主题
+  适配——透明底或亮/暗双份。Pop 只挂静态图源（SVG/PNG 的 `~/...`），不放交互与脚本。
+- **交付前目检（强制）**：亮主题 → 暗主题 → 关键区域放大，三步各过一遍；交互/动效件按
+  「状态 × 主题」截图矩阵逐张看，不许只看首屏；渲染器 stderr 与控制台错误计数必须为 0；
+  每张图逐张人读（数值与源逐字、语义正确、无空图/截断/标签互压）。
 
-**Card/Pop 嵌入约定：**
-- **Card**：SVG 用内联方式嵌（继承卡片 CSS 变量，随主题走）；确需 `<img>` 嵌 SVG 时，SVG 必须自带暗色 media query；PNG/JPG 无主题适配——用透明底出图，或 light/dark 双份 + CSS 切换；
-- **Pop**（悬浮预览）：只挂静态图源（SVG/PNG 的 `~/...` 绝对路径），不放交互内容与脚本；
-- 嵌入后亮暗两主题各目检一遍再交付。
+## 4. 渲染器兼容（本部署 marked v12 实测事实）
 
-## 4. 渲染器兼容规则（本部署 marked v12）
-
-1. `##` 后必须带一个空格：写 `## 标题`，不写 `##标题`（后者不识别为标题）。
-2. GFM 表格：分隔行（`|---|---|`）的列数必须等于表头列数，列数不齐整表渲染失败。
-3. 数学用 LaTeX：行内 `$...$`，独立公式 `$$...$$` 单独成段；单位、上下标与希腊字母同理。不得用 Unicode 角标、纯文本凑公式或公式截图；代码、命令输出与原文引用除外。
-4. `breaks: true` ⇒ 单个换行渲染为强制换行而不是分段：**段落之间必须空一行**，不要靠单换行分段。
-5. **缩进只认 `&emsp;&emsp;`（排版批，作者裁定 2026-11-05 11:09）**：Markdown 没有布局，Markdown 里"看起来缩进了"的写法在渲染器里两种都会塌——两个半角空格被 HTML 折叠吃掉（`<p>  文</p>`，视觉零缩进），四个半角空格把这一行变成代码块（`<pre><code>`）。本部署 marked v12.0.2 实测，`&emsp;&emsp;`（HTML 实体）是唯一稳定生效的段落缩进；Obsidian 同为实体解码面，一份源两边都成立。正文段落首行缩进、续行不缩进；标题/列表/表格/引用/围栏/图片行与 <40 字符短行不缩进。
-6. **彩色只认三个语义色、一篇 ≤4 处（同批）**：颜色只能来自内联 HTML `<span style="color:…">`——蓝 `#5e6ad2` = 结论/判定、红 `#d0342c` = 风险/警告、绿 `#12874a` = 已验证/通过（三色亮/暗两主题对比度均 ≥3.6:1）。一般强调用加粗，不许满篇彩色；单处着色不超过 120 字符。
-7. **缩写首次出现必须展开（缩写批，作者裁定 2026-11-05 11:11）**：全大写 2-6 字母 token（GCR / ICRP / IAEA / CERN / NIST / MC / NIEL…）与带点专有缩写（`E.C.`）在文档首次出现处给全称（`银河宇宙线（GCR）`）或挂词条（`[[GCR]]（全称）`）。
-8. **平实语言（写作风格批 v2，作者令 2026-11-05 12:09）**：能用平实动词+名词说清
-   的，不用抽象名词包裹。禁用词表（`人面子` / `印象` / `抓手` / `赋能` / `闭环` /
-   `颗粒度` / `叙事` / `心智` / `沉淀` / `对齐` …）住在 `skills/wiki-docs/SKILL.md` 的
-   `<!-- wiki-plainwords:start -->` 标记块，校验器逐条报 `文件:行` + 建议替换。
-9. **结论先行 + 细节折叠（同批）**：文档三层——开头一段总体结论 → 每个 `##` 章节
-   首行一句加粗的分点结论 → 论证细节放进 `<details><summary>…</summary>` 折叠块。
-   `<details>` 是两台渲染器（本部署 marked v12.0.2 实测 + Obsidian 原生 HTML）都认
-   的唯一折叠形态；Obsidian 的 callout 折叠（`> [!note]-`）在 marked 里退化成引用块
-   + 字面标记，不要用。
-10. **卡片分区（同批）**：每部分内容一张卡——```` ```human ```` 围栏就是卡片（产品侧
-    渲染成 `.nf-human-card`，围栏外统一收进 `.nf-human-details` 抽屉），不要另造卡片
-    组件。卡里放结论与关键数字，论证进紧随其后的折叠块。
-11. **图的简约风格与图注（同批）**：图只画形状，不写解释——图内只有轴标签、刻度、
-    短图例（每条≤一行）与最多一个短标注；配色走灰阶 + 虚实线区分，无网格、无图内标题。
-    解释文字放图注（`图 N …`，一句结论，≤120 字符）与正文。基准 = DOSTEL `figures/
-    20261103_cabin_neutron_energy_weight_flux/` 那批（参数单源见 `fig_style.py`）。
-
-> 第 5-7 条的条款原文、允许清单与正反例在 `skills/wiki-docs/SKILL.md`（强制条款 ⑦⑧ ＋「Document typography」「Abbreviations」两节）；第 8-11 条同文件条款 ⑨⑩⑪ ＋「Plain language」「Document skeleton」「Card face」「Figures」四节。机器面是 `check_wiki_docs.py` 的 R7-R12；本节只写渲染器事实与骨架，不重复规范原文。
+1. `##` 后必须带空格（`## 标题`），`##标题` 不识别为标题。
+2. GFM 表格分隔行列数必须等于表头列数，否则整表渲染失败。
+3. 数学只用 `$...$`（行内）与单独成段的 `$...$`；不用 `$$...$$` / `\(...\)`。
+4. `breaks: true`：**段落之间必须空一行**，单换行是强制换行而不是分段。
+5. 缩进只认 `&emsp;&emsp;`：两个半角空格被 HTML 折叠吃掉，四个半角空格把该行变成代码块
+   （`<pre><code>`）；`&emsp;` 在 Obsidian 与 marked 两面都成立。层级不靠缩进表达，
+   要分层就写平级列表 + 表（或加粗前缀）。
+6. 彩色只认三个语义色、一篇 ≤4 处：蓝 `#5e6ad2` 结论/判定、红 `#d0342c` 风险/警告、
+   绿 `#12874a` 已验证/通过；一般强调用加粗，单处着色 ≤120 字符。
+7. 缩写首现给全称或挂词条（`银河宇宙线（GCR）` / `[[GCR]]（全称）`）；允许清单与禁用词表住在
+   `skills/wiki-docs/SKILL.md` 的标记块里，本文不复制。
+8. 人读写作统一要求见 `skills/writing-standard/SKILL.md`：结论及关键依据、限制正文直给，不得折叠；
+   图须经目标阅读面同版本渲染器实际验证。条款原文、正反例与机器面（R7–R23）全在
+   `skills/wiki-docs/SKILL.md` 与 `skills/wiki-docs/scripts/check_wiki_docs.py`，本节只写渲染器事实。
 
 ## 5. 缺装降级总则
 
 - 优先级：换已有工具 > 纯文本降级；禁止因缺工具空转。
-- 常用替换：流程/架构图 mermaid-cli → graphviz(16.1.0 已装)；时序图 wavedrom → matplotlib 阶梯线或文本时序表；电路图 schemdraw → 文字网表/引脚表（**不得因此手画 SVG**）。
-- Python 包只允许装进 viz-venv：`C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe -m pip install <pkg>`（网络慢加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`）；禁止动系统 Python，禁止重复安装已有包。
+- 常用替换：结构/流程图缺 graphviz ⇒ 换已装工具出的图，或文字层级清单（`├─` / `└─`）；
+  时序缺 wavedrom ⇒ matplotlib 阶梯线或文本时序表；电路缺 schemdraw ⇒ 文字网表/引脚表。
+  **任何降级都不许手画 SVG，也不许退回 mermaid 交差（文档面）。**
+- Python 包只装进 viz 环境（缺省 `python3 -m pip install <pkg>`；网络慢加
+  `-i https://pypi.tuna.tsinghua.edu.cn/simple`），不动系统 Python、不重复装已有包。
 - node 系工具经 `npx -y <pkg>` 直调，无需全局安装。
 
-## 6. 工具自检小节模板（场景 skill 必含）
+## 6. 工具自检模板（每个场景动笔前逐条实测）
 
-> 每个外部工具一条记录；「本机检测命令」必须逐条实测（which / --version / pip show），禁止凭记忆填。下方示例为实测真值（2026-10-04）。
+> 禁止凭记忆填「已装」。逐工具跑检测命令记读数；缺装按 §5 降级。
 
-```markdown
-## 工具自检
+| 工具 | 用途 | 检测命令（本机实测） | 缺装降级 |
+|---|---|---|---|
+| graphviz (dot) | 结构/流程/架构图 | `dot -V`（不在 PATH 时 `where dot` / `--dot-bin` 指定） | 换图源或文字层级清单 |
+| matplotlib | 数据图 | `python3 -c "import matplotlib; print(matplotlib.__version__)"` | plotly → 纯表格 |
+| mermaid-cli | **仅聊天面** | `npx -y @mermaid-js/mermaid-cli --version` | 不用于文档面 |
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| graphviz | 流程/架构图 | `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` → dot - graphviz version 16.1.0 | https://graphviz.org/download/ | HTTP 200（2026-10-04） | 改用 mermaid-cli 或文字层级列表 |
-```
-
-基础工具的完整实测记录见 `${SKILL_DIR}/../README.md` 链接验证表（含场景补充行），场景 skill 直接引用，不复制。
-
-## 7. 本机基线速查（Windows / MSYS）
-
-- Python（唯一绘图环境）：`C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe`（3.12.9；numpy/scipy/matplotlib/pandas/plotly/pymupdf 已装；CairoSVG 装而不可用——缺原生 cairo DLL，PNG 目检走渲染器原生 PNG 输出）
-- dot：`C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe`（16.1.0，**不在 PATH**，必须全路径调用）
-- matplotlib 全局配置：`C:\Users\name\.nebflow\tools\mplconfig\matplotlibrc`（YaHei 已配，中文默认可读）
-- MSYS 传 Windows 路径参数：命令前加 `MSYS2_ARG_CONV_EXCL='*'`
-- 出图默认落 `~/.stand/plots/`（= 数据根下 `plots/`；隔离实例换根时前缀随之替换，口径见 §2）
+工具在位 ≠ 交付合格：交付前按 §3 目检，场景 skill 的自检小节只写本场景增量。

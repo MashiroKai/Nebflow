@@ -5,7 +5,7 @@ description: 接口/总线时序报告（WaveDrom 波形）；时序图任务使
 
 # timing — 时序图场景 skill（WaveDrom / WaveJSON）
 
-接口、总线、握手类时序说明报告的专用场景。公共规范（嵌入路径 / 暗色 / 渲染器兼容 / 缺装降级总则）一律见 `core/SKILL.md`，本文只写场景增量；工具链接验证全表见 `${SKILL_DIR}/../README.md`。
+接口、总线、握手类时序说明报告的专用场景。公共规范（嵌入路径 / 暗色 / 渲染器兼容 / 缺装降级总则）一律见 `core/SKILL.md`，本文只写场景增量；工具链接验证全表见 `core §6`。
 
 - [1. 触发条件](#1-触发条件)
 - [2. 报告骨架模板](#2-报告骨架模板)
@@ -39,7 +39,7 @@ description: 接口/总线时序报告（WaveDrom 波形）；时序图任务使
 
 ## 时序图
 
-（≤3 图；Markdown 正文嵌入渲染出的 PNG，vault 用相对路径；PDF 仅供下载、Mermaid 围栏允许，公式用 LaTeX；wavejson 源码完整附后）
+（≤3 图；每图 = 渲染出的 SVG 用 ![...](~/...) 嵌入 + wavejson 源码完整附后）
 
 ## 逐段解读
 
@@ -50,25 +50,27 @@ description: 接口/总线时序报告（WaveDrom 波形）；时序图任务使
 
 ## 3. 工具链与自检
 
-> 实测日期 2026-10-04；`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。链接验证记录统一引用 `${SKILL_DIR}/../README.md` 全表（同日实测，引用前超 30 天须复测）。
+> 实测日期 2026-10-04；python3（viz 环境）。复测记录统一引用 `core §6` 全表（同日实测，引用前超 30 天须复测）。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| wavedrom-cli（npx，主途径） | WaveJSON → SVG/PNG | `npx -y wavedrom-cli --version` → 3.2.0；`-i a.json -s a.svg` 渲染实测落盘 | https://wavedrom.com/ · https://wavedrom.com/tutorial.html · 安装端点 https://registry.npmmirror.com/wavedrom | 200 · 200 · 200（README 全表） | python wavedrom → matplotlib 阶梯图 → 文本时序表 |
-| wavedrom（python，viz-venv 备途径） | WaveJSON → SVG（库直调） | `<venv>\python.exe -c "import wavedrom; print(wavedrom.version)"` → 2.0.3.post3；`render_write(fin, fout)`（入/出均为已打开文件对象）实测落盘 | https://pypi.org/project/wavedrom/ | 200（README 全表） | matplotlib 阶梯图 → 文本时序表 |
-| matplotlib（降级一） | 阶梯图近似时序（每信号一行、垂直跳变 `where='post'`） | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | 200（README 全表） | 文本时序表 |
-| 纯文本 ASCII 波形（降级二，末级） | 无任何图形工具时 | 任何环境可用 | — | — | 等宽代码块内画，仍须与文字零矛盾 |
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
+
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| wavedrom-cli（npx，主途径） | WaveJSON → SVG/PNG | python wavedrom → matplotlib 阶梯图 → 文本时序表 |
+| wavedrom（python，viz-venv 备途径） | WaveJSON → SVG（库直调） | matplotlib 阶梯图 → 文本时序表 |
+| matplotlib（降级一） | 阶梯图近似时序（每信号一行、垂直跳变 `where='post'`） | 文本时序表 |
+| 纯文本 ASCII 波形（降级二，末级） | 无任何图形工具时 | 等宽代码块内画，仍须与文字零矛盾 |
 
 渲染管线（实测命令，node 24.14.0 在位，npx 无需安装）：
 
 ```bash
 # 主途径
-npx -y wavedrom-cli -i <wavejson>.json -s <出图>.svg   # SVG 可选源文件
-npx -y wavedrom-cli -i <wavejson>.json -p <预览>.png   # PNG 正文图及目检
+npx -y wavedrom-cli -i <wavejson>.json -s <出图>.svg   # SVG 交付物
+npx -y wavedrom-cli -i <wavejson>.json -p <预览>.png   # 仅 PNG 预览 / 目检
 # 暗色适配（core §3 要求；幂等，只注入 CSS 不动几何）
-C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe C:\Users\name\.nebflow\skills\visual-report-suite\timing\wavedrom_dark.py <出图>.svg
+python3 ${SKILL_DIR}/wavedrom_dark.py <出图>.svg
 # 备途径（python 2.0.3.post3）
-<venv>\python.exe -c "import wavedrom; fin=open(r'<wavejson>.json',encoding='utf-8'); fout=open(r'<出图>.svg','w',encoding='utf-8'); wavedrom.render_write(fin,fout)"
+python3 -c "import wavedrom; fin=open(r'<wavejson>.json',encoding='utf-8'); fout=open(r'<出图>.svg','w',encoding='utf-8'); wavedrom.render_write(fin,fout)"
 ```
 
 已知坑（2026-10-04 实测，写图前必读）：
@@ -85,14 +87,14 @@ WaveJSON 速查：`1/0` 电平、`p/n` 时钟、`x` 不定态、`z` 高阻、`.`
 
 1. **图文零矛盾（场景第一红线）**：时序先后、边沿对齐、覆盖窗口、因果关系不得与正文矛盾；图上每个 edge 标注数值必须能在信号表 / 参数表中逐字找到；派生数值给出精确算式，不四舍五入。
 2. **禁止手画 SVG（core 铁律 1）**：时序图只能由 wavedrom / matplotlib 生成落盘；缺工具走 §3 降级链，不空转。
-3. **必须真实渲染出文件再嵌入**：核验 PNG 存在并可读，Markdown 正文嵌入 PNG；vault 使用附件相对路径。SVG 可选下载，渲染失败的 wavejson 不得冒充图件。
+3. **必须真实渲染出文件再嵌入**：渲染命令跑完 → 核对文件存在且含 `<svg` → 才允许 `![](~/...)` 嵌入；渲染失败的 wavejson 不得进交付文档。出图落 `~/.stand/plots/**`（core §2 白名单）。
 4. **wavejson 源码随文档完整交付**：每图源码以 json 代码块附在图后，保证可复现、可 diff。
-5. **Markdown 正文嵌入 PNG；SVG 可供下载，暗色适配见 `wavedrom_dark.py`（core §3）。**
+5. **img 引用的 SVG 必须过暗色注入**（`wavedrom_dark.py`，core §3）。
 6. **数值逐字（core 铁律 2）**：参数表是唯一数据源；源里没有的参数不标注——需要就先补进参数表。
 7. **marked v12 兼容（core §4）**：`## ` 后带空格、GFM 表格列数齐、段落间空行。
 8. **时间分辨率声明**：1 slot = 多少 ns 写进 caption；亚 slot 量（如半周期建立 / 保持 25 ns）以文字精确值为准，不在图上强行标注。
 
 ## 5. 示例
 
-- `C:\Users\name\.nebflow\skills\visual-report-suite\demos\timing.md` —— ADC 采样 / SPI 读回握手 demo：信号表 → 双图（转换触发 + SPI 读回，wavedrom-cli 3.2.0 实渲染）→ 逐段解读（采样窗 / 因果链 / 建立保持核对）→ 完整 wavejson 源码 → 复现命令。
+- `${SKILL_DIR}/timing.md` —— ADC 采样 / SPI 读回握手 demo：信号表 → 双图（转换触发 + SPI 读回，wavedrom-cli 3.2.0 实渲染）→ 逐段解读（采样窗 / 因果链 / 建立保持核对）→ 完整 wavejson 源码 → 复现命令。
 - WaveJSON 官方教程：https://wavedrom.com/tutorial.html（README 验证 200，2026-10-04）。

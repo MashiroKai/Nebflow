@@ -23,3 +23,8 @@
 ## 出站网络层纪律
 
 - 改或新增任何出站网络请求前，先完整读本文件，再读它指向的 `src/main/scala/nebflow/net/network-layer.md`；凡出站连接构造必须取道 `nebflow.net`（`HttpFaces` / `SocketFaces` / `NetLayer`），不得在业务层裸建 `HttpClient` / `Socket` / `SocketChannel` / `HttpsURLConnection` 或绕过别名。
+
+## 内置插件（seed）纪律
+
+- **仓内单一事实源（发布就是最新）**：内置插件的任何改动一律直接修改仓内 `src/main/resources/seed/plugins/<name>/`；本地数据根（`<dataRoot>/plugins/<name>/`）只是运行面镜像，禁止只在本地数据根迭代而不回流进仓。发布打包（`sbt assembly`）保证 jar 内 `seed/plugins/` 与仓内完全一致；`SeedService` 在启动期对全部在位内置 seed 包执行 digest 仲裁刷新，同时严格保留「用户编辑 > 种子」保护语义（仅当 runtime digest == trust 记录基准时覆盖并预备份）。
+- **自研插件不进 seed**：本地自研包（`via=local` / 独立仓库维护的包）严禁收编进 `src/main/resources/seed/plugins/` 或 `seed/manifest.json`（由 `SeedManifestCoverageSpec` K9-d 机械守卫）。

@@ -39,10 +39,10 @@ description: 生成艺术与色彩分析（p5.js 可复现算法）；生成艺�
 
 ### 工具选择
 
-- **p5.js 生成艺术主栈**：库**已本地化**——`demos/art/lib/p5.min.js`（1,057,103 B，2026-10-04 自 jsdelivr 实拉数秒完成，v1.11.10）；经 `demos/art/build_art_html.py` 把库与 sketch 依次内联进单文件 HTML——**不硬依赖网络**，双击即开、离线可用（CDN 不可达时走「内联库代码」降级，本插件已把它做成默认路径）；
+- **p5.js 生成艺术主栈**：库**不随包分发**（1 MB 的第三方 min 文件不进包）；`demos/art/build_art_html.py` 按「`--p5` 指定 → `<dataRoot>/tmp/art-p5-<ver>.min.js` 缓存 → jsdelivr 下载（版本锁定 1.11.10）」取库并与 sketch 内联进单文件 HTML，双击即开；全部取库路径失败才退 `CDN 外链`（构建器会明确告警，产物不再离线自包含）；
 - **matplotlib 色彩理论图**：色轮用 `patches.Wedge`（十二色相、互补对角连线）、互补对照用 `Rectangle` 色样 + RGB 均值混合条、明度阶用 `colorsys.hls_to_rgb` 固定 H/S 步进 L；
 - **降级艺术通路**：numpy+matplotlib 生成艺术（流场线积分静态图 / 奇怪吸引子散点，同样固定 numpy `np.random.seed`）；
-- 场景源工程落 `demos/art/`（sketch JS + 构建器 + lib），产件落 `~/.nebflow/plots/`。
+- 场景源工程落 `demos/art/`（sketch JS + 构建器），产件落 `~/.stand/plots/`。
 
 ### 生成纪律（本场景第一红线组）
 
@@ -50,18 +50,18 @@ description: 生成艺术与色彩分析（p5.js 可复现算法）；生成艺�
 - **版本锁定**：库版本写进戳记与文档——p5 2.x 与 1.x API 不兼容，本插件锁 **1.11.10**；
 - **复现实测**：交付前双渲染像素 diff（PIL `ImageChops.difference(...).getbbox()` 为 None）才算「可复现」。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| p5.js（本地化内联） | 生成艺术主栈 | `ls -la demos/art/lib/p5.min.js` → 1,057,103 B（v1.11.10） | https://p5js.org/ · https://p5js.org/download/ | 200 · 200（2026-10-04） | ①内联本地库（默认，已落地）②numpy+matplotlib 生成艺术 |
-| jsdelivr CDN | p5 备选在线引用 | `curl -sIL https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js` → 末位 HTTP/1.1 200 | https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js | 200（2026-10-04；实拉 1,057,103 B 数秒完成，HEAD 200 之外吞吐也验证过） | 本地内联 |
-| unpkg CDN | p5 第二备选 | `curl -sIL https://unpkg.com/p5@1.11.10/lib/p5.min.js` → 200 | https://unpkg.com/p5@1.11.10/lib/p5.min.js | 200（2026-10-04） | jsdelivr → 本地内联 |
-| matplotlib | 色彩理论图 + 降级艺术 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | 200（2026-10-04，README 链接验证表） | plotly（已装）或文字色值表 |
-| numpy | 降级艺术/数值生成 | `<venv>\python.exe -c "import numpy; print(numpy.__version__)"` → 2.5.3 | https://pypi.org/project/numpy/ | 200（2026-10-04） | 纯 Python `math`/`random` |
-| Chrome（headless 实拍） | 渲染实证截图 / 双渲染复现校验 | `chrome.exe --headless=new --screenshot=... --window-size=1124,1580 --virtual-time-budget=8000 file:///<html>` → 875-912 KB PNG | —（google.com/chrome 本网不可达；本机 Chrome 154.0.8037.93 为准） | 本机在位 | Edge `msedge.exe` 后备 |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| p5.js（本地化内联） | 生成艺术主栈 | ①内联本地库（默认，已落地）②numpy+matplotlib 生成艺术 |
+| jsdelivr CDN | p5 备选在线引用 | 本地内联 |
+| unpkg CDN | p5 第二备选 | jsdelivr → 本地内联 |
+| matplotlib | 色彩理论图 + 降级艺术 | plotly（已装）或文字色值表 |
+| numpy | 降级艺术/数值生成 | 纯 Python `math`/`random` |
+| Chrome（headless 实拍） | 渲染实证截图 / 双渲染复现校验 | Edge `msedge.exe` 后备 |
 
-全基础工具链接验证表见插件 README，直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`；装包只进 viz-venv（core §5）。
+装包只进 viz-venv（core §5）。
 
 ### 降级策略
 
@@ -74,7 +74,7 @@ description: 生成艺术与色彩分析（p5.js 可复现算法）；生成艺�
 2. 参数表—画面戳记—文档三处数值逐字一致（core §1.2）；
 3. 示例/合成作品显著声明（图题 + 正文）；
 4. 单文档 ≤3 图、marked v12 兼容（core §1.3/§4）；
-5. 静态图与文档同目录（或 `figs/`/`assets/`）用**相对路径**内嵌正文（core §2）；交互 HTML 随文档同目录或白名单文件交付，不进 Pop（core §3）；
+5. 交互 HTML 走 `~/...` 绝对路径文件交付（core §2 白名单），不进 Pop（core §3）；
 6. 禁手画 SVG（p5/matplotlib 程序化生成不算）、禁调 Pop。
 
 ## 示例

@@ -42,16 +42,14 @@ description: 地理报告（cartopy 静态+folium 交互）；地图与空间分
 - **folium（交互地图）**：缩放/标记弹层/图层切换的网页 HTML；**瓦片与 Leaflet CDN 需联网加载，离线场景受限**——离线打开仅有标记点、无底图（页面壳 JS/CSS 走 jsdelivr 等 CDN）；
 - matplotlib / numpy 为底座（已装，core §7）；装包只进 viz-venv（core §5）。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| cartopy | 静态投影地图 / choropleth | `<venv>\python.exe -c "import cartopy; print(cartopy.__version__)"` → 0.26.0 | https://cartopy.readthedocs.io/ · https://scitools.org.uk/cartopy/docs/latest/ | 200 · 200（2026-10-04 实测；readthedocs 的 /en/stable、/en/latest 子路径实测 404，引用只走根路径） | folium 顶交互位；再缺则文字表格（经纬度+数值），禁止手画 |
-| folium | 交互网页地图 | `<venv>\python.exe -c "import folium; print(folium.__version__)"` → 0.20.0 | https://python-visualization.github.io/folium/ · https://pypi.org/project/folium/ | 200 · 200（2026-10-04 实测） | **cartopy 静态 PNG 顶交付位**（见降级链） |
-| Natural Earth 数据 | 海岸线/国界/行政区几何 | `ls ~\.local\share\cartopy\shapefiles\natural_earth\` → physical + cultural 在盘（见下） | https://www.naturalearthdata.com/ · 下载端点 https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip | 200 · 200（2026-10-04 实测） | 用已缓存图层降级；全缺则文字表格 |
-| matplotlib | cartopy 底座渲染 | 已装 3.11.2 | 见插件 README 链接验证表 | 200（2026-10-04，README 表） | plotly（已装）或数值表 |
-
-本机数据缓存现状（实测 2026-10-04）：`C:\Users\name\.local\share\cartopy\shapefiles\natural_earth\` 下 physical（110m coastline/land、50m coastline）+ cultural（110m admin_0_countries，180,924 B，本日补齐）。瓦片实测（同日）：tile.openstreetmap.org HEAD 与 GET 均超时；镜像 `https://tile.openstreetmap.de/{z}/{x}/{y}.png` 修正 301 后 GET 出真瓦片（256×256 PNG）；CartoDB 直连 `basemaps.cartocdn.com` GET 出真瓦片但 folium 0.20 内建名触发 API-key 警告（库口径按需 key，不依赖）；folium 页面依赖 CDN（jsdelivr/cdnjs/jquery 六端点）全部 200。
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| cartopy | 静态投影地图 / choropleth | folium 顶交互位；再缺则文字表格（经纬度+数值），禁止手画 |
+| folium | 交互网页地图 | **cartopy 静态 PNG 顶交付位**（见降级链） |
+| Natural Earth 数据 | 海岸线/国界/行政区几何 | 用已缓存图层降级；全缺则文字表格 |
+| matplotlib | cartopy 底座渲染 | plotly（已装）或数值表 |
 
 ### 降级链
 

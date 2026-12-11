@@ -3348,6 +3348,7 @@ export default {
   'plugins.stateBlocked': 'Blocked',
   'plugins.typeBot': 'Bot',
   'plugins.typeGeneral': 'General',
+  'plugins.builtin': 'Built-in',
   'plugins.typeProject': 'Project',
   'plugins.typeProjectTagged': 'Project · {projects}',
   'plugins.projectScopeLabel': 'Projects',

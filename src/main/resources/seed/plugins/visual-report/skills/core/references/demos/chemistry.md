@@ -12,7 +12,7 @@
 
 `C1=CC=C(C(=C1)C(=O)O)O.CC(=O)OC(=O)C>>CC(=O)OC1=CC=CC=C1C(=O)O.CC(=O)O`
 
-![水杨酸乙酰化反应式](assets/20261004_chem_rxn_aspirin.png)
+![水杨酸乙酰化反应式](~/.nebflow/plots/vrs2-biochem/20261004_chem_rxn_aspirin.svg)
 
 ## 反应验证与计量核对
 
@@ -31,7 +31,7 @@
 
 四物种 2D 网格（rdkit 渲染，图例拉丁名 + CID）：
 
-![四物种 2D 结构网格](assets/20261004_chem_species_grid.png)
+![四物种 2D 结构网格](~/.nebflow/plots/vrs2-biochem/20261004_chem_species_grid.svg)
 
 产物阿司匹林 3D 构象交付为**自包含可旋转交互件**（3Dmol.js v2.5.5 库内联，WebGL；左键旋转 / 滚轮缩放 / 右键平移，亮暗主题随系统 `prefers-color-scheme` 切换）：
 
@@ -45,5 +45,5 @@
 - 物种记录：PubChem PUG REST（CID 338 / 7918 / 2244 / 176，2026-10-04 逐字取得）；
 - 反应引擎 / 渲染 / 3D 坐标：rdkit 2026.03.6（viz-venv，Python 3.12.9）；3Dmol.js v2.5.5（npm `3dmol@2.5.5`，库本体本地缓存 `~/.nebflow/plots/vrs2-biochem/3Dmol-min.js`，node --check 语法验证通过）；
 - 一键复算（stdout 逐字重印上表并重建全部产物）：
-  `C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe C:\Users\name\.nebflow\skills\visual-report-suite\demos\biochem_chemistry_demo.py`
+  `C:\Users\Kai\.nebflow\tools\viz-venv\Scripts\python.exe C:\Users\Kai\.nebflow\skills\visual-report-suite\demos\biochem_chemistry_demo.py`
 - 源脚本：`./biochem_chemistry_demo.py`（demos 目录内）；位图与交互件落 `~/.nebflow/plots/vrs2-biochem/`。

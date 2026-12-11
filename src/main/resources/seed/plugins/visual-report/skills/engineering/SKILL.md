@@ -5,7 +5,7 @@ description: 工程测试报告（五节骨架+指标判定表）；实验、性
 
 # engineering — 工程测试报告 skill
 
-visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成**图真、数准、可判定**的工程报告。公共规范（铁律 / 嵌入路径 / dark-mode / marked v12 兼容 / 降级总则 / 自检模板）一律见 `${SKILL_DIR}/../core/SKILL.md`，本文只写场景增量，禁止复制漂移；工具链接验证总表见 `${SKILL_DIR}/../README.md`。
+visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成**图真、数准、可判定**的工程报告。公共规范（铁律 / 嵌入路径 / dark-mode / marked v12 兼容 / 降级总则 / 自检模板）一律见 `${SKILL_DIR}/../core/SKILL.md`，本文只写场景增量，禁止复制漂移；工具链接验证总表见 `core §6`。
 
 ## 1. 触发条件
 
@@ -41,27 +41,33 @@ visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成
 要点：
 
 - 「条件与方法」缺一不可——没有样本量与条件的报告按 §4 红线返工。
-- Markdown 正文位图类图件内嵌 PNG；vault 内用 `attachments/` 或 `assets/` 相对路径。PDF 只作下载，Mermaid 围栏允许；公式用 LaTeX。
+- 图表嵌入一律 `![标题](~/.stand/plots/....svg)`，路径与白名单见 core §2；默认出图落 `~/.stand/plots/`。
 - 空节不得删除：没有数据的节写「无数据 + 原因」，保持五节完整。
 
 ## 3. 工具链与自检
 
-本机 Windows/MSYS2 实机：传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 一律走 viz-venv，禁动系统 Python。
+本机 KAI Windows/MSYS2：传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 一律走 viz-venv，禁动系统 Python。
 
-- **matplotlib（主绘图）**：viz-venv 全局 matplotlibrc 已配 Microsoft YaHei，中文默认可读；图文件落文档同目录（或 `figs/`/`assets/`），正文用**相对路径**内嵌。
+- **matplotlib（主绘图）**：viz-venv 全局 matplotlibrc 已配 Microsoft YaHei，中文默认可读；输出 SVG 落 `~/.stand/plots/`。
 - **numpy / scipy / pandas（辅助计算）**：拟合、FFT、滤波、统计；与 matplotlib 同环境直调，无需额外自检记录（随装随用）。
 - **graphviz (dot)**：测试流程 / 信号链框图。
 
-### 工具自检（core §6 模板；检测命令逐条实测）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| matplotlib | 幅频/温漂/FFT 等结果图 | plotly（已装）→ 纯表格；禁手画 SVG、禁空转 |
+| graphviz (dot) | 测试流程/信号链框图 | → 文字流程列表；禁手画 SVG |
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| matplotlib | 幅频/温漂/FFT 等结果图 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2（实测 2026-10-04） | https://matplotlib.org/ | HTTP 200（2026-10-04，README 验证表） | plotly（已装）→ 纯表格；禁手画 SVG、禁空转 |
-| graphviz (dot) | 测试流程/信号链框图 | `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` → dot - graphviz version 16.1.0（实测 2026-10-04） | https://graphviz.org/download/ | HTTP 200（2026-10-04，README 验证表） | mermaid-cli 未装 → 文字流程列表；禁手画 SVG |
+全工具链接验证与计数（19 通过 / 3 失效已换端点补验）见 `core §6`「工具自检模板」，本场景不复制；引用前超 30 天须复测，新增工具先过 core §6 自检再补表。
 
-全工具链接验证与计数（19 通过 / 3 失效已换端点补验）见 `${SKILL_DIR}/../README.md`「全工具链接验证表」，本场景不复制；引用前超 30 天须复测，新增工具先过 core §6 自检再补表。
+### 画前盘点（每次出图前过一遍）
+
+- **轴与单位**：每条轴物理量名 + 单位齐全；刻度范围覆盖全部数据点，不截断制造假差异（红线 2/4）；
+- **数据系列**：系列间可区分（灰阶 + 虚实线，core §4.11），图例每条 ≤一行；离群点如实画出并标注；
+- **判定标注**：判据线/规格限先于测试确定并画入图（如 −3 dB 线、限值带），通过/不通过在图上可读；
+- **文字标注**：图注一句结论（口径 + 关键条件，≤120 字符）；图内除短图例外至多一个短标注，解释进正文；
+- **焦点强调**：每图一个视觉焦点（结论所在系列或区间），强调手段克制——无网格、无图内标题、不加装饰元素。
 
 ### 指标表规范（四列，缺一即返工）
 
@@ -92,5 +98,5 @@ visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成
 
 ## 5. 示例
 
-- `C:\Users\name\.nebflow\skills\visual-report-suite\demos\engineering.md` —— 完整骨架样例：放大器幅频响应 + 基准电压温漂两张真渲染图、四列指标表、演示样例数据声明。
-- 生成脚本 `C:\Users\name\.nebflow\skills\visual-report-suite\demos\engineering_demo_gen.py`（合成模型 + 固定随机种子，重跑可逐字复现 demo 全部数值与 SVG）。
+- `${SKILL_DIR}/engineering.md` —— 完整骨架样例：放大器幅频响应 + 基准电压温漂两张真渲染图、四列指标表、演示样例数据声明。
+- 生成脚本 `${SKILL_DIR}/engineering_demo_gen.py`（合成模型 + 固定随机种子，重跑可逐字复现 demo 全部数值与 SVG）。

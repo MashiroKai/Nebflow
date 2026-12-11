@@ -29,19 +29,19 @@ $f(n) = 440 \times 2^{n/12}$
 
 图 1：稳态段频谱。取 0.900–1.900 s（四音全处于 sustain 段）做 Hann 窗 FFT（N = 44,100，Δf = 1 Hz），峰频率与音名逐字对应：
 
-![A 大三和弦琶音频谱](assets/20261004_music_demo_spectrum.png)
+![A 大三和弦琶音频谱](~/.nebflow/plots/vrs2-music/20261004_music_demo_spectrum.svg)
 
 读图要点：四个基频峰实测 A4 440.00 Hz、C♯5 554.38 Hz、E5 659.27 Hz、A5 880.00 Hz（虚线为理论频率位置，峰点就压在线端）；880 Hz 处的高峰是 **A5 基频与 A4 二次泛音同频叠加**，两处峰的幅度比实测 1.50，与理论值 1 + 1/2 = 1.50 一致；右侧更矮的成对峰是各音的 1/k 泛音列。
 
 图 2：钢琴卷帘。横轴时间、纵轴 MIDI 音符号（A4 = 69），实心条为门限段、浅色条为 150 ms release 尾，阴影带是图 1 的频谱分析窗：
 
-![A 大三和弦琶音钢琴卷帘](assets/20261004_music_demo_pianoroll.png)
+![A 大三和弦琶音钢琴卷帘](~/.nebflow/plots/vrs2-music/20261004_music_demo_pianoroll.svg)
 
 读图要点：四条错位 0.25 s 的音条在同一时刻 2.000 s 收齐——这就是「分解进入、整段共鸣」的结构语言；条内直接标注音名与理论频率。
 
 图 3：语谱图。时间-频率平面上看能量分布，①②③④ 与四音起始时刻一一对应：
 
-![A 大三和弦琶音乐谱图](assets/20261004_music_demo_spectrogram.png)
+![A 大三和弦琶音乐谱图](~/.nebflow/plots/vrs2-music/20261004_music_demo_spectrogram.svg)
 
 读图要点：每条水平亮线是一个分音（基频 + 泛音列），新音进入时台阶式抬升（0.00/0.25/0.50/0.75 s 虚线）；2.0 s 后所有线同步淡出，对应统一释放。
 
@@ -49,13 +49,13 @@ $f(n) = 440 \times 2^{n/12}$
 
 | 产件 | 绝对路径 | 说明 |
 |---|---|---|
-| wav 音频 | `C:\Users\name\.nebflow\plots\vrs2-music\amaj_arpeggio_44k16.wav` | 211,724 bytes，44,100 Hz，16-bit PCM 单声道，2.40 s，峰值 0.85 FS（归一前合成峰 3.6653） |
-| 频谱图 | `C:\Users\name\.nebflow\plots\vrs2-music\20261004_music_demo_spectrum.svg` | 图 1，亮/暗双主题 |
-| 钢琴卷帘 | `C:\Users\name\.nebflow\plots\vrs2-music\20261004_music_demo_pianoroll.svg` | 图 2，亮/暗双主题 |
-| 语谱图 | `C:\Users\name\.nebflow\plots\vrs2-music\20261004_music_demo_spectrogram.svg` | 图 3，亮/暗双主题 |
-| 交互页（自包含） | `C:\Users\name\.nebflow\plots\vrs2-music\amaj_interactive.html` | 359,760 bytes；点按琴键/乐句发声 + 实时示波器 + 页内离线自检按钮；Tone.js 15.1.22 已内联，**断网可用** |
-| 合成与出图脚本 | `C:\Users\name\.nebflow\skills\visual-report-suite\demos\music_demo_gen.py` | wav + 3 图唯一来源，所有数值由它打印 |
-| 交互页模板 | `C:\Users\name\.nebflow\skills\visual-report-suite\demos\music_interactive_template.html` | 组装：读模板，将 `/*__TONE_INLINE__*/` 占位替换为 `Tone.min.js` 内容（剔除 `//# sourceMappingURL=` 尾行）后写盘 |
+| wav 音频 | `C:\Users\Kai\.nebflow\plots\vrs2-music\amaj_arpeggio_44k16.wav` | 211,724 bytes，44,100 Hz，16-bit PCM 单声道，2.40 s，峰值 0.85 FS（归一前合成峰 3.6653） |
+| 频谱图 | `C:\Users\Kai\.nebflow\plots\vrs2-music\20261004_music_demo_spectrum.svg` | 图 1，亮/暗双主题 |
+| 钢琴卷帘 | `C:\Users\Kai\.nebflow\plots\vrs2-music\20261004_music_demo_pianoroll.svg` | 图 2，亮/暗双主题 |
+| 语谱图 | `C:\Users\Kai\.nebflow\plots\vrs2-music\20261004_music_demo_spectrogram.svg` | 图 3，亮/暗双主题 |
+| 交互页（自包含） | `C:\Users\Kai\.nebflow\plots\vrs2-music\amaj_interactive.html` | 359,760 bytes；点按琴键/乐句发声 + 实时示波器 + 页内离线自检按钮；Tone.js 15.1.22 已内联，**断网可用** |
+| 合成与出图脚本 | `C:\Users\Kai\.nebflow\skills\visual-report-suite\demos\music_demo_gen.py` | wav + 3 图唯一来源，所有数值由它打印 |
+| 交互页模板 | `C:\Users\Kai\.nebflow\skills\visual-report-suite\demos\music_interactive_template.html` | 组装：读模板，将 `/*__TONE_INLINE__*/` 占位替换为 `Tone.min.js` 内容（剔除 `//# sourceMappingURL=` 尾行）后写盘 |
 
 浏览器实测（headless Chrome + puppeteer-core，2026-10-04）：页面零报错；真实点击 A4 键后 AudioContext 进入 `running`（点按可发声）；示波器捕获到实时波形；页内自检（OfflineAudioContext 离线渲染同一配方 + JS FFT 复算）输出：A4 439.99 Hz（−0.03 音分）、C♯5 554.36 Hz（−0.03 音分）、E5 659.24 Hz（−0.04 音分）、A5 879.99 Hz（−0.03 音分）。在线合成为同一配方，但电平留有实时播放安全余量，**不逐样本等于 wav 的 0.85 FS 归一**，听感一致、幅度口径不同。
 

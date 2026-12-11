@@ -88,4 +88,4 @@ for (let i = 0; i < 240; i++) {
 2. 复现校验（本套件实测 2026-10-04）：headless Chrome 同参数渲染两次 → PIL `ImageChops.difference(a, b).getbbox()` → **None（逐位一致）**，两帧 895,986 B 完全相同；
 3. 换种子：改 `gen_art.js` 头部两处 `20261004` 并重跑 `build_art_html.py`，其余参数不动即得同构异貌的新作品。
 
-产件清单：`~/.nebflow/plots/vrs2-archart/20261004_art_gen.html`（交互件）、`20261004_art_gen_proof.png`（实拍）、`20261004_art_color_wheel.png`、`20261004_art_color_value.png`；源工程 `~/.nebflow/skills/visual-report-suite/demos/art/`（gen_art.js / build_art_html.py / color_theory.py / lib/p5.min.js）。工具版本（2026-10-04 实测）：p5.js 1.11.10（内联）· matplotlib 3.11.2 · numpy 2.5.3 · Chrome 154.0.8037.93。降级记录：p5 主通路可用（CDN 与本地库均验证），numpy+matplotlib 降级通路未触发、策略见 SKILL。
+产件清单：`~/.nebflow/plots/vrs2-archart/20261004_art_gen.html`（交互件）、`20261004_art_gen_proof.png`（实拍）、`20261004_art_color_wheel.png`、`20261004_art_color_value.png`；源工程 `~/.nebflow/skills/visual-report-suite/demos/art/`（gen_art.js / build_art_html.py / color_theory.py）。工具版本（2026-10-04 实测）：p5.js 1.11.10（内联）· matplotlib 3.11.2 · numpy 2.5.3 · Chrome 154.0.8037.93。降级记录：p5 主通路可用（CDN 与本地库均验证），numpy+matplotlib 降级通路未触发、策略见 SKILL。

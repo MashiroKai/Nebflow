@@ -5,7 +5,7 @@ description: 电路原理讲解报告（schemdraw 原理图）；电路与原理
 
 # visual-report · eda — 电路 / EDA 场景
 
-公共规范（铁律 / 嵌入路径 / 暗色 / 渲染器兼容 / 缺装降级总则 / 自检模板）一律见 `${SKILL_DIR}/../core/SKILL.md`，本文件只写场景增量，不复制通用规则。工具链现状与全量链接验证见 `${SKILL_DIR}/../README.md`。
+公共规范（铁律 / 嵌入路径 / 暗色 / 渲染器兼容 / 缺装降级总则 / 自检模板）一律见 `${SKILL_DIR}/../core/SKILL.md`，本文件只写场景增量，不复制通用规则。工具链现状与全量链接验证见 `core §6`。
 
 ## 1. 触发条件
 
@@ -27,7 +27,7 @@ description: 电路原理讲解报告（schemdraw 原理图）；电路与原理
 （schemdraw 渲染图 1 张 + 全部位号；图注给信号路径一句话）
 
 ## 逐级工作原理
-（按信号流向逐级：输入级 → 中间级 → 输出级 → 反馈网络；每级一段，公式用 LaTeX（行内 $...$，独立 $$...$$））
+（按信号流向逐级：输入级 → 中间级 → 输出级 → 反馈网络；每级一段，公式只用 $...$ 行内式）
 
 ## 关键参数表
 | 参数 | 符号/位号 | 数值或表达式 | 来源口径 |
@@ -40,9 +40,9 @@ description: 电路原理讲解报告（schemdraw 原理图）；电路与原理
 
 schemdraw 是本场景主渲染器（电路原理图的唯一合规生成方式）。**2026-10-04 在 viz-venv 实测**：`pip show` 未装 → `pip install schemdraw` 装得 **0.23**（纯 Python，依赖 matplotlib，viz-venv 已满足）。检测命令与链接记录引用 README（当日验证、当日引用；超 30 天引用前须复测）：
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方链接 | 链接验证记录 | 缺装降级策略 |
+| 工具 | 用途 | 本机检测命令（实测） | 官方链接 | 复测记录 | 缺装降级策略 |
 |---|---|---|---|---|---|
-| schemdraw | 电路原理图（真实渲染 PNG/SVG） | `C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe -m pip show schemdraw` → schemdraw 0.23 | https://schemdraw.readthedocs.io/en/latest/ · https://pypi.org/project/schemdraw/ | README 全工具链接验证表：200 · 200（2026-10-04） | 纯文字网表 / 引脚表 / 参数表格描述；不得手画 SVG，不得空转 |
+| schemdraw | 电路原理图（真实渲染 PNG/SVG） | `python3 -m pip show schemdraw` → schemdraw 0.23 | https://schemdraw.readthedocs.io/en/latest/ · https://pypi.org/project/schemdraw/ | README 工具自检模板：200 · 200（2026-10-04） | 纯文字网表 / 引脚表 / 参数表格描述；不得手画 SVG，不得空转 |
 
 配套（本机已有，状态与 Mac 差异见 README 表）：matplotlib 3.11.2（波特图 / 频响 / 噪声谱）；graphviz 16.1.0（系统框图 / 信号链拓扑，`tools\graphviz\bin\dot.exe` 全路径调用）。Python 包只装进 viz-venv（core §5）；MSYS 传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`。
 
@@ -50,7 +50,7 @@ schemdraw 是本场景主渲染器（电路原理图的唯一合规生成方式�
 
 1. **元件参数与拓扑不得含歧义臆造值**：原理图必须有位号；元件值（阻容感 / 型号）只能来自用户给的图纸 / 网表 / BOM / 文献。推演或示例值必须显式标注「示例值 / 典型值」并给量级依据；拿不准就只标位号不标值。级间耦合方式（阻容 / 直接 / 变压器）按源材料，不得脑补。
 2. **禁止手画 SVG**（core 铁律 1 场景化）：禁止线段 / 矩形拼运放三角形与晶体管符号，禁止 ASCII 电路；一切原理图必须 schemdraw（或 EDA 工具原生导出）真实渲染。
-3. **先落盘后嵌入**：图必须 schemdraw 渲染成功写出 PNG/SVG 文件后，Markdown 正文嵌入 PNG，SVG 可选下载；渲染报错走第 3 节降级（文字网表 / 参数表），禁止占位图 / 失败截图充数。
+3. **先落盘后嵌入**：图必须 schemdraw 渲染成功写出 PNG/SVG 文件后再按 core §2 路径嵌入；渲染报错走第 3 节降级（文字网表 / 参数表），禁止占位图 / 失败截图充数。
 4. **数值逐字**（core 铁律 2）：增益 / 带宽 / 时间常数等计算结果与公式、数据源口径逐字一致；手册或仿真数值标注来源口径。
 
 ## 5. 示例

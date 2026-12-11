@@ -41,15 +41,15 @@ description: 行情复盘报告（mplfinance K线量价）；行情、K线、量
 - **辅助：matplotlib**——收盘线、回撤、收益分布等非 OHLC 图式；pandas 负责整理与指标计算（`rolling`）；
 - matplotlib 全局配置（YaHei 中文）与出图落位走 core §7 / core §2。
 
-### 工具自检（实测 2026-10-04 晚）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| mplfinance | K线/成交量/指标主渲染 | `<venv>\python.exe -c "import mplfinance; print(mplfinance.__version__)"` → 0.12.10b0 | https://pypi.org/project/mplfinance/ · https://github.com/matplotlib/mplfinance | HTTP 200 · 200（2026-10-04 实测） | **matplotlib 程序化绘制蜡烛并封装**（影线 `vlines` + 实体 `Rectangle`/`bar`，量价 gridspec 双栏同构），属合法程序化绘制，非手画 SVG |
-| matplotlib | 辅助图（收盘线/回撤/分布） | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04 实测，README 链接验证表同） | plotly（viz-venv 已装，含 candlestick）；再缺 ⇒ 文字行情表，不得手画 |
-| pandas | OHLCV 整理/指标计算（rolling） | `<venv>\python.exe -c "import pandas; print(pandas.__version__)"` → 3.0.5 | https://pypi.org/project/pandas/ | HTTP 200（2026-10-04，README 链接验证表） | 纯 csv 读取 + 手写滑动均值循环（小数据量可行） |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| mplfinance | K线/成交量/指标主渲染 | **matplotlib 程序化绘制蜡烛并封装**（影线 `vlines` + 实体 `Rectangle`/`bar`，量价 gridspec 双栏同构），属合法程序化绘制，非手画 SVG |
+| matplotlib | 辅助图（收盘线/回撤/分布） | plotly（viz-venv 已装，含 candlestick）；再缺 ⇒ 文字行情表，不得手画 |
+| pandas | OHLCV 整理/指标计算（rolling） | 纯 csv 读取 + 手写滑动均值循环（小数据量可行） |
 
-numpy（2.5.3）为插件共用基线，实测记录见插件 README 链接验证表。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。装包只进 viz-venv（core §5）。API 名注意：0.12.10b0 是 `mpf.make_marketcolors` / `mpf.make_mpf_style`（无下划线别名不存在）。
+numpy（2.5.3）为插件共用基线，实测记录见core §6 的自检模板。python3（viz 环境）。装包只进 viz-venv（core §5）。API 名注意：0.12.10b0 是 `mpf.make_marketcolors` / `mpf.make_mpf_style`（无下划线别名不存在）。
 
 ### 场景规范（本场景红线细则）
 
