@@ -3393,7 +3393,7 @@ function createArchiveBoxSvg() {
   return svg;
 }
 
-function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, iconType = 'plus', align = 'right' }) {
+function mountPanelFab({ panelId, fabKey, label, onClick = null, iconType = 'plus', align = 'right' }) {
   const panel = document.getElementById(panelId);
   if (!panel || document.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`)) return;
 
@@ -3414,53 +3414,11 @@ function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, i
     : (iconType === 'archive' ? createArchiveBoxSvg() : createPlusIcon());
   btn.appendChild(iconEl);
 
-  if (Array.isArray(items) && items.length > 0) {
-    const menu = document.createElement('div');
-    menu.className = 'bot-fab-menu';
-    menu.setAttribute('role', 'menu');
-    menu.hidden = true;
-
-    function setOpen(open) {
-      menu.hidden = !open;
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    }
-
-    for (const entry of items) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'bot-fab-menu-item';
-      item.setAttribute('role', 'menuitem');
-      item.textContent = entry.label;
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setOpen(false);
-        entry.onAction();
-      });
-      menu.appendChild(item);
-    }
-
-    btn.setAttribute('aria-expanded', 'false');
-    btn.setAttribute('aria-haspopup', 'menu');
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setOpen(menu.hidden);
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!menu.hidden && e.target instanceof Node && !wrap.contains(e.target)) setOpen(false);
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !menu.hidden) setOpen(false);
-    });
-
-    wrap.append(menu, btn);
-  } else {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (typeof onClick === 'function') onClick();
-    });
-    wrap.appendChild(btn);
-  }
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (typeof onClick === 'function') onClick();
+  });
+  wrap.appendChild(btn);
 
   panel.appendChild(wrap);
 }
@@ -3485,21 +3443,9 @@ export function initBotFabs() {
   mountPanelFab({
     panelId: 'panel-contacts',
     fabKey: 'contacts',
-    label: '添加 Bot 或朋友',
+    label: t('contacts.createBot'),
     iconType: 'plus',
-    items: [
-      { label: '添加 Bot', onAction: () => openCreateBotModal() },
-      {
-        label: '添加朋友',
-        onAction: () => {
-          const input = document.querySelector('#panel-contacts .fm-search-input');
-          if (input instanceof HTMLInputElement) {
-            input.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            input.focus();
-          }
-        },
-      },
-    ],
+    onClick: () => openCreateBotModal(),
   });
 
   mountPanelFab({

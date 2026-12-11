@@ -262,16 +262,11 @@ try {
   const rowName = await open.page.locator('.fm-bot-row .fm-row-name').first().textContent();
   ok('O1 bot 行渲染的是真数据（名字）', (rowName || '').includes('邮件小助手'), `name=${rowName}`);
 
-  // E1 功能可用：FAB → 气泡项 → 建 Bot 弹窗（产品自己的装配路径）
+  // E1 功能可用：FAB 直达建 Bot 弹窗（产品自己的装配路径）
   await open.page.click('.bot-fab-wrap[data-bot-fab="contacts"] .bot-fab-btn');
-  await open.page.waitForFunction(() => {
-    const m = document.querySelector('.bot-fab-wrap[data-bot-fab="contacts"] .bot-fab-menu');
-    return !!m && !m.hidden;
-  }, null, { timeout: 5000 });
-  await open.page.click('.bot-fab-wrap[data-bot-fab="contacts"] .bot-fab-menu-item');
   await open.page.waitForFunction(() => !!document.querySelector('.bot-modal-backdrop .bot-modal'), null, { timeout: 8000 });
   const modalTitle = await open.page.locator('.bot-modal-backdrop .bot-modal-title').first().textContent();
-  ok('O2 打开态：FAB 气泡项可用 → 建 Bot 弹窗打开', (modalTitle || '').includes('新建常驻 Bot'), `title=${modalTitle}`);
+  ok('O2 打开态：FAB 直达建 Bot 弹窗打开（无多余选择菜单）', (modalTitle || '').includes('新建常驻 Bot'), `title=${modalTitle}`);
   await open.page.evaluate(() => document.querySelector('.bot-modal-backdrop')?.remove());
 
   await openPanel(open.page, 'messages');

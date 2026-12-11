@@ -151,8 +151,7 @@ try {
   });
 
   await s.page.click('#contacts-btn');
-  await s.page.locator('#panel-contacts [aria-label="添加 Bot 或朋友"]').first().click();
-  await s.page.locator('.bot-fab-menu-item:has-text("添加 Bot")').first().click();
+  await s.page.locator('#panel-contacts [aria-label="新建 Bot"]').first().click();
   await s.page.waitForSelector('.bot-modal:not(.bot-profile-modal)', { timeout: 8000 });
   await settle(s.page, 250);
 
@@ -259,8 +258,7 @@ try {
   });
 
   await m.page.locator('#mobile-dock .dock-key[data-dock="contacts"]').click();
-  await m.page.locator('[aria-label="添加 Bot 或朋友"]:visible').first().click();
-  await m.page.locator('.bot-fab-menu-item:has-text("添加 Bot"):visible').first().click();
+  await m.page.locator('[aria-label="新建 Bot"]:visible').first().click();
   await m.page.waitForSelector('.mobile-subpage[data-subpage="bot-form"]', { timeout: 8000 });
   await settle(m.page, 250);
 
