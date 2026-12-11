@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "change": "account-managed-llm-secret-sync",
+  "mappings": [
+    {
+      "requirement": "E2EE-REQ-001",
+      "scenario": "E2EE-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/core/CloudSyncTransport.scala",
+        "src/main/scala/nebflow/neblink/core/NeblinkClient.scala",
+        "src/main/scala/nebflow/neblink/core/NeblinkService.scala",
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala",
+        "src/main/scala/nebflow/gateway/AccountCloudSyncRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "CloudSyncCodec: managed mode JSON request/response contract roundtrip"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "Two-device automatic silent sync (no master password): LLM config + account secrets sync, device-scoped secrets stay isolated"
+        }
+      ]
+    },
+    {
+      "requirement": "E2EE-REQ-001",
+      "scenario": "E2EE-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala",
+        "src/main/scala/nebflow/core/secrets/AccountCloudSyncHooks.scala",
+        "src/main/scala/nebflow/service/ConfigService.scala",
+        "src/main/scala/nebflow/core/secrets/ConfigCredentialStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "Debounced background push & login sync trigger silently without echo"
+        }
+      ]
+    },
+    {
+      "requirement": "E2EE-REQ-001",
+      "scenario": "E2EE-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala",
+        "src/main/scala/nebflow/gateway/AccountSyncStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "LWW conflict resolution keeps deterministic winner and records loser in history"
+        }
+      ]
+    },
+    {
+      "requirement": "E2EE-REQ-002",
+      "scenario": "E2EE-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala",
+        "src/main/scala/nebflow/core/secrets/SecretsCatalog.scala",
+        "src/main/scala/nebflow/core/secrets/SecretsStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "Two-device automatic silent sync (no master password): LLM config + account secrets sync, device-scoped secrets stay isolated"
+        }
+      ]
+    },
+    {
+      "requirement": "E2EE-REQ-002",
+      "scenario": "E2EE-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/core/secrets/SecretsCatalog.scala",
+        "src/main/scala/nebflow/core/secrets/SecretsStore.scala",
+        "src/main/scala/nebflow/gateway/SecretsRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/AccountCloudSyncSpec.scala",
+          "name": "SecretsCatalog backward compatibility & SecretsStore scope metadata"
+        }
+      ]
+    }
+  ]
+}
