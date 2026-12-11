@@ -272,6 +272,8 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   min-height: 68px;
   line-height: 1.45;
   font-family: inherit;
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
 }
 
 .bot-modal-header {
@@ -305,6 +307,8 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   box-sizing: border-box;
   padding: 8px 10px;
   font-size: 13px;
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
 }
 
 .bot-create-avatar-header {
@@ -1126,7 +1130,8 @@ body.mobile-layer .bot-subpage-scroll {
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--ds-radius-chip);
-  color: var(--ds-text);
+  color: var(--ds-text, var(--color-text));
+  caret-color: var(--ds-text, var(--color-text));
   transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
 }
 
@@ -1168,6 +1173,8 @@ body.mobile-layer .bot-subpage-scroll {
   resize: vertical;
   font-family: inherit;
   line-height: 1.5;
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
 }
 
 .bot-profile-config-section {

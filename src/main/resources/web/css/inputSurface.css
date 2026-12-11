@@ -48,6 +48,10 @@
 ),
 .nf-field,
 .nf-tag-input {
+  /* 文字/光标色（2026-12-11 dark-input-contrast 根治）：表单控件不继承 body color，
+     未显式声明时浏览器 UA FieldText 落回纯黑 #000，在暗色底上黑底黑字。 */
+  color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
   /* 底：与 #input-bar 同一个玻璃底（--nf-glass-bg 单源，逐值同） */
   background: var(--nf-field-bg);
   /* 边：中性灰细边（正文色 14% 混色，两主题自适应，**永不是品牌蓝**） */
@@ -63,6 +67,55 @@
   /* 组件自己的 outline 一律让位给本文件的焦点态（不再各写各的） */
   outline: none;
   box-sizing: border-box;
+}
+
+:where(
+  input:not([type]),
+  input[type="text"], input[type="search"], input[type="password"],
+  input[type="email"], input[type="number"], input[type="url"],
+  input[type="tel"], input[type="date"], input[type="time"],
+  input[type="datetime-local"], input[type="month"], input[type="week"],
+  textarea
+)::placeholder,
+.nf-field::placeholder,
+.nf-tag-input-field::placeholder {
+  color: var(--color-text-muted, var(--text-sub));
+  opacity: 1;
+}
+
+:where(
+  input:not([type]),
+  input[type="text"], input[type="search"], input[type="password"],
+  input[type="email"], input[type="number"], input[type="url"],
+  input[type="tel"], input[type="date"], input[type="time"],
+  input[type="datetime-local"], input[type="month"], input[type="week"],
+  textarea,
+  select
+):-webkit-autofill,
+:where(
+  input:not([type]),
+  input[type="text"], input[type="search"], input[type="password"],
+  input[type="email"], input[type="number"], input[type="url"],
+  input[type="tel"], input[type="date"], input[type="time"],
+  input[type="datetime-local"], input[type="month"], input[type="week"],
+  textarea,
+  select
+):-webkit-autofill:hover,
+:where(
+  input:not([type]),
+  input[type="text"], input[type="search"], input[type="password"],
+  input[type="email"], input[type="number"], input[type="url"],
+  input[type="tel"], input[type="date"], input[type="time"],
+  input[type="datetime-local"], input[type="month"], input[type="week"],
+  textarea,
+  select
+):-webkit-autofill:focus,
+.nf-field:-webkit-autofill,
+.nf-field:-webkit-autofill:hover,
+.nf-field:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-text, var(--text));
+  caret-color: var(--color-text, var(--text));
+  transition: background-color 999999s ease-in-out 0s;
 }
 
 /* 搜索筛选使用 button 而非 select，补入盒式材质并保留下方箭头。 */
@@ -138,12 +191,17 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
 .bgagent-model-switch {
   appearance: none;
   -webkit-appearance: none;
+  color: var(--color-text, var(--text));
   cursor: pointer;
   padding-right: var(--ds-space-6, 24px);
   background-image: var(--nf-field-caret);
   background-position: var(--nf-field-caret-pos);
   background-size: var(--nf-field-caret-size);
   background-repeat: no-repeat;
+}
+:where(select) option {
+  background-color: var(--color-modal-bg, var(--surface));
+  color: var(--color-text, var(--text));
 }
 .bgagent-model-switch {
   border-radius: var(--ds-radius-input);

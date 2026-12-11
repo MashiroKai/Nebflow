@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   /* 2026-10-30 按钮体系单源重设计（作者令「按钮不要绿色…像 SpaceX」）：
      --color-primary/-hover **冻结保留原绿值**，语义从「交互主色」降级为
      「身份/状态专用绿」（通知点/运行点/繁忙 spinner/caret/链接等状态面继续
@@ -210,6 +211,7 @@ body {
    ⚠ 改任一令牌必须**同步三处**：亮档 :root 块（~L73–110）、
    html[data-theme="light"]、html[data-theme="dark"] 与媒体块（~L150+）。 */
 html[data-theme="dark"] {
+  color-scheme: dark;
   --color-bg: #13161c;
   --color-surface: #1c1f27;
   --color-bubble-ai: #1c1f27;
@@ -260,6 +262,7 @@ html[data-theme="dark"] {
   --avatar-fg: #c8cad0;
 }
 html[data-theme="light"] {
+  color-scheme: light;
   --color-bg: #f5f6f8;
   --color-surface: #ffffff;
   --color-bubble-ai: #fff;
@@ -313,6 +316,7 @@ html[data-theme="light"] {
 /* ── Dark Theme (auto, follows system) ─────────────────────────────────── */
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     /* Content area — dark */
     --color-bg: #13161c;
     --color-surface: #1c1f27;
