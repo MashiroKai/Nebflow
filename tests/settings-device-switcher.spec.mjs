@@ -368,40 +368,56 @@ for (const scheme of ['light', 'dark']) {
       await saveShot(page, `mobile-me-390-${scheme}.png`);
       await page.locator('.mobile-page[data-page="me"] .mobile-back-btn').click();
 
-      // 2. In workbench, tap "切换设备控制台" row -> opens mobile device switch sheet
+      // 2. In workbench, tap "切换设备控制台" row -> opens direct dropdown menu (no intermediate overlay)
       const switchRow = page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="device-switch"]');
       await expect(switchRow).toBeVisible();
+      await expect(switchRow).toHaveAttribute('aria-expanded', 'false');
       await saveShot(page, `mobile-workbench-390-${scheme}.png`);
       await switchRow.tap();
 
-      const sheet = page.locator('#mobile-device-switch-overlay');
-      await expect(sheet).toBeVisible({ timeout: 10000 });
-      await page.waitForSelector('#mobile-device-switch-overlay .pd-device-row', { timeout: 10000 });
+      await expect(page.locator('#mobile-device-switch-overlay')).toHaveCount(0);
+      const menu = page.locator('#mobile-device-switch-menu');
+      await expect(menu).toBeVisible({ timeout: 10000 });
+      await expect(switchRow).toHaveAttribute('aria-expanded', 'true');
 
-      // Zero horizontal overflow at 390px
-      const overflow = await page.evaluate(() => {
+      // Verify it is a compact solid-surface dropdown popover (not a fullscreen modal) + zero horizontal overflow
+      const layout = await page.evaluate(() => {
         const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-        return { docOverflow };
+        const m = document.getElementById('mobile-device-switch-menu');
+        const r = m ? m.getBoundingClientRect() : null;
+        const cs = m ? getComputedStyle(m) : null;
+        return {
+          docOverflow,
+          width: r ? r.width : 0,
+          height: r ? r.height : 0,
+          bg: cs ? cs.backgroundColor : '',
+        };
       });
-      expect(overflow.docOverflow).toBeLessThanOrEqual(0);
+      expect(layout.docOverflow).toBeLessThanOrEqual(0);
+      expect(layout.height).toBeGreaterThan(40);
+      expect(layout.height).toBeLessThan(400);
+      expect(layout.bg).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
 
-      const rowB = sheet.locator('.pd-device-row[data-device-id="dev-b"]');
-      const rowC = sheet.locator('.pd-device-row[data-device-id="dev-c"]');
-      await expect(sheet.locator('.pd-device-row[data-device-id="dev-a"]')).toHaveAttribute('data-device-current', '1');
+      const rowA = menu.locator('.mf-device-switch-item[data-device-id="dev-a"]');
+      const rowB = menu.locator('.mf-device-switch-item[data-device-id="dev-b"]');
+      const rowC = menu.locator('.mf-device-switch-item[data-device-id="dev-c"]');
+      await expect(rowA).toHaveAttribute('data-device-current', '1');
+      await expect(rowA).toHaveAttribute('aria-current', 'true');
       await expect(rowB).toHaveAttribute('data-device-switchable', '1');
       await expect(rowC).toHaveAttribute('aria-disabled', 'true');
 
       await saveShot(page, `mobile-device-switch-390-${scheme}.png`);
 
-      // Tapping offline device keeps sheet open and stays on dev-a
-      await rowC.tap();
+      // Tapping offline device keeps dropdown open and stays on dev-a
+      await rowC.click({ force: true });
       await page.waitForTimeout(150);
-      await expect(sheet).toBeVisible();
+      await expect(menu).toBeVisible();
       expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
 
-      // Tapping online peer dev-b closes sheet and enters target device console
+      // Tapping online peer dev-b closes dropdown and enters target device console directly
       await rowB.tap();
-      await expect(sheet).toBeHidden({ timeout: 10000 });
+      await expect(menu).toHaveCount(0, { timeout: 10000 });
+      await expect(switchRow).toHaveAttribute('aria-expanded', 'false');
       await page.waitForFunction(() => new URL(window.location.href).searchParams.get('device') === 'dev-b', null, { timeout: 10000 });
       await page.waitForFunction(() => !document.querySelector('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]'), null, { timeout: 10000 });
       await expect.poll(() => state.wsDevices).toContain('dev-b');

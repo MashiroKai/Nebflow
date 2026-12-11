@@ -304,9 +304,14 @@ function renderBody(onSaveAll) {
     modal.appendChild(header);
   }
 
+<<<<<<< HEAD
   // Top Hero (centered 72px avatar, NO green dot, concise metadata)
   const hero = document.createElement('section');
   hero.className = 'profile-hero pf-hero sp-identity';
+=======
+  // 居中 Hero 身份区：72px 居中头像 + 名称与身份胶囊 + 副标题 + 快捷操作
+  const hero = el('div', 'profile-hero pf-hero sp-identity');
+>>>>>>> 7da65b6ae
   const avatarWrap = el('div', 'profile-hero-avatar-wrap');
   let heroSubEl = null;
 

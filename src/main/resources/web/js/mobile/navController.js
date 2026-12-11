@@ -77,8 +77,10 @@ import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 // 本模块只写 + 在 activateNav 挂 window（见该定义处注释）。
 import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
-import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
-import { mobileSheetBack } from './popSheet.js';
+import { getDeviceList, switchToDevice } from '../profileDevices.js';
+import { placeStandPopover, trackPopoverPosition, createStandMenuRow } from '../components/standSelect.js';
+import { pushLayer } from '../focusTrap.js';
+import { t } from '../i18n.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
@@ -345,47 +347,140 @@ function buildSection(def) {
   return section;
 }
 
-/** 工作台根页的「工作台」分组行（dock 五栏放不下的功能面统一入口；push 详情；
- *  末行 = 设置——设置自顶层导航降级为工作台成员，工作台批 2026-10-30）。 */
-function openMobileDeviceSwitchSheet() {
-  let overlay = document.getElementById('mobile-device-switch-overlay');
-  if (!(overlay instanceof HTMLElement)) {
-    overlay = document.createElement('div');
-    overlay.id = 'mobile-device-switch-overlay';
-    overlay.className = 'cfg-modal-overlay mf-device-switch-overlay';
-    overlay.hidden = true;
-    overlay.innerHTML = `
-      <div class="cfg-modal mf-device-switch-modal" role="dialog" aria-modal="true">
-        <div class="cfg-modal-title"><span></span></div>
-        <div class="mf-hub-rows mf-device-switch-list" id="mobile-device-switch-list"></div>
-      </div>`;
-    document.body.appendChild(overlay);
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) closeSheet();
-    });
-    ensureDeviceListLive(overlay);
-  }
-  const titleText = tt('切换设备控制台', 'Switch device console');
-  const titleSpan = overlay.querySelector('.cfg-modal-title > span');
-  if (titleSpan) titleSpan.textContent = titleText;
-  const dialog = overlay.querySelector('.mf-device-switch-modal');
-  if (dialog) dialog.setAttribute('aria-label', titleText);
+/** 工作台「切换设备控制台」直出下拉菜单（无中间页；毛玻璃单级列表 + 点击直切设备控制台）。 */
+let closeMobileDeviceDropdown = null;
+let mobileDeviceDropdownTrigger = null;
 
-  const closeSheet = () => {
-    const el = document.getElementById('mobile-device-switch-overlay');
-    if (el instanceof HTMLElement) el.hidden = true;
-  };
-  const host = overlay.querySelector('#mobile-device-switch-list');
-  if (host instanceof HTMLElement) {
-    const wanted = deviceIdKey();
-    if (host.dataset.pdIds !== wanted || !host.children.length) {
-      host.replaceChildren(buildDeviceList({ onSwitch: closeSheet }));
-      host.dataset.pdIds = wanted;
-    }
-    paintDeviceList(host);
+function toggleMobileDeviceSwitchDropdown(triggerEl) {
+  if (!(triggerEl instanceof HTMLElement)) return;
+  const wasSame = mobileDeviceDropdownTrigger === triggerEl && typeof closeMobileDeviceDropdown === 'function';
+  if (typeof closeMobileDeviceDropdown === 'function') {
+    closeMobileDeviceDropdown();
   }
-  overlay.hidden = false;
-  mobileSheetBack(overlay, closeSheet, { title: titleText });
+  if (wasSame) return;
+
+  const menu = document.createElement('div');
+  menu.id = 'mobile-device-switch-menu';
+  menu.className = 'stand-select-menu mf-device-switch-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', tt('切换设备控制台', 'Switch device console'));
+
+  const list = document.createElement('div');
+  list.className = 'stand-select-list';
+  menu.appendChild(list);
+
+  let closed = false;
+  let stopTrack = null;
+  let unsubStatus = null;
+  let popTrap = null;
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (closeMobileDeviceDropdown === close) closeMobileDeviceDropdown = null;
+    if (mobileDeviceDropdownTrigger === triggerEl) mobileDeviceDropdownTrigger = null;
+    if (typeof stopTrack === 'function') { stopTrack(); stopTrack = null; }
+    if (typeof unsubStatus === 'function') { unsubStatus(); unsubStatus = null; }
+    if (popTrap && typeof popTrap.pop === 'function') { popTrap.pop(); popTrap = null; }
+    document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+    document.removeEventListener('keydown', onMenuKeyDown);
+    triggerEl.setAttribute('aria-expanded', 'false');
+    menu.remove();
+  };
+
+  const renderRows = () => {
+    const { current, peers } = getDeviceList();
+    const devices = current ? [current, ...peers] : peers;
+    list.replaceChildren();
+    if (!devices.length) {
+      list.appendChild(createStandMenuRow({ value: '', label: t('profile.deviceNone'), disabled: true }));
+      return;
+    }
+    for (const dev of devices) {
+      const switchable = !dev.current && dev.online === true;
+      const statusText = dev.current
+        ? t('profile.deviceCurrent')
+        : (dev.online === true
+            ? t('profile.deviceOnline')
+            : (dev.online === false ? t('profile.deviceOffline') : t('settings.identityUnknown')));
+      const rowEl = createStandMenuRow({
+        value: dev.id,
+        label: dev.name,
+        desc: statusText,
+        mark: switchable ? t('profile.deviceSwitch') : undefined,
+        selected: !!dev.current,
+        disabled: !switchable,
+        extraClass: 'mf-device-switch-item',
+      });
+      rowEl.dataset.deviceId = dev.id;
+      rowEl.dataset.deviceCurrent = dev.current ? '1' : '0';
+      rowEl.dataset.deviceOnline = dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown';
+      rowEl.dataset.deviceSwitchable = switchable ? '1' : '0';
+      if (dev.current) rowEl.setAttribute('aria-current', 'true');
+      const dot = document.createElement('span');
+      dot.className = `fm-menu-dot ${dev.online === true ? 'is-online' : dev.online === false ? 'is-offline' : 'is-unknown'}`;
+      dot.setAttribute('aria-hidden', 'true');
+      rowEl.prepend(dot);
+      if (switchable) {
+        rowEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          close();
+          switchToDevice(dev.id);
+        });
+      }
+      list.appendChild(rowEl);
+    }
+  };
+
+  const onOutsidePointerDown = (ev) => {
+    const target = ev.target;
+    if (!(target instanceof Node)) return;
+    if (menu.contains(target) || triggerEl.contains(target)) return;
+    close();
+  };
+
+  const onMenuKeyDown = (ev) => {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const items = [...menu.querySelectorAll('button:not(:disabled)')];
+      if (!items.length) return;
+      ev.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      const next = idx < 0
+        ? (ev.key === 'ArrowDown' ? 0 : items.length - 1)
+        : (idx + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+      items[next].focus();
+    }
+  };
+
+  renderRows();
+  document.body.appendChild(menu);
+  triggerEl.setAttribute('aria-expanded', 'true');
+  closeMobileDeviceDropdown = close;
+  mobileDeviceDropdownTrigger = triggerEl;
+
+  const placeOpts = {
+    align: 'right',
+    minWidth: Math.min(260, window.innerWidth - 16),
+    maxWidth: Math.min(340, window.innerWidth - 16),
+  };
+  placeStandPopover(menu, triggerEl, placeOpts);
+  stopTrack = trackPopoverPosition(menu, triggerEl, placeOpts, close);
+  unsubStatus = onNeblinkStatus(() => {
+    if (!closed) {
+      renderRows();
+      placeStandPopover(menu, triggerEl, placeOpts);
+    }
+  });
+  popTrap = pushLayer(menu, {
+    initial: /** @type {HTMLElement|null} */ (menu.querySelector('button:not(:disabled)') || menu),
+    contain: false,
+    onEscape: () => {
+      close();
+      triggerEl.focus();
+    },
+  });
+  document.addEventListener('pointerdown', onOutsidePointerDown, true);
+  document.addEventListener('keydown', onMenuKeyDown);
   void fetchNeblinkStatus().catch(() => {});
 }
 
@@ -394,6 +489,10 @@ function buildHubRow(r) {
   row.type = 'button';
   row.className = 'mf-hub-row';
   row.dataset.hubPage = r.page;
+  if (r.action === 'device-switch') {
+    row.setAttribute('aria-haspopup', 'listbox');
+    row.setAttribute('aria-expanded', 'false');
+  }
   row.innerHTML = `<i data-lucide="${r.icon}"></i><span class="mf-hub-row-label"></span><i data-lucide="chevron-right" class="mf-hub-chev"></i>`;
   /** @type {HTMLElement|null} */ (row.querySelector('.mf-hub-row-label')).textContent = tt(r.zh, r.en);
   row.addEventListener('click', (e) => {
@@ -409,7 +508,7 @@ function buildHubRow(r) {
     if (r.action === 'device-switch') {
       logEvent('hub-open', { page: r.page });
       touchLayer();
-      openMobileDeviceSwitchSheet();
+      toggleMobileDeviceSwitchDropdown(row);
       return;
     }
     touchLayer();
