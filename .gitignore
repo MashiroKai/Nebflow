@@ -45,7 +45,16 @@ tmp/
 # = 项目注册目录 `<data_root>/projects/<project>/.stand/docs/`（与 project.json
 # 同级）。本行仍保留为防线：万一有人再往根 docs/ 写，它也不会入库；迁移脚本
 # `scripts/wiki-docs-migration/migrate_docs_to_ledger.py` 负责把存量搬去新家。
-/docs/
+#
+# ⚠️ README 发布资产是唯一例外（2026-12-12 批 1）：`docs/assets/readme/` 存的是
+# GitHub 首页配图，属**发布面二进制**，不是过程产物——知识文档能搬去 vault，图不能：
+# README 的 <img> 只能取仓内相对路径。历史上正是被 `/docs/` 整目录忽略，README
+# 引用的 7 张图才「写了却从未入库」，线上 raw 全 404。
+# 规则改写成「先按 /docs/* 忽略，再放行 assets 子树」——git 不会跨已排除目录继续
+# 匹配，所以目录本身必须一起放行；docs/ 其余内容仍然不入库（守卫脚本同步见
+# scripts/check-no-tracked-artifacts.sh 的 docs 条 exclude 面）。
+/docs/*
+!/docs/assets/
 test-envs.sh
 # --- 过程产物不入库（与协作方对齐批 2026-11-03）-------------------------------
 # docs/ 一条在上面（沿用原位置，语义与本批一致）。docs/ reports/ evidence/ 曾靠

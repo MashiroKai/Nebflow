@@ -1,6 +1,6 @@
 # 贡献指南
 
-本指南面向为本仓库提交变更的开发者，覆盖环境准备、构建、测试与分支/提交/PR 规范。开发在内部 USTC Git 实例（`https://git.ustc.edu.cn/kaiyu/nebflow`）上进行，不接受外部 PR；GitHub 仓（`github.com/MashiroKai/Nebflow`）就地冻结为只读历史存档，不再接收推送、issue 与 PR。
+本指南面向为本仓库提交变更的开发者，覆盖环境准备、构建、测试与分支/提交/PR 规范。日常开发在内部 USTC Git 实例（`git.ustc.edu.cn:kaiyu/stand`）上进行；GitHub 仓（`github.com/MashiroKai/stand`，远端 `origin`）作为现行的持续集成（CI）与发布仓使用。
 
 ## 环境准备
 
@@ -34,6 +34,16 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
 ```
 
 `Makefile` 封装了常用命令：`make compile`、`make run`、`make assembly`、`make install`（JAR 装到 `~/.local/bin`）、`make check`（编译 + 格式/lint 检查，见 [代码风格](#代码风格)）。
+
+### 本机热重启防回滚规范
+
+为杜绝「`:6138` 运行着 `target/scala-3.5.2/` 下的新产包，但 `PATH` 命中的 `stand` CLI 目录仍是旧包」导致的 `stand version` 版本回退假象与 `stand restart` 重启回滚风险，本机热切必须遵守**双同步 + 双核验**纪律：
+
+1. **防回滚双同步（热切 `:6138` 前）**：每次本机热重启/热切 `:6138` 前，必须将目标产包同步落盘到当前 `PATH` 命中的 CLI 安装目录（Windows 为 `%LOCALAPPDATA%\stand\`；macOS/Linux 为对应 `stand` 安装目录如 `~/.stand/bin`），同步维护 `current-version` 指针并保留旧包备份。
+2. **双核验门禁（热切完成后）**：热切完成后必须同时校验：
+   - ① `GET http://127.0.0.1:6138/api/health` 返回的 `version` 与目标版本一致；
+   - ② 终端执行 `stand version` 输出与目标版本一致。
+   任一不符即回滚或失败关闭，严禁遗留分裂状态。`ops/stand-restart.sh` 已内置 `sync_cli_install_dir` 与 `verify_dual_version_gate` 自动执行上述门禁。
 
 ## 测试
 
@@ -101,20 +111,23 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 
 两条裁定收住一棵工作树的两端，是一对：**建树统一、清树统一**。
 
-1. **建工作树只走统一入口（建树统一）。** 开发用工作树一律由主 checkout 里的
+1. **建工作树只走统一入口（建树统一）。** 开发用工作树一律由主 checkout（主目录常驻 `dev/main`，`feat/base` 仅作为隔离整合线不被检出）里的
    `python3 scripts/stand-wt.py new <wtname> [--branch <branch>] [--base feat/base]` 创建。该入口把树放在
    `<project>/.stand/worktrees/<wtname>/`，校验分支名与对 `feat/base` 的 merge-base，并建出配套的
-   `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。派发简报或批次**禁止**手写
+   `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。用途、task、owner、session 必须在建树时登记；配套清单由 `new` 写入
+   `.stand/tmp/<wtname>/MANIFEST.md`，不放在链接工作树根。可用 `node scripts/check-evidence-manifests.mjs --tmp <project>/.stand/tmp/<wtname>` 校验。派发简报或批次**禁止**手写
    `git worktree add <自选路径>`：手写的树会散落到 `/private/tmp`、`~/stand-wt` 及各种临时路径，而
    `.stand/worktrees/` 之外的树对 `stand-wt.py list`、对产物清单、对下面的回收全部不可见。
-2. **合入即清树删支。** 分支一旦并入整合线（`feat/base` 或 `main`——分支 tip 已是它的
-   祖先），默认随这次落支动作立即回收工作树与分支（经 `stand-wt.py land` 或 `stand-wt.py gc --apply`）：
+2. **合入即清树删支，合并校验隔离执行。** 分支一旦并入整合线（`feat/base` 或 `main`——分支 tip 已是它的
+   祖先），默认随这次落支动作立即回收工作树与分支（经 `stand-wt.py land` 或 `stand-wt.py gc --apply`）。`land` 必须在临时隔离 worktree 中执行 `merge --no-ff` 与校验，不 checkout 或 merge 主检出；检查通过且目标尖端未变化后才更新目标 ref：
    - 回收动作 = `git worktree remove <path>`（**不加 `--force`**）随后 `git branch -d <branch>`（**不加 `-D`**）；
    - 三个前置条件，缺一即**跳过并点名**（不许硬删）：该树 `git status --porcelain` 为空、无进程占用
      （`lsof +D <path>` 无结果）、无未完成操作（`MERGE_HEAD`、`rebase-*`、`CHERRY_PICK_HEAD`）；
-   - **仅 `pin=true` 例外**——作者明确指定的 demo/保留支（`stand-wt.py new ... --pin`，记录于 `.stand/registry/<wt>.json`）合入后保留工作树与分支；
-   - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含 `pin=true`）。
-3. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
+   - **仅获批且未到期的保留申请例外**——创建者不能自批；`pin-request` 写明理由、用途与期限并保持 pending，只有作者确认后才享保留待遇；
+   - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含保留审批状态）。
+3. **超额与保留受申请约束。** 默认最多 10 个槽；超额宽限 24 小时，必须说明理由和到期时间并留台账；未写到期的申请拒绝，`--emergency` 也须传理由与未来 ISO 到期时间。建树用途必填，并登记 task、owner、session。pin 或超额保留须申请，写清用途和期限，由作者通过询问卡批准；Nebula 只作形式审查，不代批，获批前不具保留待遇。孤儿为会话中断且超过 2 小时无人认领；有未提交改动的孤儿只读打包保留 30 天。已合入分支删除后保留归档引用 14 天，不做离线备份。land 校验为两档检查、格式和受影响测试；手机端只查看及发起确认卡。
+4. **会话中断与孤儿处理。** 用 `heartbeat` 更新归属会话活动时间；中断超过 2 小时由 `orphan` 标为候选，负责人通过 `claim` 认领。dirty 孤儿可用 `archive-dirty` 生成只读压缩包，登记 SHA-256 并保留 30 天；对账和孤儿扫描都不自动删除。此后 `gc` 规则仍为：
+5. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
 
 第 2 条的闸是 `scripts/check-worktree-cleanup.mjs`，经 `node scripts/run-checks.mjs --profile worktree`
 运行（单列的可选档：留着存量工作树的机器在这条上恒红，这种存量红不许混进 `static` 档）。它把
@@ -124,7 +137,20 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 
 ### 发布流转
 
+**硬规则（2026-12-09 作者裁定）——「发布」指完整走完 CI/CD 全链路直至官网（`mystand.space`）**：
+作者说「发布」（含发布 Beta / 正式版）默认指**完整走完 CI/CD 发布全链路直至发布到官网（`mystand.space`）**，必须依次闭环以下全部环节：
+1. **版本号更新与 tag**：更新 `VERSION` 并打/推送 `v<VERSION>` tag（Beta 按 `YYYY.MM.DD-beta.N` 规则）。
+2. **CI/CD 构建与二进制资产上传**：通过对应发布分支触发完整 CI/CD（`release/beta` → `.github/workflows/release.yml`，`release/stable` → `.github/workflows/auto-release.yml`）或经授权的标准发版构建，将 fat JAR 上传至 **GitHub Release 资产** 与 **阿里云 OSS `nebflow-releases` 镜像及版本指针**（`latest-beta-version.txt` / `latest-version.txt`），并通过 `scripts/release-oss-verify.py` 公读回读校验闸。
+3. **`stand-website` 清单更新与官网部署验证**：更新 `stand-website` 更新清单（`public/updates/manifest-beta.json` / `manifest.json`）并验证官网 `mystand.space` 部署生效、下载链接可用。
+4. **严禁半途报完**：严禁只打 tag、只建空 Release（无二进制资产）、漏传 OSS 镜像/指针，或未上线官网就汇报「发布完成」。
+
 作者批准并晋级经核验的变更至 `main` 后：检出 `main`，在 `main` 上跑完门禁与发布前全量 E2E，全绿后**以快进（fast-forward）方式推送**到 release 线（`release/beta`；`release/stable` 同法），由管线发布对应通道。**所有 release 支都只从 `main` 派生**（`release/beta`、`release/stable` 各自从 `main` 拉出）。发布线只向下游流转，永不合并或回写 `main`；发布问题从 `main` 修复，再按同一路径推进。发布流程的权威正文在 stand-dev 插件包规范面，措辞冲突以规范面为准。
+
+**三平台 CI 矩阵与发版前真实启动冒烟门禁（2026-12-09）**：
+- **PR / 主干 CI 矩阵（`.github/workflows/ci.yml`）**：`compile` 与 `smoke-test` 覆盖 `ubuntu-latest`、`windows-latest`、`macos-14`（Apple Silicon）三平台，运行 Scala 编译、平台敏感核心单测（`FileChangeTracker*`、`PathUtilSpec`、`MovePathSpec`、`Shell*`、`ProcessManagerSpec`、`WindowlessTaskActionSpec` 等）以及干净环境启动冒烟。
+- **发版前真实启动冒烟门禁（`release.yml` 与 `auto-release.yml` → `startup-smoke` job）**：`release` job（打 tag、发 GitHub Release、上传阿里云 OSS 镜像与指针）必须 `needs` 三平台 `startup-smoke` 全绿。三平台均在全新隔离临时 `STAND_HOME` / `HOME` 环境下执行 `node scripts/smoke-startup.mjs`（校验 `stand version` 无 `v` 前缀 → `stand start` 真实拉起 daemon → 轮询 `/api/health` 返回 200 OK → `stand stop` 优雅回收进程，失败自动打印 `daemon.out` / `stand.log` 尾部），任一平台失败即阻断发版。
+
+Beta `VERSION` 编号规则（`YYYY.MM.DD-beta.N`，如 `2026.12.07-beta.1`）：末尾数字 `N` 仅用于**同一自然日内**区分多次 beta 发版（同日递进 `.1 → .2 → .3`）；**跨自然日必须清零重计，从 `.1` 重新开始**（例如前一日最后为 `2026.12.06-beta.6`，次日首版为 `2026.12.07-beta.1`，绝不跨日累加为 `.7`）。
 
 USTC 保护与旧分支清理由作者按[保护清单](CONTRIBUTING.md#ustc-server-protection-checklist-author-only)执行：先归档为 `achieve/beta-20261116`、`achieve/release-20261116`，核对归档指向原分支尖端后再删除旧分支。
 
@@ -144,6 +170,29 @@ USTC 保护与旧分支清理由作者按[保护清单](CONTRIBUTING.md#ustc-ser
 
 - **Scala 3**（3.5.2，缩进语法）。格式由 scalafmt 与 scalafix 强制——`make check` 运行 `sbt scalafmtCheckAll "scalafix --check"`。编译器开 `-Xfatal-warnings`：修掉 warning，而不是压制它。
 - **前端**是原生 JS，没有 TypeScript 构建步骤。`scripts/run-checks.mjs` 是 checkout 静态检查成员的单一注册表；先运行 `npm ci` 安装锁定工具，不会隐式下载编译器或 linter。
+
+### Windows 无窗执行
+
+- Windows 上所有计划任务注册（`\NebflowGuard`、`\NebflowAutoStart`、`StandApplyRestart`、doctor/drill 任务）与 fire-and-forget 控制台助手必须走 `nebflow.shared.WindowlessTaskAction`（`wrapTaskAction` / `wrapHeadlessProcess`）。禁止不经 `WindowlessTaskAction` 直接在 `<Exec>` 中调用 `powershell.exe` / `cmd.exe` / `java.exe` / `.cmd`。
+- 必须保留 `<LogonType>InteractiveToken</LogonType>`（网关子进程与窗口聚焦需要交互式会话，严禁切到 `S4U` 或非交互式登录）。Win11（`build >= 22000`）走 `conhost.exe --headless`，更早版本回退 `-WindowStyle Hidden`。
+- 禁止用 `scala.sys.process..!!` 解码 `schtasks` 输出（OEM 936/GBK 下会抛 `MalformedInputException`），须使用 `nebflow.shared.ChildProcOutput.runAndDecode` / `decodeChildOutput`。
+- 由 `node scripts/check-windowless-win.mjs`（纳入 `npm run check:static`）强制校验，豁免名单在 `scripts/check-windowless-win.exemptions.json` 维护且只减不增。
+
+### 多平台兼容
+
+- **平台三档分级**：
+  - **Tier 1（阻断级 / 主力交付）**：**Windows 11 (x64)** 与 **macOS (arm64)**——核心功能、无窗执行、安装脚本与冒烟必须在双端真跑通过。
+  - **Tier 2（CI 门禁级）**：**Linux (Ubuntu x64)**——承担 PR 阶段跨平台静态闸、前端单测与 Scala 跨平台单测，不强制桌面 GUI、Windows 计划任务与 macOS Seatbelt 特性。
+  - **Tier 3（尽力兼容）**：其他 POSIX 发行版（Linux arm64、Intel macOS）。
+- **禁止写法清单**：
+  - 禁硬编码路径分隔符（`/` vs `\`）拼接或未归一化直接字符串比对，禁在共享代码/测试中硬编码 `/Library/Java/...`、`/Users/...` 或 `/tmp/...`。
+  - 禁假设文件系统大小写敏感（Windows/macOS 默认不敏感）。
+  - 禁硬编码 shell 或解释器别名（`sh -c`、`bash`、`cmd /c`、裸 `python3`）而未做跨平台解析。
+  - 禁行尾混用导致断言/hash 漂移（`.gitattributes` 统一源码 LF、`.ps1`/`.bat` CRLF，文本比较须归一化 `\r?\n`）。
+  - 禁未判平台裸用平台专属 API（`process.getuid()`、`import pwd`/`fcntl`/`termios`、`chmod`、无能力探测的 `os.symlink`、`PosixFileAttributeView`、`sandbox-exec`）。
+- **必须走的抽象**：统一使用 `java.nio.file.Path`、Node `path.join` / `path.posix` 归一化、Python `pathlib.Path.home()`（Windows 下不可只改 `HOME` 环境变量），以及集中 OS 判定/进程树清理封装（`CredentialFileAcl.isWindows`、`ExecutorRegistry.isWindows`、`process.platform`、`terminateTree`）。
+- **测试与合并前 DoD**：禁止用静默 `if (!isWindows) { ... }` 吞掉断言；平台条件跳过必须使用显式可计数的 `assume(cond, "[PLATFORM:posix-only] ...")` / `[PLATFORM:win-only]` / `[CAPABILITY:...]` 前缀。纯平台特性必须在对应 Tier 1 宿主真跑。
+- 由 `node scripts/check-cross-platform.mjs`（与 `check-windowless-win.mjs` 并列）强制校验；存量债务登记于 `scripts/check-cross-platform.exemptions.json`，新增违规零容忍。
 
 ### Checkout 静态质量门禁
 

@@ -1,6 +1,6 @@
 # Contributing
 
-This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Development happens on an internal USTC Git instance (`https://git.ustc.edu.cn/kaiyu/nebflow`) — external pull requests are not accepted. The GitHub repository (`github.com/MashiroKai/Nebflow`) stays frozen read-only as the historical archive; it no longer receives pushes, issues, or pull requests.
+This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/stand`, remote `origin`) serves as the active CI and release repository.
 
 ## Prerequisites
 
@@ -43,8 +43,21 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
 
 The `Makefile` wraps the common invocations: `make compile`, `make run`, `make assembly`, `make install` (JAR to `~/.local/bin`), and `make check` (compile + format/lint checks, see [Code style](#code-style)).
 
-## Delegate progress notifications
+### Local hot-restart anti-rollback discipline
 
+To prevent split-brain version drift between a running `:6138` instance (e.g., launched from `target/scala-3.5.2/`) and the `stand` CLI on `PATH` (which can cause `stand version` or `stand restart` to resolve an older jar):
+
+1. **Dual-Sync (before cutting `:6138`)**: Whenever hot-restarting or swapping the local `:6138` instance, sync the target assembly jar into the CLI install directory matched by `PATH` (`%LOCALAPPDATA%\stand\` on Windows; the `stand` install dir such as `~/.stand/bin` on macOS/Linux), update `current-version` (when pointer layout is used or maintained), and back up any existing same-name jar before replacing it (keeping older version jars intact as rollback points).
+2. **Dual-Verify Gate (after cutting `:6138`)**: After the new instance is up, verify BOTH:
+   - `GET http://127.0.0.1:6138/api/health` returns `"version"` matching the target version, AND
+   - terminal `stand version` outputs the same target version.
+   If either check fails, roll back or fail closed rather than leaving a split state. `ops/stand-restart.sh` automates both steps (`sync_cli_install_dir` and `verify_dual_version_gate`).
+
+## Bot feature hidden by default
+
+Resident Bot and temp-session entries ship sealed in every build (including release installers); enable them locally with `"features": { "bot": true }` in `<home>/nebflow.json` and reload — the switch is `src/main/resources/web/js/featureFlags.js` → `botEnabled()`.
+
+## Delegate progress notifications
 The top-level `stand.json` setting `"delegateProgressNotifications": true` opts into
 held delegate progress messages. It defaults to false when absent. Terminal delegate
 notifications are unaffected. Set the key to false or remove it to suppress progress.
@@ -204,7 +217,7 @@ reclaim in one step**.
 
 1. **Create only through the unified entry (建树统一).** A development worktree is created by
    `python3 scripts/stand-wt.py new <wtname> [--branch <branch>] [--base feat/base]` run in the
-   primary checkout. That entry is what puts the tree at `<project>/.stand/worktrees/<wtname>/`,
+   primary checkout (which stays on `dev/main` so `feat/base` remains an isolated, un-checked-out integration line). That entry is what puts the tree at `<project>/.stand/worktrees/<wtname>/`,
    validates the branch name and the merge-base against `feat/base`, and creates the matching
    `.stand/tmp/<wtname>/{delivery,evidence}/` artifact roots. A dispatch brief or a batch must
    **never** hand-write `git worktree add <self-chosen path>`: hand-rolled trees scatter over
@@ -244,7 +257,7 @@ judge.
 
 Author ruling, verbatim: 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
 
-1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `develop`,
+1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `dev/main`, `develop`,
    `release/*` — sit outside the cap. Every other local branch that has a linked worktree is an
    「在用」 worktree branch.
 2. **Cap: at most 10 in-use worktree branches.** When the count exceeds 10, each excess branch must
@@ -283,11 +296,25 @@ release-line concern, never an integration-line admission requirement.
 
 The authoritative text of the release procedure lives on the **spec surface of the Stand Dev package**. A dedicated release spec is being added there and wired to a gate. The frontend design gates of `check:static` resolve their own text from the in-repo `design-language/` set through `scripts/lib/design-spec-source.mjs` (in-repo since 2026-11-21; they are never `SKIP`ped). **Where wording conflicts, that spec surface wins**: this section is only an operation summary and holds no definition authority.
 
-Operation summary (author, 2026-11-19) — after the integration line is approved and promoted to `main` (rule 2 above), the author alone controls the release:
+Operation summary (author, 2026-11-19; end-to-end scope ruling 2026-12-09) — after the integration line is approved and promoted to `main` (rule 2 above), the author alone controls the release:
 
+**Hard rule — "Release" means end-to-end CI/CD to `mystand.space`**:
+Whenever the author says **"release"** (including Beta or stable releases), it defaults to **completing the full CI/CD release pipeline all the way to the official website (`mystand.space`)**:
+1. **Version bump & tag**: Update `VERSION` and create/push tag `v<VERSION>` (for Beta, `YYYY.MM.DD-beta.N`).
+2. **CI/CD build & binary asset upload**: Run the release pipeline (`release/beta` → `.github/workflows/release.yml`, `release/stable` → `.github/workflows/auto-release.yml`) or authorized release build, upload the fat JAR to **both** GitHub Release assets and the Aliyun OSS `nebflow-releases` mirror along with the channel pointer (`latest-beta-version.txt` / `latest-version.txt`), and pass the public-GET read-back gate (`scripts/release-oss-verify.py`).
+3. **`stand-website` manifest & deployment verification**: Update the `stand-website` update manifest (`public/updates/manifest-beta.json` / `manifest.json`) and verify the official website (`mystand.space`) deployment serves the new version and valid download URLs.
+4. **Prohibition**: Never report a release as complete after only pushing a tag, creating an empty GitHub Release (without binary assets), skipping OSS mirror/pointer upload, or before `mystand.space` is updated and verified.
+
+Standard branch-promotion steps:
 1. Check out `main`, so the release candidate is the promoted `main` content.
 2. Run the full release gate set **on `main`** — the blocking static profile plus the pre-release full E2E gate.
 3. Only when everything is green, **push (fast-forward)** to the derived release line (`release/beta`; `release/stable` the same way) to trigger its release legs.
+
+**3-platform CI matrix & pre-release startup smoke gate (2026-12-09)**:
+- **PR / main CI matrix (`.github/workflows/ci.yml`)**: `compile` and `smoke-test` run across `ubuntu-latest`, `windows-latest`, and `macos-14` (Apple Silicon), executing Scala compilation, platform-sensitive core unit tests (`FileChangeTracker*`, `PathUtilSpec`, `MovePathSpec`, `Shell*`, `ProcessManagerSpec`, `WindowlessTaskActionSpec`, etc.), and fresh-environment startup smoke.
+- **Pre-release real startup smoke gate (`release.yml` & `auto-release.yml` → `startup-smoke` job)**: before `release` can create a tag, publish a GitHub Release, or upload to Aliyun OSS, all three platforms (`ubuntu-latest`, `windows-latest`, `macos-14`) must pass `node scripts/smoke-startup.mjs` in a fresh isolated temp `STAND_HOME`/`HOME` (`stand version` without `v` prefix → `stand start` real daemon spawn → `/api/health` 200 OK → `stand stop` process cleanup, dumping `daemon.out`/`stand.log` tails on failure). Any single platform failure blocks the release.
+
+Beta `VERSION` numbering (`YYYY.MM.DD-beta.N`, e.g. `2026.12.07-beta.1`): the trailing `N` is used **only to distinguish multiple beta releases on the same calendar day** (`.1 → .2 → .3`); **across calendar days it resets to `.1`** (e.g. `2026.12.06-beta.6` is followed the next day by `2026.12.07-beta.1`, never `.7`).
 
 Release lines are downstream only: never merge or write them back to `main`. `release/stable` is cut from the same promoted `main` and released the same way once the beta is verified. Ordinary fixes start from and return to the integration line before promotion; approved release hotfixes follow the `main` procedure above.
 
@@ -317,7 +344,7 @@ For changes to `src/main/resources/web/`, provide `before.png` and `after.png` o
 
 Check the exact commits with `python3 scripts/check-delivery.py --base <base-commit> --head <head-commit>` (head defaults to `HEAD`). It inspects committed Git trees and the diff, not uncommitted files; it requires a single changed delivery directory and each required file to change within the range. The check validates PNG signatures and document markers only, not image decoding, visual equivalence, diagram correctness, or completeness. It fails closed for bad revisions and missing artifacts. Both CI surfaces run it for pull/merge requests against the declared diff base. Check each branch's complete review range locally as well; a later change must update its own delivery. The template records the paths and the human completeness attestation.
 
-When stopping a branch and reporting its SHA, also report its `delivery/<batch-name>/` path and attest which required artifacts are complete, or explicitly say none is applicable with the reviewed classification and explain any missing artifacts. This is a handoff, not authorization to merge. The author alone verifies and lands the branch.
+When stopping a branch and reporting its SHA, also report its `delivery/<batch-name>/` path and attest which required artifacts are complete, or explicitly say none is applicable with the reviewed classification and explain any missing artifacts. Once a branch passes full green verification, merge it promptly into the local `feat/base` baseline by default so subsequent work builds on the latest baseline; `git push`, `publish`, `tag`, promoting `feat/base` to `main`/release lines, and restarting production services still require explicit author approval.
 
 ## Pull requests
 
@@ -339,6 +366,22 @@ Canvas control changes: add `canvas-button` to each new canvas button and regist
 - Never decode `schtasks` output via `scala.sys.process..!!` (throws `MalformedInputException` under OEM 936/GBK); use `nebflow.shared.ChildProcOutput.runAndDecode` / `decodeChildOutput`.
 - Enforced by `node scripts/check-windowless-win.mjs` inside `npm run check:static` (exemptions in `scripts/check-windowless-win.exemptions.json` must carry a retirement condition and ratchet down only).
 
+### Cross-platform compatibility
+
+- **Platform tiers**:
+  - **Tier 1 (blocking delivery)**: **Windows 11 (x64)** and **macOS (arm64)** — core features, windowless execution, installer scripts, and smoke tests must pass on both.
+  - **Tier 2 (CI gate)**: **Linux (Ubuntu x64)** — runs cross-platform static gates, frontend unit tests, and cross-platform Scala unit tests on every PR; desktop GUI, Windows Task Scheduler, and macOS Seatbelt features are not required here.
+  - **Tier 3 (best effort)**: other POSIX distributions (Linux arm64, Intel macOS).
+- **Forbidden patterns**:
+  - Hardcoded path separators (`/` vs `\`), raw `/` vs `\` string comparisons without normalization, or hardcoded `/Library/Java/...`, `/Users/...`, or `/tmp/...` paths in shared code/tests.
+  - Case-sensitivity assumptions (Windows and macOS default filesystems are case-insensitive; never distinguish files by case alone).
+  - Hardcoded shells or interpreter aliases (`sh -c`, `bash`, `cmd /c`, bare `python3`) without cross-platform resolution.
+  - Uncontrolled line endings (`.gitattributes` enforces LF for source and CRLF for `.ps1`/`.bat`; scripts comparing text/hashes must normalize `\r?\n`).
+  - Bare platform-specific APIs without OS guards (`process.getuid()`, `import pwd`/`fcntl`/`termios`, `chmod`, `os.symlink` without capability check, `PosixFileAttributeView`, `sandbox-exec`).
+- **Required abstractions**: use `java.nio.file.Path`, Node `path.join` / `path.posix` normalization, Python `pathlib.Path.home()` (never rely solely on `HOME` on Windows), and centralized OS helpers (`CredentialFileAcl.isWindows`, `ExecutorRegistry.isWindows`, `process.platform`, `terminateTree`).
+- **Tests & DoD**: never silently swallow assertions via `if (!isWindows) { ... }`. Platform-specific skips MUST use explicit, countable `assume(cond, "[PLATFORM:posix-only] ...")` / `[PLATFORM:win-only]` / `[CAPABILITY:...]` markers. Pure OS features (NTFS ACL / Task Scheduler / Seatbelt / `launchd`) must actually run on their corresponding Tier 1 host before release.
+- Enforced by `node scripts/check-cross-platform.mjs` (parallel to `check-windowless-win.mjs`; existing debt is tracked in `scripts/check-cross-platform.exemptions.json`, new violations fail closed).
+
 ### Checkout-only quality gates
 
 ```bash
@@ -359,6 +402,8 @@ make check-static                         # same as npm run check:static
 The static profile reuses the existing frontend/CI source checks plus tooling lint, script tests, and SDD validation. It reports each named command's elapsed time and exit status, with bounded execution and heartbeat output; spawn failures, signals, and timeouts fail the profile. `--list`/`--dry-run` prints commands without running them. The optional `sdd-changed` profile requires `--base` and rejects invalid Git refs; the default static profile always validates full SDD artifacts without a base. Structural trace validation does not execute referenced tests or establish semantic correctness.
 
 `check-js-types.mjs` uses locked local TypeScript and compares recognized source diagnostics against `tests/type-baseline.json`. Configuration errors, unknown output (including unexplained indented output), empty failed output, process errors, signals, and timeouts fail closed. `--update` writes a baseline only after valid compiler output; use it only to reduce reviewed type debt, never to hide a regression. Static import cycles fail the cycle gate; dynamic `import()` is the existing escape hatch where appropriate.
+
+**System prefix `## System CLI` parity**: Any change to the agent-facing `stand` CLI surface MUST synchronously update `## System CLI` in `src/main/resources/seed/prompt-prefix.md`. `prompt-prefix.md` MUST NOT contain `tools/` relative paths (such as `tools/stand-*`); only real global `stand <command>` entries registered in `CommandRegistry` are allowed (enforced by `SystemPrefixCliSpec`).
 
 ### Visual regression baseline
 

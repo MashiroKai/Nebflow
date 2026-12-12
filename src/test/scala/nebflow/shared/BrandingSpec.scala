@@ -48,7 +48,7 @@ class BrandingSpec extends FunSuite:
     assertEquals(Branding.installUrl, "https://mystand.space/install.sh")
     assertEquals(Branding.serverUrl, "https://link.mystand.space")
     assertEquals(Branding.githubOrg, "MashiroKai")
-    assertEquals(Branding.githubRepo, "Nebflow")
+    assertEquals(Branding.githubRepo, "stand")
     assertEquals(Branding.homeDirName, ".stand") // 数据根指向切换批 2026-10：默认数据根 → ~/.stand
     assertEquals(Branding.envPrefix, "STAND")
     assertEquals(Branding.cosBucket, "nebflow-releases")
