@@ -13,6 +13,7 @@ import { registerProvider, rankCandidates } from './tokenComplete.js';
 import { EVENTS } from './events.js';
 import { botEnabled } from './featureFlags.js';
 import { t } from './i18n.js';
+import { mentionKindLabel } from './mentionKindLabels.js';
 
 let botsListGen = 0;
 /** @type {Array<() => void> | null} */
@@ -356,7 +357,7 @@ async function loadMentionCandidates() {
     return {
       kind: 'bot',
       name: b.name,
-      badges: [t('mention.kindBot') || 'Bot'],
+      badges: [{ text: mentionKindLabel('bot'), kind: 'bot' }],
       subtitle,
       detail: [intro, ...projects].filter(Boolean).join(' '),
       createdAt: Number.isFinite(b.updatedAt) ? Number(b.updatedAt) : (Number.isFinite(b.createdAt) ? Number(b.createdAt) : 0),
@@ -379,7 +380,7 @@ async function loadMentionCandidates() {
       return {
         kind: 'friend',
         name,
-        badges: [t('mention.kindFriend') || '好友'],
+        badges: [{ text: mentionKindLabel('friend'), kind: 'friend' }],
         subtitle: subParts.join(' · '),
         detail: [remark, displayName, username, email].filter(Boolean).join(' '),
         createdAt: Number.isFinite(f.updatedAt) ? Number(f.updatedAt) : 0,
@@ -395,13 +396,15 @@ async function loadMentionCandidates() {
       const groupId = typeof (g.conversationId || g.groupId) === 'string' ? (g.conversationId || g.groupId).trim() : '';
       const name = title || groupId;
       const count = Number(g.memberCount);
+      // 成员数是文案不是标识：`mention.groupMembers` 词条两语言表都已登记，
+      // 原先的 `|| ${count} 人` 兜底是死代码（缺键时 t() 返回键名，真值 ⇒ 永不触发）。
       const subtitle = Number.isFinite(count) && count > 0
-        ? (t('mention.groupMembers', { count }) || `${count} 人`)
+        ? t('mention.groupMembers', { count })
         : groupId;
       return {
         kind: 'group',
         name,
-        badges: [t('mention.kindGroup') || '群聊'],
+        badges: [{ text: mentionKindLabel('group'), kind: 'group' }],
         subtitle,
         detail: [title, groupId].filter(Boolean).join(' '),
         createdAt: Number.isFinite(g.updatedAt) ? Number(g.updatedAt) : 0,
@@ -419,7 +422,7 @@ async function loadMentionCandidates() {
     return {
       kind: 'device',
       name: d.name,
-      badges: [t('mention.kindDevice') || '设备'],
+      badges: [{ text: mentionKindLabel('device'), kind: 'device' }],
       subtitle,
       detail: [d.name, d.id, d.platform, d.userDescription].filter(Boolean).join(' '),
       createdAt: d.isSelf ? 2 : (d.online ? 1 : 0),

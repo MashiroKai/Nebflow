@@ -30,7 +30,8 @@ import { pinyinScore, hasHan } from './pinyin.js';
  * @typedef {object} CompleteItem
  * @property {string} name       候选名（= 插入文本的正文）
  * @property {string} [subtitle] 行内次级说明（项目 = 工作区路径·设备；Bot = 简介）
- * @property {Array<string | {text: string, kind?: string}>} [badges] 行内徽标列表（如项目负责 Bot / 只读）
+ * @property {Array<string | {text?: string, kind?: string, render?: () => Element | null}>} [badges] 行内徽标列表
+ *   （纯文本徽标 = 项目只读等；`render()` 徽标 = 携带自有 DOM 的身份胶囊，如项目归属 Bot）
  * @property {string} [kind]     候选分类（用于行内徽标样式区分）
  * @property {boolean} [readOnly] 是否为未划分给当前 Bot 的只读项目
  * @property {() => HTMLElement} [renderAvatar] 行内头像渲染器（Bot 补全用）
@@ -278,6 +279,19 @@ function buildItem(item, index) {
     badgesEl.className = 'mention-badges';
     for (const b of item.badges) {
       if (!b) continue;
+      // `render()` 徽标：候选自带身份胶囊 DOM（项目归属 Bot 统一走 botIdentityPill.js），
+      // 引擎只负责挂载、不套 .mention-badge 外壳（胶囊自带边距/圆角/头像，套两层框会双框）。
+      // 作者令 2026-12-12：Bot 归属图标全站一套 —— 引擎不为 Bot 另画一套。
+      if (typeof b === 'object' && typeof b.render === 'function') {
+        let node = null;
+        try { node = b.render(); } catch (_) { node = null; }
+        if (node instanceof Element) {
+          if (b.kind) node.setAttribute('data-mention-kind', String(b.kind));
+          badgesEl.appendChild(node);
+          continue;
+        }
+        // 渲染器失败 ⇒ 退回下面的纯文本腿（有 text 才画），绝不吞掉整行。
+      }
       const text = typeof b === 'object' ? b.text : b;
       if (!text) continue;
       const badge = document.createElement('span');

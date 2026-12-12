@@ -9,6 +9,31 @@ import { authHeaders } from './flowHelpers.js';
 import { t } from './i18n.js';
 import { createUiCloseButton } from './uiKit.js';
 import { createBotIdentityPill } from './components/botIdentityPill.js';
+import { getDeviceRosterSnapshot } from './deviceRoster.js';
+
+// 设备 token 形状（36 位 GUID / 无连字符 32 位 hex）：用户视角不需要看到它，
+// 只有解析不出设备名时才允许省略整段（作者令 2026-12-12「关联项目的时候用户的
+// 视角不需要看到 token 地址」）。设备名真源 = deviceRoster 的单一读取点。
+const DEVICE_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{32}$/i;
+
+/**
+ * 项目卡「设备」段的用户可读文案。
+ * 顺序：花名册按 id 命中名 → 本机项目恒「本机」→ 非 token 形状的存储值原样 → 空（省略该段）。
+ * @param {any} project
+ * @returns {string}
+ */
+function resolveProjectDeviceLabel(project) {
+  const raw = typeof project?.device === 'string' ? project.device.trim() : '';
+  if (!raw) return project?.local ? '本机' : '';
+  const snap = getDeviceRosterSnapshot();
+  const all = snap ? [snap.self, ...(Array.isArray(snap.peers) ? snap.peers : [])] : [];
+  const hit = all.find((d) => d && d.id === raw);
+  // 花名册缺名时 deviceRoster 会拿 id 当 name（deviceRoster.js:44/56）——那不是设备名，
+  // 不能把它当解析结果，继续往下走。
+  if (hit && hit.name && hit.name !== raw) return hit.name;
+  if (project?.local) return '本机';
+  return DEVICE_TOKEN_RE.test(raw) ? '' : raw;
+}
 
 function positionCard(card, trigger) {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -250,9 +275,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     const name = typeof project.name === 'string' && project.name.trim() ? project.name.trim() : (title || '项目');
     const desc = typeof project.description === 'string' ? project.description.trim() : '';
     const workspace = typeof project.workspace === 'string' ? project.workspace.trim() : '';
-    const device = typeof project.device === 'string' && project.device.trim()
-      ? project.device.trim()
-      : (project.local ? '本机' : '—');
+    const device = resolveProjectDeviceLabel(project);
     const assignedBots = Array.isArray(project.bots) && project.bots.length
       ? project.bots.map((b) => ({ id: b && b.id ? String(b.id) : '', name: b && b.name ? String(b.name) : '' })).filter((b) => b.id || b.name)
       : (Array.isArray(project.botIds) && project.botIds.length
@@ -270,7 +293,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       summary.textContent = '暂无项目描述';
       summary.classList.add('document-term-empty');
     }
-    const metaBits = [`设备：${device}`, `状态：${statusText}`];
+    const metaBits = [...(device ? [`设备：${device}`] : []), `状态：${statusText}`];
     metadata.textContent = metaBits.join('　');
     if (assignedBots.length > 0) {
       const label = document.createElement('span');

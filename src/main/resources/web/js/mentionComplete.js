@@ -26,7 +26,8 @@ import { registerProvider, rankCandidates } from './tokenComplete.js';
 import { t } from './i18n.js';
 import state, { uiBridge } from './state.js';
 import { showDocumentTermCard, closeDocumentTermCard } from './documentTermCard.js';
-import { resolveBotDisplayName } from './components/botIdentityPill.js';
+import { resolveBotDisplayName, createBotIdentityPill } from './components/botIdentityPill.js';
+import { mentionKindLabel } from './mentionKindLabels.js';
 
 // ── 项目清单缓存（惰性，≤60s TTL，单飞请求）──────────────────────────────
 const MENTION_CACHE_TTL_MS = 60_000;
@@ -160,23 +161,35 @@ function partitionProjectsForActiveSession(projects) {
   return valid.map((p) => ({ project: p, readOnly: !isAssigned(p) }));
 }
 
-function resolveProjectBotNames(project) {
-  if (Array.isArray(project?.bots) && project.bots.length > 0) {
-    return project.bots
-      .map((b) => resolveBotDisplayName(b?.id, b?.name || ''))
-      .filter(Boolean);
+function resolveProjectBotRefs(project) {
+  /** @type {Array<{id: string, name: string}>} */
+  const out = [];
+  const seen = new Set();
+  /** @param {any} id @param {any} name */
+  const push = (id, name) => {
+    const bid = String(id == null ? '' : id).trim();
+    const fallback = String(name == null ? '' : name).trim();
+    if (!bid && !fallback) return;
+    const dedupe = bid || fallback.toLowerCase();
+    if (seen.has(dedupe)) return;
+    seen.add(dedupe);
+    out.push({ id: bid, name: fallback });
+  };
+  // ① 现行行形（GET /api/projects 的 `bots[{id,name}]`）—— id 是实时解析键，名字只是冷启动兜底。
+  if (Array.isArray(project?.bots)) {
+    for (const b of project.bots) push(b?.id, b?.name);
   }
-  const botIds = Array.isArray(project?.botIds) ? project.botIds.filter(Boolean) : [];
-  if (botIds.length > 0) {
+  // ② 老缓存行形：botIds + 同下标 botNames 快照。
+  if (out.length === 0) {
+    const botIds = Array.isArray(project?.botIds) ? project.botIds.filter(Boolean) : [];
     const fbNames = Array.isArray(project?.botNames) ? project.botNames : [];
-    return botIds
-      .map((id, idx) => resolveBotDisplayName(id, typeof fbNames[idx] === 'string' ? fbNames[idx] : ''))
-      .filter(Boolean);
+    botIds.forEach((id, idx) => push(id, typeof fbNames[idx] === 'string' ? fbNames[idx] : ''));
   }
-  if (Array.isArray(project?.botNames) && project.botNames.length > 0) {
-    return project.botNames.filter((n) => typeof n === 'string' && n.trim());
+  // ③ 只有名字的快照行形（无 id ⇒ 胶囊按名字显示，仍走同一个统一组件）。
+  if (out.length === 0 && Array.isArray(project?.botNames)) {
+    for (const n of project.botNames) push('', n);
   }
-  return [];
+  return out;
 }
 
 // ── provider 注册（`#` 项目）────────────────────────────────────────────
@@ -191,22 +204,38 @@ registerProvider({
   /**
    * 候选源：共享清单 → 按会话身份分区（常驻 Bot 优先展示已分配项目，未分配项目标「只读」排在后面；
    * 临时会话/主会话见全部已挂载项目且不标只读）。
+   *
+   * 用户视角纪律（作者令 2026-12-12，逐字「关联项目的时候用户的视角不需要看到token地址」）：
+   * 行内**只留**项目名 / 项目简介 / 归属 Bot（统一胶囊）/ 只读徽标；`workspace` 文件路径与
+   * `device` 设备 token（本机项目上是 36 位 GUID，如 `5c5118fd-503e-…`）**不进可见文本**，
+   * 只留在排序用的 `detail` 里（不可见）。设备与路径属于详情面（点开项目简介卡才看）。
    */
   load: () => getProjectsCached().then((projects) => partitionProjectsForActiveSession(projects)
     .map(({ project: p, readOnly }) => {
       const workspace = typeof p.workspace === 'string' ? p.workspace : '';
       const device = typeof p.device === 'string' ? p.device : '';
-      const botNames = resolveProjectBotNames(p);
-      const subtitle = [workspace, device].filter(Boolean).join(' · ');
-      const badges = readOnly
-        ? [{ text: t('mention.readOnly'), kind: 'readonly' }, ...botNames]
-        : botNames;
+      const description = typeof p.description === 'string' ? p.description.trim() : '';
+      const botRefs = resolveProjectBotRefs(p);
+      const botLabels = botRefs.map((b) => resolveBotDisplayName(b.id, b.name)).filter(Boolean);
+      // 归属 Bot = 统一「头像 + 名字」胶囊（与 `@` 补全同一渲染真源 botIdentityPill.js，
+      // 作者令：「都使用统一的我们@消息的bot头像的设计」）。只读徽标仍走纯文本徽标。
+      const badges = (readOnly ? [{ text: mentionKindLabel('readonly'), kind: 'readonly' }] : [])
+        .concat(botRefs.map((b) => ({
+          kind: 'bot',
+          text: resolveBotDisplayName(b.id, b.name),
+          render: () => createBotIdentityPill({
+            botId: b.id,
+            fallbackName: b.name,
+            size: 16,
+            variant: 'inline',
+          }),
+        })));
       return {
         name: p.name,
-        subtitle,
+        subtitle: description,
         badges,
         readOnly,
-        detail: [workspace, device, ...botNames].filter(Boolean).join(' '),
+        detail: [workspace, device, ...botLabels, description].filter(Boolean).join(' '),
         createdAt: Number.isFinite(p.createdAt) ? Number(p.createdAt) : 0,
       };
     })),
