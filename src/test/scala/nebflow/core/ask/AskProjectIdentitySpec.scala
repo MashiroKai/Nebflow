@@ -26,6 +26,7 @@ final class AskProjectIdentitySpec extends CatsEffectSuite:
     BotRecord(id = id, name = name, intro = intro, createdAt = 0L, updatedAt = 0L)
 
   private val oneBot = AskSessions.ProjectBotResolution(Some("stand"), List(bot("bot-alpha", "Alpha", "代码实施")))
+
   private val twoBots = AskSessions.ProjectBotResolution(
     Some("stand"),
     List(bot("bot-alpha", "Alpha", "代码实施"), bot("bot-beta", "Beta", "部署"))

@@ -46,6 +46,7 @@ final class AskHandoffChainSpec extends CatsEffectSuite:
       .fold(err => throw new RuntimeException(s"bot create failed ($name): $err"), identity)
 
   private val taskTitle = "把 notes.md 与 other.md 合并成 README 并跑构建"
+
   private val taskDetail =
     "· 做什么：把 notes.md 与 other.md 合并成一份 README，并跑一次构建\n" +
       "· 涉及路径：documents/notes.md, documents/other.md\n" +

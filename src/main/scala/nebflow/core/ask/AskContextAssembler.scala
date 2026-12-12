@@ -256,7 +256,9 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
     // 任一段都不可省（块纪律防等级泄露，身份段供交办候选）。
     val identityBlock = identitySection(identity)
     val identityPart = if identityBlock.isEmpty then "" else identityBlock + "\n\n"
-    persona + "\n\n" + nebflow.shared.Defaults.OutputBlockRule + "\n\n" + identityPart + contextBlock + pdfAddendumFor(fileName)
+    persona + "\n\n" + nebflow.shared.Defaults.OutputBlockRule + "\n\n" + identityPart + contextBlock + pdfAddendumFor(
+      fileName
+    )
   end promptFor
 
   /**
