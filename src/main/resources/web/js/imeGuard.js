@@ -69,6 +69,17 @@ export function bindImeGuard(el) {
     // Whichever of the two runs first clears the flag.
     queueMicrotask(() => { delete el.dataset.imeComposing; });
   });
+  // stuck-flag fix（2026-12-11 作者报障「用完 @ / # 之后打不了字」）：
+  // **失焦即结束组字**——组字被夺焦打断时浏览器不保证补发 compositionend
+  // （@ / # 补全的鼠标拾取腿正是 blur→focus：`tokenComplete.pickToken` 先杀
+  // IME 会话再置换 preedit），标志于是永久停在 '1'。此后 `isImeComposing`
+  // 对每一个物理按键都返回 true ⇒ `bindComposerKeys` 前置短路吃掉 Esc/↑↓
+  // 与 Enter（纯回车再也发不出去）、`pickToken` 又把每次拾取都当组字腿走
+  // blur→focus（手机上等于把软键盘按掉），作者看到的就是「打不了字」。
+  // 拿到 blur 的输入框已经不可能再收到该组字的任何键事件，所以此处同步清除
+  // 不会重现 ⑤-C 要防的「同一次按键尾随 keydown 被误判为非组字」——那条只
+  // 存在于 compositionend 的同任务内。仍只由本文件写 dataset.imeComposing。
+  el.addEventListener('blur', () => { delete el.dataset.imeComposing; });
 }
 
 /**
