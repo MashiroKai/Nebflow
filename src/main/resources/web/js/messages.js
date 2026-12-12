@@ -2203,6 +2203,8 @@ export function closeChat(opts) {
   // msgmenu 一期：两态随窗归零（「关窗重开选中归零」= 验收判据；引用态同理
   // —— 关窗即弃，禁跨窗残留）。注意：exitSelection 在 modalEls 被清前调用。
   exitSelection();
+  // 多选句柄随窗作废（动作条节点随 `modal` 一起移除；这里同时解除引用）。
+  msgSelect = null;
   clearQuote();
   // voicefix 批 腿 B：关窗路径（ESC/覆层/×）一律经本函数 ⇒ 在飞的语音听写
   // 必须同拍收敛（引擎是全局单例，不关会往已销毁的输入框里继续写字）。
@@ -3109,13 +3111,6 @@ function renderChatModal(conv) {
   // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
   // ① 引用态条（**D2：挂输入条下方**）—— 组件本体仍是既有输入框引用块渲染器
   //    （`renderRefBlock(mode:'input', closeStyle:'disc')` ⇒ ❌ = 主窗口同类件，修正①）；
-  // ② 多选工具条（**D5：等分动作**；已选 N 条已迁到窗头）—— 转发键开**转发窗口**（D7），
-  //    逐条转发走既有目标选择器，合并转发 = 二期（disabled + 标注）。
-  // 🔴 引用态条的 DOM 序必须**晚于** `.fm-input-bar`（D2 的落位 = 输入框下方）：
-  //    旧形态挂在输入条**上方**（DOM 序 header→flow→strip→input-bar）。
-  // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
-  // ① 引用态条（**D2：挂输入条下方**）—— 组件本体仍是既有输入框引用块渲染器
-  //    （`renderRefBlock(mode:'input', closeStyle:'disc')` ⇒ ❌ = 主窗口同类件，修正①）；
   // ② 多选工具条（**D5：等分动作 / 计数落窗头**）—— 本批起工具条与勾选圆由
   //    共享骨架 `messageSelect.js` 承载（forward-generalize 批 1 · 裁定 3），本窗口
   //    只提供「勾选行 → 转发源」的映射与挂载点。动作 = **转发**（C-2 选择器，
@@ -3123,18 +3118,6 @@ function renderChatModal(conv) {
   //    上移到 C-2 确认卡（批 2 的切换位就在那里，见 `forwardPickerCore.planForward`）。
   // 🔴 引用态条的 DOM 序必须**晚于** `.fm-input-bar`（D2 的落位 = 输入框下方）：
   //    旧形态挂在输入条**上方**（DOM 序 header→flow→strip→input-bar）。
-  msgSelect = createMessageSelect({
-    getFlow: () => (modalEls ? modalEls.flow : null),
-    rowSelector: '.fm-msg',
-    barHost: modal,
-    countHost: selectCount,
-    getSource: (row) => {
-      const id = String(row.dataset.messageId || '');
-      const m = chatMsgs.find((x) => String(x.id) === id);
-      return m ? forwardSourceOfBubble(row, conv, m) : null;
-    },
-    onForward: (sources) => { void openForwardPicker({ sources }); },
-  });
   // 「点外退出」：窗内空白处（不在气泡 / 工具条上的）点击 ⇒ 退多选。
   // 覆盖层点击仍是既有「关窗」语义（`overlay.addEventListener` 的 `e.target === overlay` 分支）。
   modal.addEventListener('click', (e) => {
@@ -3188,6 +3171,25 @@ function renderChatModal(conv) {
   // 净空随输入条真实高同步，零常量。解绑随窗走（closeChat 的 disposeComposer 腿）。
   const stopComposerFootprint = watchComposerFootprint(bar);
 
+  // 多选骨架装配（**必须晚于 composer**）：动作条落位 = 输入条**上方**（DOM 序
+  // header→flow→select-bar→input-bar）。旧实现在 composer 之前 `appendChild` 到 `modal`，
+  // 位置天然正确；共享件是**惰性建条**（`enter()` 时才建）⇒ 若仍在 composer 之前创建、
+  // 用 `append` 落位，条会落到窗口**最末**（手机层被底 dock 盖住，实测点击被 dock 拦截）。
+  // 故此处显式给锚点 `barAnchor: bar`，落位与旧形态逐值一致。
+  msgSelect = createMessageSelect({
+    getFlow: () => (modalEls ? modalEls.flow : null),
+    rowSelector: '.fm-msg',
+    barHost: modal,
+    barAnchor: bar,
+    countHost: selectCount,
+    getSource: (row) => {
+      const id = String(row.dataset.messageId || '');
+      const m = chatMsgs.find((x) => String(x.id) === id);
+      return m ? forwardSourceOfBubble(row, conv, m) : null;
+    },
+    onForward: (sources) => { void openForwardPicker({ sources }); },
+  });
+
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，
   // 与「引用条在输入框下方」的参考图实测层序一致）。
   const quoteStrip = el('div', 'fm-quote-strip');
@@ -3227,8 +3229,10 @@ function renderChatModal(conv) {
   fmUserScrolled = false;
   fmPruneAt = 0;
   // msgmenu 一期：两个新态同拍归零（关窗重开 ⇒ 选中归零、无跨窗引用态）。
-  // 多选句柄随窗作废：下一个窗口在装配期重建自己的共享骨架实例。
-  msgSelect = null;
+  // 🔴 多选句柄**不在此处置空**：它在上面的装配期刚由 `createMessageSelect` 建好，
+  //    本段是装配后的复位区 ⇒ 置空会把刚建好的实例连同动作条一起丢掉（本批实测
+  //    红：`nf-select-bar` 永不出现）。句柄作废点在 `closeChat()`（先 `exitSelection()`
+  //    再置 null），与「关窗重开选中归零」是同一条收口。
   pendingQuoteRef = null;
   // U-b：旧窗口的乐观项登记随之作废（其节点已脱离文档）——登记表与 chatMsgs
   // 同拍，绝不跨窗残留。

@@ -158,8 +158,13 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
     if (Date.now() < suppressClickUntil) e.preventDefault();
   };
 
+  // 吞合成 click 的窗口**只覆盖计时腿真正触发的那一次手势**，且不吞**控件上的**点击：
+  // 长按刚收菜单、用户随即去点勾选圆/按钮时，那一击是新动作，不是长按的尾巴。
+  // （本批实测红：捕获相吞掉 500ms 内的下一击，把「勾选第一条」整下丢掉。）
   const onClickCapture = (e) => {
     if (Date.now() >= suppressClickUntil) return;
+    const t0 = e.target instanceof Element ? e.target : null;
+    if (t0 && t0.closest('button, a, input, textarea, select, [role="checkbox"], [role="button"]')) return;
     e.stopPropagation();
     suppressClickUntil = 0;
   };
@@ -175,7 +180,9 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
     const opened = onOpen(e.clientX, e.clientY, e.target);
     if (opened === false) return;
     e.stopPropagation();
-    suppressClickUntil = Date.now() + CLICK_SUPPRESS_MS;
+    // 🔴 这里**不设** click 抑制窗：原生右键/长按已经由 preventDefault 收口，不会
+    //    再产出一个需要吞的 click；而设窗会误吞「菜单刚关、用户立刻点下一处」的那一击。
+    //    抑制窗的唯一设立点是计时腿 `fire()`（合成 click 确实紧随其后）。
   };
 
   rowEl.addEventListener('touchstart', onTouchStart, { passive: true });
