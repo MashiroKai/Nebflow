@@ -1,0 +1,24 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<!-- 夹具 D（card-mobile-fit 第二批 ②，2026-12-12）：固定宽约 520px 的内容块。
+     它不是「一个长 nowrap 项把整卡顶宽」（夹具 A 那类，纯 CSS 兜底即可），也不是
+     「元素级可横滑容器里的宽表」（夹具 B 那类，.nf-card-hscroll 承接）——它是一块
+     作者写死宽度的版面，桌面宽度下完全合理，手机 313px 内容区里无论怎么收 min-width
+     都收不下来：k = 313/(313+≈207) ≈ 0.6 < 0.8 的 zoom 下限。这类卡唯一诚实的答案
+     是整卡横滑（`#nf-wrap{overflow-x:auto}` + 父页 `.is-wide` 提示条），本夹具就是
+     把那条分支钉住：缩不下去时不许裁、要能横滑到最右、视口转宽后必须撤销。
+     几何与宽度必须是硬的（width:520px，不是 max-width）：夹具一旦能自适应，k 就会
+     掉进 zoom 档，这条分支就再也没有夹具守着了。 -->
+<style>
+body{margin:0;padding:22px;background:#0b0d12;color:#e8eaed;font:14px/1.5 system-ui}
+.wide{width:520px;background:#151a24;border:1px solid #2a3140;border-radius:10px;padding:12px}
+.l{white-space:nowrap}
+.h{font-weight:600;margin-bottom:8px}
+</style></head><body>
+<div class="wide">
+  <div class="h">固定 520px 版面 · fixture D</div>
+  <div class="l">ROW-A 001 左端 ·········································· 右端 END-A</div>
+  <div class="l">ROW-B 002 左端 ·········································· 右端 END-B</div>
+  <div class="l">ROW-C 003 左端 ·········································· 右端 END-C</div>
+  <div class="l">ROW-D 004 左端 ·········································· 右端 END-D</div>
+</div>
+</body></html>

@@ -132,8 +132,9 @@ export const CHECKS = [
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-row-actions.spec.mjs', '--workers=1'] },
   // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
   // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
-  // 393×852 / 1280 两档 M1–M7：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡
-  // 横滑并显形提示；判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
+  // 393×852 / 1280 两档 M1–M8：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡
+  // 横滑并显形提示（第二批加夹具 D：固定 520px 版面 ⇒ k<0.8，钉住整卡横滑分支）；
+  // 判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
   { name: 'card-mobile-fit', profiles: ['frontend'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/card-mobile-fit.spec.mjs'] },
   nodeCheck('design-tokens', 'check-design-tokens'),

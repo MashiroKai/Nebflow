@@ -199,6 +199,10 @@ const FIXTURE_C_W = 400;
 // 语料（诊断中溢出的 5 张：作者数据根的原样副本）
 const CORPUS = ['corpus-bot.html', 'corpus-d11.html', 'corpus-permcard.html', 'corpus-standjson.html', 'corpus-020405.html'];
 
+// 夹具 D（第二批 ②，2026-12-12）：固定 520px 内容块 —— k≈0.6 < 0.8 的 zoom 下限，
+// 整卡横滑分支的唯一夹具。宽度必须是硬的（见 fixtures/fixed-wide-block.html）。
+const FIXTURE_D_W = 520;
+
 // ═══════════════════════════════════════════════════════════════════════════
 const browser = await chromium.launch();
 const counts = { native: 0, zoom: 0, scroll: 0 };
@@ -284,6 +288,50 @@ try {
   }
   console.log('  语料分类计数 ' + JSON.stringify(counts));
   console.log('  语料明细 ' + JSON.stringify(corpusRows));
+
+  // M8 夹具 D（第二批 ②）：固定 520px 版面 —— zoom 缩不到下限 ⇒ 整卡横滑分支
+  //   这条腿此前没有夹具守着：夹具 A 走 CSS 兜底、B 走元素级 `.nf-card-hscroll`、
+  //   C 走 zoom，三条腿都不产生「`#nf-wrap` 自己是横滑容器」。
+  await page.setViewportSize({ width: 393, height: 852 });
+  await sleep(300);
+  await addCard(page, fixture('fixed-wide-block.html'));
+  const d = await frameProbe(page);
+  const pd = await parentProbe(page);
+  ok('M8a 夹具 D 走整卡横滑分支：#nf-wrap overflow-x=auto 且 scrollWidth > clientWidth',
+    d.wrapScroll === true && d.wrapOx === 'auto' && d.wrapScrollW > d.wrapClientW + 1,
+    JSON.stringify({ wrapScroll: d.wrapScroll, wrapOx: d.wrapOx, sw: d.wrapScrollW, cw: d.wrapClientW, mode: d.mode, zoom: d.zoom }));
+  ok('M8b 夹具 D 未走缩放（k < 0.8 不可用）：zoom = 1',
+    d.zoom === 1, JSON.stringify({ zoom: d.zoom, mode: d.mode }));
+  ok('M8c 夹具 D 父页置 .is-wide 且提示条显形（zh 文案）',
+    pd.isWide === true && pd.hintDisplay === 'flex' && pd.hintText === '内容较宽 · 可左右滑动',
+    JSON.stringify({ isWide: pd.isWide, hintDisplay: pd.hintDisplay, hintText: pd.hintText }));
+  ok('M8d 夹具 D 不可达溢出 = 0（整卡一次可达；raw 仍记录几何超量）',
+    d.unreach === 0 && d.raw > 100, JSON.stringify({ unreach: d.unreach, raw: d.raw, worst: d.worst }));
+  const dScroll = await lastCardIframe(page).then(async (fh) => {
+    const cf = fh ? await fh.contentFrame() : null;
+    if (!cf) return null;
+    return cf.evaluate(() => {
+      const w = document.getElementById('nf-wrap');
+      w.scrollLeft = 1e6;
+      return { sl: w.scrollLeft, sw: w.scrollWidth, cw: w.clientWidth };
+    });
+  });
+  ok('M8e 夹具 D 可横滑到最右（右端内容真实可达，不是只声明可滚）',
+    !!dScroll && dScroll.sl > 0 && dScroll.sl + dScroll.cw >= dScroll.sw - 1,
+    JSON.stringify(dScroll));
+  counts.scroll++;
+  await shot(page, 'm8-393-fixture-d');
+  // 转宽：fit 必须按新几何重算（不粘滞），手机页面层在 844 已让位给桌面壳，
+  // 于是提示条按 ① 的桌面零侵入规则收回（CSS 门槛 = body.mobile-layer）。
+  await page.setViewportSize({ width: 844, height: 390 });
+  await sleep(900);
+  const d2 = await frameProbe(page);
+  const pd2 = await parentProbe(page);
+  ok('M8f 转宽后 fit 按新几何重算且提示条收回（无手机层 ⇒ 无提示条）',
+    pd2.hintDisplay === 'none' && d2.zoom === 1 &&
+      (d2.wrapScroll ? d2.wrapOx === 'auto' : d2.wrapOx === 'hidden'),
+    JSON.stringify({ hintDisplay: pd2.hintDisplay, zoom: d2.zoom, wrapOx: d2.wrapOx, wrapScroll: d2.wrapScroll, iframeW: pd2.iframeW }));
+  await shot(page, 'm8-844-fixture-d');
   await page.context().close();
 
   // M6 桌面 1280：普通卡零变化
@@ -306,6 +354,16 @@ try {
     m5e.zoom === 1 && q5e.isWide === false && m5e.unreach === 0,
     JSON.stringify({ zoom: m5e.zoom, isWide: q5e.isWide, unreach: m5e.unreach, chatContentW: q5e.chatContentW, mode: m5e.mode }));
   await shot(desk.page, 'm6-1280-fixture-a');
+  // M8g 转宽撤销腿（夹具 D）：手机档是整卡横滑的卡，换到桌面档（卡盒 480）后
+  //     整卡横滑必须撤销、改走缩放；同时按 ① 桌面不出现提示条。
+  await addCard(desk.page, fixture('fixed-wide-block.html'));
+  const d3 = await frameProbe(desk.page);
+  const q3 = await parentProbe(desk.page);
+  ok('M8g 转宽后整卡横滑撤销并改走缩放（0.8 ≤ k < 1）、父页无 .is-wide、提示条不显形',
+    d3.wrapScroll === false && d3.wrapOx === 'hidden' && d3.zoom >= 0.8 && d3.zoom < 1 &&
+      d3.unreach === 0 && q3.isWide === false && q3.hintDisplay === 'none',
+    JSON.stringify({ wrapOx: d3.wrapOx, wrapScroll: d3.wrapScroll, zoom: d3.zoom, unreach: d3.unreach, isWide: q3.isWide, hintDisplay: q3.hintDisplay, chatContentW: q3.chatContentW }));
+  await shot(desk.page, 'm8g-1280-fixture-d');
   await desk.page.context().close();
 } finally {
   await browser.close();

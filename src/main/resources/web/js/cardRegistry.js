@@ -22,6 +22,10 @@ import {
 // the card sandbox has no allow-popups, so the browser swallows the popup with
 // no tab, no navigation and no message.
 import { localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './viewers/shared.js';
+// Layer identity for the phone-only card affordances (B 段 ①, 2026-12-12).
+// Single source: never re-write `body.classList.contains('mobile-layer')` here
+// (scripts/check-panel-unify.mjs P2 keeps the judgement in one place).
+import { isMobileLayer } from './mobile/popSheet.js';
 
 let _iframeId = 0;
 
@@ -341,6 +345,11 @@ function buildFitScript(id) {
   return `<script>
 (function(){
   var id=${id}, FLOOR=0.8;
+  // Relief cost thresholds (B 段 ③): the relief may buy the fit with at most
+  // 3 new clipped boxes and at most 99px of newly lost content; past either
+  // bound the card is genuinely wide and the whole-card swipe is the honest
+  // answer (zoom stays available at k>=0.8 when it adds no clipping of its own).
+  var CLIP_ELEMS=4, CLIP_SUM=100;
   var timer=0, running=false, reported=null;
   function wrapEl(){ return document.getElementById('nf-wrap'); }
   function round3(n){ return Math.round(n*1000)/1000; }
@@ -412,6 +421,37 @@ function buildFitScript(id) {
     if(on) w.classList.add('nf-narrow');
     else w.classList.remove('nf-narrow');
   }
+  /* In-box clipping census (B 段 ③, 2026-12-12): elements that the card itself
+     clips — their own overflow-x is hidden/clip (so the reader cannot scroll to
+     what is lost), they carry no ellipsis (an ellipsis is the author saying "I
+     meant to cut this"), and their content is wider than the box. The min-width
+     relief fits a card by narrowing its children; when it narrows one into a
+     clipped box, the card "fits" by hiding content — which is exactly the defect
+     this batch exists to remove, only smaller. So the relief is judged by this
+     census, not by the fit number alone: CanvasDiff (20261201_180756) fitted at
+     relief cost 4 -> 16 clipped boxes, div.dl.ins each losing 211px. */
+  function clipStats(){
+    var wrap=wrapEl();
+    if(!wrap||!wrap.querySelectorAll) return {n:0,sum:0};
+    var n=0,sum=0,list=wrap.querySelectorAll('*');
+    for(var i=0;i<list.length;i++){
+      var el=list[i];
+      if(el.clientWidth<=0) continue;
+      var lost=el.scrollWidth-el.clientWidth;
+      if(lost<=1) continue;
+      var cs=getComputedStyle(el);
+      var ox=cs.overflowX;
+      if(ox!=='hidden'&&ox!=='clip') continue;
+      if(cs.textOverflow==='ellipsis') continue;
+      n++; sum+=lost;
+    }
+    return {n:n,sum:sum};
+  }
+  /* Is the current state's clipping worse than the state recorded in 'base'? */
+  function clipWorseThan(base){
+    var now=clipStats();
+    return (now.n-base.n)>=CLIP_ELEMS||(now.sum-base.sum)>=CLIP_SUM;
+  }
   function anyInnerScroller(){
     var wrap=wrapEl();
     if(!wrap||!wrap.querySelectorAll) return false;
@@ -448,12 +488,23 @@ function buildFitScript(id) {
       w.style.zoom=''; w.style.overflowX='hidden'; w.style.overflowY='';
       setNarrow(false);
       var probe=measure();
+      var baseClip=clipStats();
       var mode='none', zoom=1;
       if(probe.over>1){
         // Step 1 — remove the min-content floor so one long non-wrapping item
         // stops widening the whole card. Most overflowing cards stop here.
         setNarrow(true);
-        probe=measure();
+        var relieved=measure();
+        if(clipWorseThan(baseClip)){
+          // The relief fitted the card by clipping more of its content: reject
+          // it here (B 段 ③) so the swipe/zoom ladder decides instead of
+          // silently trading a visible overflow for an invisible one.
+          setNarrow(false);
+          probe=measure();
+          baseClip=clipStats();
+        }else{
+          probe=relieved;
+        }
       }
       if(probe.over>1){
         var vw=probe.avail>0?probe.avail:1;
@@ -477,7 +528,9 @@ function buildFitScript(id) {
             zoom=next;
             w.style.zoom=String(zoom);
           }
-          if(measure().over<=1){ mode='zoom'; } else { mode='scroll'; zoom=1; }
+          // Zoom is only usable when it adds no clipping of its own (B 段 ③):
+          // proportionality is the theory, a measured census is the evidence.
+          if(measure().over<=1 && !clipWorseThan(baseClip)){ mode='zoom'; } else { mode='scroll'; zoom=1; }
         }else{
           mode='scroll';
         }
@@ -558,7 +611,15 @@ window.addEventListener('message', (e) => {
   if (e.data && typeof e.data._nfCardWide === 'boolean') {
     const wideIframe = /** @type {HTMLIFrameElement|null} */ (document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`));
     const wideWrap = wideIframe && wideIframe.closest('.html-card-wrap');
-    if (wideWrap) wideWrap.classList.toggle('is-wide', e.data._nfCardWide);
+    // 桌面零侵入（B 段 ①, 2026-12-12）：the swipe hint and the right-edge fade
+    // are PHONE affordances — the desktop shell has the width to show the card
+    // and must render exactly as it did before the batch (a 26px hint strip plus
+    // a 24px fade on cards that merely hold a `.nf-card-hscroll` is intrusion,
+    // not information). The frame keeps measuring and reporting unchanged; the
+    // shell decides where the class may appear. CSS is gated on the same
+    // condition (chat.css `body.mobile-layer .html-card-wrap.is-wide`), so a
+    // stray class can never leak a strip onto the desktop.
+    if (wideWrap) wideWrap.classList.toggle('is-wide', e.data._nfCardWide && isMobileLayer());
     return;
   }
   // Runaway-fuse trip notice (see buildHeightScript): the frame froze its own
