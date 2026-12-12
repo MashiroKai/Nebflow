@@ -590,29 +590,18 @@ export default {
   'chat.delegateRefDigestOff': 'Summary generation is off — the small model was not called',
   'messages.multiSelect': 'Multi-select',
   'messages.selectedCount': '{n} selected',
+  'messages.selectItem': 'Select message',
   'messages.forward': 'Forward',
   'messages.selectExit': 'Exit',
-  // ── visup-b batch (author 2026-09-19 04:22: D5 action bar / D7 forward window) ──
-  // Same hard ban stands: no delete/recall keys anywhere.
-  // "Merge forward" = phase 2 (no server protocol ⇒ key carries `Phase2`).
-  'messages.forwardEach': 'Forward one by one',
-  'messages.forwardMerge': 'Merge forward',
-  'messages.forwardMergePhase2': 'Merge forward (phase 2)',
-  'messages.forwardToTitle': 'Forward to',
-  'messages.forwardTargetDirect': 'Direct chat',
-  'messages.forwardTargetGroup': 'Group chat',
-  'messages.forwardNotePlaceholder': 'Leave a note',
-  'messages.forwardNoPick': 'No target conversation picked',
-  'messages.forwardSend': 'Send',
-  'messages.forwardCancel': 'Cancel',
-  'messages.forwardChipRemove': 'Remove {name}',
+  // ── forward-generalize batch 1 (author 2026-12-12 ruling 3): D7 forward window retired ──
+  // The 16 keys that only the D7 panel used are gone with it (forward one by one /
+  // merge forward / forward to / direct / group / note placeholder / no pick / send /
+  // cancel / remove chip / no target / nothing selected / forwarded N / skipped /
+  // partial). No dead keys; the original wording lives in Git history. Every live
+  // forwarding string now lives under `forwardPicker.*`. Same hard ban stands:
+  // no delete/recall keys anywhere.
   'messages.copied': 'Copied',
   'messages.copyFailed': 'Copy failed',
-  'messages.forwardNoTarget': 'No other conversation to forward to',
-  'messages.forwardNoneSelected': 'No forwardable message selected',
-  'messages.forwardedCount': 'Forwarded {n}',
-  'messages.forwardSkipped': 'Forwarded {n}, skipped {k} not forwardable',
-  'messages.forwardPartial': 'Forwarded {n}, {f} failed',
   // B+C 批 · 方案 B（不可恢复标记的**文案**半边）：{n} = 无法恢复的附件数。
   // 说清**为什么**（页面刷新把载荷剥离了——localStorage 放不下）与**怎么办**
   // （重新添加）。修前该情形只有 console.warn，对用户是**静默消失**。
@@ -2590,6 +2579,16 @@ export default {
   'forwardPicker.kindDevice': 'Device',
   'forwardPicker.attachmentImage': '[Image]',
   'forwardPicker.attachmentFile': '[File] {name}',
+  // forward-generalize batch 1: multi-message payload / mode switch (merge = batch 2)
+  'forwardPicker.modeEach': 'One by one',
+  'forwardPicker.modeMerge': 'Merge',
+  'forwardPicker.modeMergePhase2': 'Merged forward (next batch)',
+  'forwardPicker.multiCount': 'Forward {n} messages',
+  'forwardPicker.sentSuccessMulti': 'Forwarded {n} messages to {name}',
+  'forwardPicker.errorEmptyPayload': 'Nothing to forward',
+  'forwardPicker.errorMissingTarget': 'Target chat unavailable',
+  'forwardPicker.errorMergePending': 'Merged forwarding opens in the next batch',
+  'forwardPicker.errorGeneric': 'Forward failed',
   'ref.fromFriend': 'From {name}',
   'ref.selectElement': 'Select element',
   'ref.exitSelect': 'Exit selection',

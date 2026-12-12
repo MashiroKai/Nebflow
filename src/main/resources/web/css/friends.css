@@ -954,187 +954,15 @@ button.fm-req-decline:focus-visible {
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-.fm-fwd-cancel {
-  flex-shrink: 0;
-  font-family: inherit;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  padding: var(--ds-space-1) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--glass-etched-border);
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-}
-.fm-fwd-cancel:hover { background: var(--color-frame-hover); }
-.fm-fwd-cancel:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+/* ── ④ 转发窗口（D7）—— **已退役**（forward-generalize 批 1 · 作者 2026-12-12 裁定 3）──
+   附言输入 / 目标 chip 回显 / 目标会话列表 / 动作行四段全部上移到 C-2 转发目标
+   选择器（`js/forwardPicker.js` 的确认卡：预览 + 附言 + 模式切换 + 发送）。
+   随之删除的整族：`.fm-fwd-modal` / `.fm-fwd-body` / `.fm-fwd-note` / `.fm-fwd-chips`
+   / `.fm-fwd-chip` / `.fm-fwd-chip-x` / `.fm-fwd-list` / `.fm-fwd-empty` / `.fm-fwd-row*`
+   / `.fm-fwd-check` / `.fm-fwd-target*` / `.fm-fwd-ok` / `.fm-fwd-footer` / `.fm-fwd-cancel`。
+   **不留死样式**：形态原文在本文件 Git 历史里。唯一保留的是多选态骨架的
+   `.fm-select-*` / `.fm-msg-check` 族（现由 `js/messageSelect.js` 两个窗口共用）。 */
 
-/* ── ④ 转发窗口（D7 · 本批**新增面**，照案形态）─────────────────────────────
-   形似「创建群聊」+ 作者令②「可输入附言 + 选择好友」。四段 = ① 附言（下沉面，
-   2 行）② 已选 chip 回显（可单个移除）③ 好友/会话多选列表（勾选圆 = 22px，与多选态
-   同一族 / 同一选中档）④ 目标会话行 + 动作行。
-   🔴 铁律 1：**无 overlay 遮罩**（面板直接浮在聊天窗上方，零背景暗化/模糊），面板
-   本体毛玻璃 —— 复用的正是既有 `.cfg-modal`（= `--glass-bg` + blur）⇒ 零新材质。
-   🔴 二期项（照案标注）：**多选转发到其他会话（多目标）**为既定二期 ⇒ 本批目标会话
-   行为「单一目标」完整形态（多目标只需把该行扩成可写多值，布局不变）。
-   宽度 420px（设计稿 §3③）。
-   🔴 零新色值：全部消费既有 token（`--glass-etched-*` / `--color-frame-*` /
-   `--sapphire` / `--color-text*`）。 */
-.fm-fwd-modal {
-  width: 420px;
-  max-width: 92vw;
-  max-height: 80vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.fm-fwd-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-inline-gap);
-  padding: var(--ds-space-3) var(--ds-space-4) var(--ds-space-1);
-  min-height: 0;
-}
-/* 附言 = 下沉面（比面板底更暗；亮/暗两档各一值，与引用块的 D1 同族口径）。 */
-.fm-fwd-note {
-  width: 100%;
-  box-sizing: border-box;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border: none;
-  border-radius: var(--ds-radius-button);
-  background: rgba(0, 0, 0, 0.03);
-  box-shadow: inset 0 0 0 1px var(--glass-etched-border);
-  font-family: inherit;
-  font-size: var(--ds-fs-body);
-  line-height: 1.45;
-  color: var(--color-text);
-  resize: none;
-  min-height: 44px;
-  max-height: 72px;
-  outline: none;
-}
-.fm-fwd-note::placeholder { color: var(--color-text-muted, #888); }
-@media (prefers-color-scheme: dark) {
-  .fm-fwd-note { background: rgba(255, 255, 255, 0.05); }
-}
-/* 已选回显（chip 平铺，可单个移除） */
-.fm-fwd-chips { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
-.fm-fwd-chips:empty { display: none; }
-.fm-fwd-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1) var(--ds-space-2);
-  border-radius: var(--ds-radius-pill);
-  background: var(--glass-etched-bg);
-  box-shadow: inset 0 0 0 1px var(--glass-etched-border);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-}
-.fm-fwd-chip-x {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--color-frame-text-muted, var(--color-text-muted, #888));
-  cursor: pointer;
-  border-radius: 50%;
-}
-.fm-fwd-chip-x:hover { color: var(--color-text); background: var(--color-frame-hover); }
-/* 多选列表（好友 / 会话） */
-.fm-fwd-list {
-  max-height: 240px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--ds-radius-xl);
-  box-shadow: inset 0 0 0 1px var(--glass-etched-border);
-}
-.fm-fwd-empty {
-  padding: var(--ds-space-3);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-frame-text-muted, var(--color-text-muted, #888));
-  text-align: center;
-}
-.fm-fwd-row {
-  border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-inline-gap);
-  padding: var(--ds-space-2) var(--ds-space-3);
-  background: transparent;
-  border: none;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  width: 100%;
-}
-.fm-fwd-row + .fm-fwd-row { border-top: 1px solid var(--glass-etched-border); }
-.fm-fwd-row:hover { background: var(--color-frame-hover); }
-.fm-fwd-row:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-/* 勾选圆 = 多选态同一族（22px / 1.5px 描边 / 选中 = sapphire 实心 + 白勾）。 */
-.fm-fwd-check {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  border: 1.5px solid var(--glass-etched-border-focus);
-  color: transparent;
-}
-.fm-fwd-check svg { width: 12px; height: 12px; display: block; }
-.fm-fwd-row.on .fm-fwd-check { background: rgb(var(--sapphire)); border-color: rgb(var(--sapphire)); color: #fff; }
-.fm-fwd-row-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--ds-space-hair); }
-.fm-fwd-row-name {
-  font-size: var(--ds-fs-body);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fm-fwd-row-sub {
-  font-size: var(--ds-fs-meta);
-  color: var(--color-frame-text-muted, var(--color-text-muted, #888));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 目标会话行（单一目标；多目标 = 二期，见上） */
-.fm-fwd-target {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border-radius: var(--ds-radius-button);
-  background: var(--glass-etched-bg);
-  box-shadow: inset 0 0 0 1px var(--glass-etched-border);
-  font-size: var(--ds-fs-hint);
-}
-.fm-fwd-target-label { color: var(--color-frame-text-muted, var(--color-text-muted, #888)); }
-.fm-fwd-target-name {
-  color: var(--color-text);
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fm-fwd-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-3) var(--ds-space-4) 14px;
-  border-top: 1px solid var(--glass-etched-border);
-}
 
 .fm-modal-id {
   font-size: var(--ds-fs-meta);
@@ -2348,8 +2176,15 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    行内 `left` 时出向的圆会落到**行中部**（设计稿本轮真渲染已复现该形态）。判据 =
    进/出两向圆心 x **逐值相等**（同一条左列）。多选期行放开为通栏 + 左内边距 30px 让位。
    🔴 勾选面是真实 `<button role="checkbox">`（键盘可达）。 */
-.fm-flow.fm-select-mode .fm-msg { max-width: 100%; width: 100%; padding-left: 30px; }
-.fm-msg.fm-selecting { position: relative; }
+/* 多选态骨架（`fm-select-mode` / `fm-selecting` / `fm-selected` / `fm-msg-check` /
+   `fm-select-bar` 族）**现在是共享件**：`js/messageSelect.js` 同时驱动社媒聊窗
+   （`.fm-msg`）与主会话·Bot 窗（`#chat > .row`）—— 两侧判据同一份，故本段的
+   选择器按「行」的两种宿主各给一条落位，几何与选中档**逐值相同**。
+   forward-generalize 批 1 · 作者 2026-12-12 裁定 3。 */
+.fm-flow.fm-select-mode .fm-msg,
+#chat.fm-select-mode > .row { max-width: 100%; width: 100%; padding-left: 30px; }
+.fm-msg.fm-selecting,
+#chat > .row.fm-selecting { position: relative; }
 /* 🔴 「一次只留一个载面」在多选态的延伸：多选期间气泡左侧槽位归勾选面，
    发送态环与失败重发键**不渲染**（不是透明度压制 ⇒ elementFromPoint 打不到）。 */
 .fm-msg.fm-selecting.fm-sending::before { display: none; }
@@ -2382,10 +2217,38 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 }
 .fm-msg-check:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
-/* 多选工具条（**等分动作** / 计数已上移头部）：与输入条同族（发丝上边线 + 同一节奏）。
-   🔴 **D5（照案）**：计数由底部条迁到**头部**（`.fm-modal-select-count`），底部条只留动作；
-   动作**等分**（`flex:1`）。可用动作 = 转发 / 逐条转发 / 合并转发（二期）+ 退出 ——
-   实际接线 3 项（转发=转发窗口（D7）/ 逐条转发=既有目标选择器 / 退出），合并转发标二期。 */
+/* 手机层触控命中区（裁定 2 / 验收「勾选圆触控命中区 ≥ 44px」）：视觉仍是 22px 圆
+   （与桌面同一字形、同一档位），命中区以透明伪元素扩到 44×44 —— 44px 是触屏最小
+   可点尺寸的通行下限，也是本仓 `check-mobile-touch-target` 的判据尺。伪元素不参与
+   布局、不吃事件以外的绘制，故桌面档零变化（桌面不加此规则）。 */
+.mobile-layer .fm-msg-check::after,
+body.mobile-layer .fm-msg-check::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+
+/* 长按触发瞬间抑制系统文本选择 / callout（`js/messageLongPress.js` 只在**已触发**的
+   那一次长按上加类，放手即摘）：常态文本可选性不变，见该文件头注 §抑制。 */
+.nf-lp-firing {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 多选工具条：与输入条同族（发丝上边线 + 同一节奏），动作**等分**（`flex:1`）。
+   🔴 **D5（照案）仍在社媒窗生效**：计数落**窗头**（`.fm-modal-select-count`），底部条
+   只留动作 —— 一个宿主只有一处计数。
+   🔴 forward-generalize 批 1：动作从 3 项收到 **2 项**（转发 / 退出）。「逐条转发」并入
+   转发（C-2 载荷本身就是多条），「合并转发」从工具条上移到 C-2 确认卡的模式切换行
+   （`data-phase="2"`，批 2 落地）—— 动作条不再是「一半键是死的」形态。
+   主会话/Bot 窗没有多选窗头槽位 ⇒ 该宿主的计数落在工具条内 `.fm-select-count`
+   （`js/messageSelect.js` 的 `countHost` 缺省分支）—— 同样一处。 */
 .fm-select-bar {
   padding: var(--ds-space-block-y) var(--ds-space-4) var(--ds-space-3);
   border-top: 1px solid var(--glass-etched-border);
@@ -2413,6 +2276,13 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 .fm-select-act:hover:not(:disabled),
 .fm-select-exit:hover { background: var(--color-frame-hover); }
 .fm-select-act:disabled { opacity: 0.4; cursor: not-allowed; }
+.fm-select-count {
+  flex: 0 0 auto;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted, #888);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .fm-select-act:focus-visible,
 .fm-select-exit:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
@@ -3197,15 +3067,6 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   display: flex;
   flex-direction: column;
   pointer-events: none;      /* the window itself takes the events; the header above stays reachable */
-}
-/* Panels the window raises over itself (the forward window) float centred above it and take events. */
-#fm-chat-overlay.fm-chat-host > .fm-fwd-modal {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 3;
-  pointer-events: auto;
 }
 #fm-chat-overlay.fm-chat-host > .fm-modal-main {
   pointer-events: auto;

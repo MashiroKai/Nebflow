@@ -155,7 +155,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 | 执行器面板 | `js/executorsPanel.js`（画布 pane） | 无（页签切换） | 页签 × | record | 页签 × 即出口，面内无第二关闭键 |
 | 搜索面板 | `js/chatSearch.js` | 页壳返回（收编页） | `search-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏；搜索面归后续节点，本批不动） |
 | 设置面板（设置模态） | `index.html` 壳 + `js/sidebar.js`（关闭接线） | 页壳返回（收编页） | `settings-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏） |
-| 转发窗 | `js/messages.js` | 无（浮面板） | 无 X | record | 取消键 ✓ / Esc ✓ / 点聊天窗收口；chip 上 × = 移除已选项，非关闭键，非重复 |
+| 消息多选动作条（共享骨架 · 两窗同一实现） | `js/messageSelect.js` | 无（**态**而非浮层：动作条嵌在窗内/输入条上方） | 无 X | record | 出口 = 「退出」键（`nf-select-exit`）✓ / Esc 由宿主 `escClose` 承接 ✓ / 转发完成自动退出 ✓ / 关窗随宿主收口 ✓；零遮罩、零浮层 ⇒ 无重复出口。旧 D7「转发窗」（`js/messages.js` 的 `fm-fwd-modal`）已随本批退役（裁定 3），本行为其继任登记 |
 | 转发目标选择器（C-2） | `js/forwardPicker.js` | 无（独立全屏/居中 modal，使用顶栏「取消」键） | 无 X（顶栏 `nf-fwd-header-cancel` + 确认卡 `nf-fwd-btn-cancel`） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：全屏无返回键，顶栏取消键 ✓ / Esc ✓（一面一出口，无重复 X） |
 
 ## 8. 例外清单（豁免必须有理由；陈旧例外 = 红）

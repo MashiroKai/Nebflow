@@ -192,6 +192,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存（名称/像素与图片头像/人设/模型/项目/插件/Soul 已收拢至资料页内），通顶滚动无截断 |
 | 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
 | 48 | 转发目标选择器 (`forward-picker`) | 独立全屏模态（无顶部悬浮胶囊/返回钮，顶栏「取消」+ 居中标题） | `js/forwardPicker.js` | 登记免检：手机层全屏 `nf-fwd-overlay.is-mobile`，顶栏使用「取消」钮（`nf-fwd-header-cancel`）与 Esc 关闭，不走 `mobileSheetBack` 悬浮返回胶囊；桌面层 440px 居中实底模态 |
+| 49 | 消息多选动作条 (`message-select`) | 边界登记（**态**，非浮层/悬浮钮） | `js/messageSelect.js` | 手机层无悬浮胶囊/返回钮：动作条是窗内常驻条（社媒窗在输入条下方、主会话在 `#input-area` 上方），唯一出口 = 「退出」键 `nf-select-exit`；勾选圆视觉 22px 但触控命中区经 `.mobile-layer .fm-msg-check::after` 扩到 44×44（裁定 2 验收尺）。手机长按呼出消息菜单的触发腿 = `js/messageLongPress.js`（与本表无顶栏冲突） |
 
 ### 3.3 顶部统一机检
 
