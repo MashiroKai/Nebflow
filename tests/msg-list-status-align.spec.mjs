@@ -356,6 +356,19 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
           spinW: before ? before.width : null,
           word: word?.textContent ?? null,
           wordFw: word ? getComputedStyle(word).fontWeight : null,
+          // 方案 C「极淡微圆角标签」读数（作者 2026-12-12 拍板）：字号/圆角/内边/描边/淡底/高度
+          wordFs: word ? getComputedStyle(word).fontSize : null,
+          wordRadius: word ? getComputedStyle(word).borderRadius : null,
+          wordPad: word ? getComputedStyle(word).padding : null,
+          wordBorder: word ? getComputedStyle(word).borderTopWidth : null,
+          wordFill: word ? toRgba(getComputedStyle(word).backgroundColor) : null,
+          wordColor: word ? toRgba(getComputedStyle(word).color) : null,
+          wordH: word ? word.getBoundingClientRect().height : null,
+          wordLeftPad: word ? parseFloat(getComputedStyle(word).paddingLeft) : null,
+          subRowH: subRow ? subRow.getBoundingClientRect().height : null,
+          rowH: row ? row.getBoundingClientRect().height : null,
+          previewLh: (() => { const pv = row?.querySelector('.bot-conv-sub'); return pv ? parseFloat(getComputedStyle(pv).lineHeight) : null; })(),
+          rowOverflowX: subRow ? +(subRow.scrollWidth - subRow.clientWidth).toFixed(2) : null,
           wordFirst: Boolean(word && subRow && subRow.firstElementChild === word),
           sep: row?.querySelector('.bot-conv-state-sep')?.textContent ?? null,
           wordContrast: (wordFg && wordBg) ? +contrast(wordFg, wordBg).toFixed(2) : null,
@@ -399,7 +412,25 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
       // 摘要行状态词：首个子节点 + 「 · 」分隔 + 600 字重，颜色 = 角标同一变量
       ok(`${name} [${exp.sid}]: state word=${exp.label} leads the summary row`,
         act.word === exp.label && act.wordFirst, `word=${act.word} first=${act.wordFirst}`);
-      ok(`${name} [${exp.sid}]: state word 600 + '·' separator`, act.wordFw === '600' && act.sep === '·', `fw=${act.wordFw} sep=${act.sep}`);
+      // 方案 C「极淡微圆角标签」（作者 2026-12-12 拍板）：小字不加粗 + 6% 同色淡底 + 5px 微圆角
+      ok(`${name} [${exp.sid}]: state word is a C-variant pill (10.5px / 400 / 5px / 0 6px / no border)`,
+        act.wordFs === '10.5px' && act.wordFw === '400' && act.wordRadius === '5px'
+        && act.wordPad === '0px 6px' && act.wordBorder === '0px',
+        `fs=${act.wordFs} fw=${act.wordFw} r=${act.wordRadius} pad=${act.wordPad} border=${act.wordBorder}`);
+      ok(`${name} [${exp.sid}]: pill tint is 6% of the state colour (single source)`,
+        Boolean(act.wordFill) && Math.abs(act.wordFill[3] - 0.06) <= 0.012
+        && Boolean(act.badgeFill) && [0, 1, 2].every((i) => Math.abs(act.wordFill[i] - act.badgeFill[i]) <= 3),
+        `fill=${JSON.stringify(act.wordFill)} badge=${JSON.stringify(act.badgeFill)}`);
+      ok(`${name} [${exp.sid}]: pill text keeps the state colour`, Boolean(act.wordColor) && Boolean(act.badgeFill)
+        && [0, 1, 2].every((i) => Math.abs(act.wordColor[i] - act.badgeFill[i]) <= 3),
+        `fg=${JSON.stringify(act.wordColor)}`);
+      // 不撑高行距：胶囊高度必须落在摘要行行高之内（行高本身是否被改变在循环外按整屏比对）
+      ok(`${name} [${exp.sid}]: pill never grows the line box (h <= line-height)`,
+        act.wordH !== null && act.previewLh !== null && act.wordH <= act.previewLh + 0.5,
+        `pillH=${act.wordH} lh=${act.previewLh} rowH=${act.rowH} subRowH=${act.subRowH}`);
+      ok(`${name} [${exp.sid}]: pill + '·' separator never overflow the row`, act.rowOverflowX <= 1,
+        `subRowOverflow=${act.rowOverflowX}`);
+      ok(`${name} [${exp.sid}]: '·' separator follows the pill`, act.sep === '·', `sep=${act.sep}`);
       // 呼吸环只在等待/冻结/错误三态；工作中自转缺口环；整理中静态半环
       // 呼吸环画在角标内侧（inset:0）：外径七态恒等，静止截图下不再「有的大一圈」
       // 无边框设计（作者 2026-12-12 二次打回「我要无边框设计」）：角标自身零描边，
@@ -449,6 +480,13 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
         }
       }
     }
+
+    // 2a'. 行高不受状态胶囊影响：8 行（含空闲）行高必须完全一致 —— 桌面 56px / 手机 44px
+    //      是各自的既有行高，胶囊只在行内居中，绝不改变行距。
+    const rowHeights = report.rows.map((r) => r.rowH).filter((h) => typeof h === 'number');
+    ok(`${name}: the status pill changes no row height (all ${rowHeights.length} rows identical)`,
+      rowHeights.length === report.rows.length && Math.max(...rowHeights) - Math.min(...rowHeights) <= 0.5,
+      `spread=${(Math.max(...rowHeights) - Math.min(...rowHeights)).toFixed(2)} rows=${JSON.stringify(rowHeights)}`);
 
     // 七态角标尺寸样本（含后面离线态步骤补入）：作者 2026-12-12 硬令「每一个大小都不一样」必须修掉
     const sizeSamples = report.rows

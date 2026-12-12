@@ -2906,6 +2906,9 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
 
 .bot-conv-row[data-status-state] {
   --conv-state-color: var(--conv-state-base);
+  /* 方案 C 状态词胶囊的微圆角（作者 2026-12-12 拍板值 5px）。5px 落在 4px 徽标档与
+     6px chip 档之间，属该件专用值；单源成本地变量，避免在规则里散成字面量。 */
+  --conv-state-pill-radius: 5px;
 }
 
 html[data-theme="light"] .bot-conv-row[data-status-state] {
@@ -3041,16 +3044,32 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   pointer-events: none;
 }
 
-/* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 「 · 」分隔）：空闲不显示。 */
+/* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 其后「 · 」分隔）：空闲不显示。
+   方案 C「极淡微圆角标签」（作者 2026-12-12 14:00 拍板，取自 status-pill-preview.html
+   的 C 版实测参数）：10.5px / 400（不加粗）/ line-height 1.35 / 内边 0 6px / 微圆角
+   5px（与 design-language `--dl-r-badge:4px` 同族）/ 无描边 / 6% 同色淡底。
+   高度 14.2px < 摘要行 12px×1.4 = 16.8px ⇒ 行高不被撑起（桌面 56px / 手机 44px 与
+   胶囊无关，8 行逐行等高于 spec §2a' 断言）；底色与字色同源 `--conv-state-color`，
+   深浅两套色板不变。 */
 .bot-conv-state-word {
   flex: 0 0 auto;
-  font-weight: 600;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--conv-state-pill-radius, 5px);
+  background: color-mix(in srgb, var(--conv-state-color) 6%, transparent);
   color: var(--conv-state-color);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
+/* 分隔点与摘要正文同档（12px/1.4）：胶囊改成 10.5px 后，原来的 16px「·」会成为
+   摘要行里最高的一件（21px 行盒）且比状态词还大，视觉上反客为主。 */
 .bot-conv-state-sep {
   flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--color-text-muted, #888);
 }
 

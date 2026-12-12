@@ -346,6 +346,14 @@ async function measureRows(page, sids) {
         word: row.querySelector('.bot-conv-state-word')?.textContent ?? null,
         wordFw: row.querySelector('.bot-conv-state-word')
           ? getComputedStyle(row.querySelector('.bot-conv-state-word')).fontWeight : null,
+        wordFs: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).fontSize : null,
+        wordRadius: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).borderRadius : null,
+        wordPad: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).padding : null,
+        wordBorder: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).borderTopWidth : null,
         wordFirst: row.querySelector('.bot-conv-sub-row')?.firstElementChild === row.querySelector('.bot-conv-state-word'),
         topOverflow: (() => {
           const top = row.querySelector('.bot-conv-top');
@@ -383,10 +391,14 @@ function assertPlanDRow(rc, label) {
   expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeGreaterThanOrEqual(1);
   expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeLessThanOrEqual(3.5);
   expect(rc.topOverflow, `${label}: top row has no overflow`).toBeLessThanOrEqual(1);
-  // 状态词（摘要行首块，600 字重）
+  // 状态词胶囊（方案 C「极淡微圆角标签」，作者 2026-12-12 拍板：小字不加粗）
   expect(rc.word, `${label}: state word present`).toBeTruthy();
   expect(rc.wordFirst, `${label}: state word leads the summary row`).toBe(true);
-  expect(rc.wordFw, `${label}: state word weight`).toBe('600');
+  expect(rc.wordFw, `${label}: state word weight is 400 (not bold)`).toBe('400');
+  expect(rc.wordFs, `${label}: state word font-size`).toBe('10.5px');
+  expect(rc.wordRadius, `${label}: state word micro radius`).toBe('5px');
+  expect(rc.wordPad, `${label}: state word padding`).toBe('0px 6px');
+  expect(rc.wordBorder, `${label}: state word has no border`).toBe('0px');
 }
 
 for (const theme of ['light', 'dark']) {
