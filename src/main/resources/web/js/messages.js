@@ -1382,10 +1382,15 @@ function applyBotStatusCorner(badge, st) {
   badge.dataset.bubbleState = st.bubbleCls;
   badge.title = st.title;
   const wantGlyph = botStatusCornerText(st.snap);
+  // 双字符（`9+`）走窄字档：17×17 外径七态一致，数字不允许把圆撑宽。
+  const glyphCls = wantGlyph.length > 1 ? 'bot-status-glyph is-narrow' : 'bot-status-glyph';
   const glyphEl = badge.querySelector('.bot-status-glyph');
   if (wantGlyph) {
-    if (!glyphEl) badge.insertBefore(el('span', 'bot-status-glyph', wantGlyph), badge.firstChild);
-    else if (glyphEl.textContent !== wantGlyph) glyphEl.textContent = wantGlyph;
+    if (!glyphEl) badge.insertBefore(el('span', glyphCls, wantGlyph), badge.firstChild);
+    else {
+      if (glyphEl.className !== glyphCls) glyphEl.className = glyphCls;
+      if (glyphEl.textContent !== wantGlyph) glyphEl.textContent = wantGlyph;
+    }
   } else if (glyphEl) {
     glyphEl.remove();
   }

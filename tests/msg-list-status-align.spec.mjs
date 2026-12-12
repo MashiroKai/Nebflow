@@ -197,6 +197,18 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
         const avR = av ? av.getBoundingClientRect() : null;
         const wordFg = word ? toRgba(getComputedStyle(word).color) : null;
         const wordBg = word ? effectiveBg(word) : null;
+        const wordHsl = wordFg ? (() => {
+          const [r0, g0, b0] = wordFg.slice(0, 3).map((v) => v / 255);
+          const mx = Math.max(r0, g0, b0); const mn = Math.min(r0, g0, b0);
+          const l = (mx + mn) / 2; const d = mx - mn;
+          const s2 = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+          let h = 0;
+          if (d !== 0) {
+            h = mx === r0 ? ((g0 - b0) / d + (g0 < b0 ? 6 : 0)) : (mx === g0 ? ((b0 - r0) / d + 2) : ((r0 - g0) / d + 4));
+            h *= 60;
+          }
+          return { h: Math.round(h), s: Math.round(s2 * 100), l: Math.round(l * 100) };
+        })() : null;
         return {
           sid: exp.sid,
           found: Boolean(row && chip),
@@ -207,6 +219,9 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
           glyph: glyph ? glyph.textContent : null,
           badgeDisplay: cs ? cs.display : null,
           badgeSize: chipR ? `${Math.round(chipR.width)}x${Math.round(chipR.height)}` : null,
+          badgeW: chipR ? chipR.width : null,
+          badgeH: chipR ? chipR.height : null,
+          badgeFill: cs ? toRgba(cs.backgroundColor) : null,
           badgeBorder: cs ? cs.borderTopWidth : null,
           badgeZ: cs ? cs.zIndex : null,
           badgeShadow: cs ? cs.boxShadow : null,
@@ -226,6 +241,7 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
           wordFirst: Boolean(word && subRow && subRow.firstElementChild === word),
           sep: row?.querySelector('.bot-conv-state-sep')?.textContent ?? null,
           wordContrast: (wordFg && wordBg) ? +contrast(wordFg, wordBg).toFixed(2) : null,
+          wordHsl,
           badgeScrollW: chip ? chip.scrollWidth : 0,
           badgeClientW: chip ? chip.clientWidth : 0,
         };
@@ -259,17 +275,18 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
         && act.anchorRight >= 1 && act.anchorRight <= 3.5 && act.anchorBottom >= 1 && act.anchorBottom <= 3.5,
         `css=${act.badgeRightCss}/${act.badgeBottomCss} geo=${act.anchorRight}/${act.anchorBottom}`);
       ok(`${name} [${exp.sid}]: glyph=${exp.glyph || '(环)'}`, (act.glyph ?? '') === exp.glyph, `got=${act.glyph}`);
-      // 呼吸环按设计向角标外扩 2px/边（inset:-2px）⇒ 环态的滚动溢出上限恰为 4px，其余态必须零溢出
-      const clipBudget = exp.ring ? 4 : 0;
-      ok(`${name} [${exp.sid}]: badge not clipped`, act.badgeScrollW <= act.badgeClientW + clipBudget,
-        `scrollW=${act.badgeScrollW} clientW=${act.badgeClientW} budget=${clipBudget}`);
+      // 环改为内环后七态都必须零溢出（字形也不许把盒子撑开）
+      ok(`${name} [${exp.sid}]: badge box never grows`, act.badgeScrollW <= act.badgeClientW,
+        `scrollW=${act.badgeScrollW} clientW=${act.badgeClientW}`);
       // 摘要行状态词：首个子节点 + 「 · 」分隔 + 600 字重，颜色 = 角标同一变量
       ok(`${name} [${exp.sid}]: state word=${exp.label} leads the summary row`,
         act.word === exp.label && act.wordFirst, `word=${act.word} first=${act.wordFirst}`);
       ok(`${name} [${exp.sid}]: state word 600 + '·' separator`, act.wordFw === '600' && act.sep === '·', `fw=${act.wordFw} sep=${act.sep}`);
       // 呼吸环只在等待/冻结/错误三态；工作中自转缺口环；整理中静态半环
+      // 呼吸环画在角标内侧（inset:0）：外径七态恒等，静止截图下不再「有的大一圈」
       if (exp.ring) {
-        ok(`${name} [${exp.sid}]: breathing ring 2px @ inset -2px`, act.ringBorder === '2px' && act.ringInset === '-2px', `border=${act.ringBorder} inset=${act.ringInset}`);
+        ok(`${name} [${exp.sid}]: breathing ring 2px drawn inside the badge (inset 0)`,
+          act.ringBorder === '2px' && act.ringInset === '0px', `border=${act.ringBorder} inset=${act.ringInset}`);
       } else {
         ok(`${name} [${exp.sid}]: no breathing ring`, act.ringBorder === '0px', `border=${act.ringBorder}`);
       }
@@ -285,11 +302,25 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
         if (exp.spin) ok(`${name} [${exp.sid}]: working glyph spins (1.6s)`, act.spinAnim === 'botStatusSpin', `anim=${act.spinAnim}`);
         if (exp.halfRing) ok(`${name} [${exp.sid}]: half ring stays static`, act.spinAnim === 'none', `anim=${act.spinAnim}`);
       }
-      // 浅色档状态词白底 AA（真实渲染色 × 真实合成底色）
+      // 浅色档状态词：作者 2026-12-12 令「干净通透优先」——不再为 12px 4.5:1 把色相压灰发褐，
+      // 口径改为：真实渲染色 × 真实合成底色 ≥ 3:1（非文本/大字 AA 门槛）且色相干净不发灰
+      // （HSL 饱和度 ≥ 60%；offline 是刻意中性灰，单独放宽）。实测值见批报告。
       if (theme === 'light') {
-        ok(`${name} [${exp.sid}]: state word meets AA 4.5:1 on light`, act.wordContrast !== null && act.wordContrast >= 4.5, `contrast=${act.wordContrast}`);
+        ok(`${name} [${exp.sid}]: state word >= 3:1 on light`, act.wordContrast !== null && act.wordContrast >= 3,
+          `contrast=${act.wordContrast}`);
+        const sat = act.wordHsl ? act.wordHsl.s : 0;
+        if (exp.state === 'offline') {
+          ok(`${name} [${exp.sid}]: offline stays neutral grey`, sat <= 12, `sat=${sat}%`);
+        } else {
+          ok(`${name} [${exp.sid}]: light colour stays clean (chroma, not muddy)`, sat >= 60, `sat=${sat}%`);
+        }
       }
     }
+
+    // 七态角标尺寸样本（含后面离线态步骤补入）：作者 2026-12-12 硬令「每一个大小都不一样」必须修掉
+    const sizeSamples = report.rows
+      .filter((r) => r.badgeDisplay === 'grid')
+      .map((r) => ({ state: r.state, w: r.badgeW, h: r.badgeH }));
 
     if (shotPath) {
       // 桌面端侧栏只占左侧窄列：裁到面板区才看得清 40px 头像 + 角标 + 状态词（本批验收面）。
@@ -351,6 +382,9 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
         return {
           sid,
           state: chip?.dataset.statusState || null,
+          w: chip ? chip.getBoundingClientRect().width : null,
+          h: chip ? chip.getBoundingClientRect().height : null,
+          display: chip ? getComputedStyle(chip).display : null,
           glyph: chip?.querySelector('.bot-status-glyph')?.textContent ?? null,
           sr: chip?.querySelector('.bot-status-text')?.textContent ?? null,
           word: word?.textContent ?? null,
@@ -361,17 +395,65 @@ async function runCase(browser, { name, width, height, theme, mobile, shotPath, 
       });
     }, EXPECTED_ROWS.map((r) => r.sid));
     for (const r of offReport) {
+      sizeSamples.push({ state: 'offline', w: r.w, h: r.h });
       ok(`${name} [${r.sid}]: offline state after disconnect`, r.state === 'offline', `got=${r.state}`);
+      ok(`${name} [${r.sid}]: offline badge is the same 17x17 envelope`, r.display === 'grid' && Math.abs(r.w - 17) <= 0.5 && Math.abs(r.h - 17) <= 0.5,
+        `display=${r.display} w=${r.w} h=${r.h}`);
       ok(`${name} [${r.sid}]: offline glyph '–' + word 离线`, r.glyph === '–' && r.word === '离线' && r.sr === '离线',
         `glyph=${r.glyph} word=${r.word} sr=${r.sr}`);
       ok(`${name} [${r.sid}]: offline has no breathing ring`, r.ring === '0px', `ring=${r.ring}`);
       if (theme === 'light') {
-        ok(`${name} [${r.sid}]: offline word meets AA 4.5:1 on light`, r.contrast !== null && r.contrast >= 4.5, `contrast=${r.contrast}`);
+        // 同 §2 新口径：干净通透优先 ⇒ ≥3:1（离线档是刻意中性灰，饱和度单独放宽）
+        ok(`${name} [${r.sid}]: offline word >= 3:1 on light`, r.contrast !== null && r.contrast >= 3, `contrast=${r.contrast}`);
       }
     }
     await s.page.evaluate(async () => { (await import('/js/state.js')).default.connected = true; });
     await s.frame({ type: 'sessionList', sessionId: 'main-1', activeId: 'main-1', folders: [], sessions: SESSIONS });
     await settle(s.page, 250);
+
+    // 2c. 七态角标尺寸严格统一（作者 2026-12-12 硬令）：逐态 |w-h| ≤ 0.5，且七态彼此的
+    //     width / height 最大差值 ≤ 0.5px —— 呼吸环改内环、字形/数字都不得改变外径。
+    const distinctStates = [...new Set(sizeSamples.map((x) => x.state))];
+    ok(`${name}: all 7 non-idle states sampled for badge size`, distinctStates.length === 7,
+      `states=${distinctStates.join(',')}`);
+    for (const sample of sizeSamples) {
+      ok(`${name} [${sample.state}]: badge is an exact square (|w-h| <= 0.5)`,
+        Math.abs(sample.w - sample.h) <= 0.5, `w=${sample.w} h=${sample.h}`);
+    }
+    const widths = sizeSamples.map((x) => x.w);
+    const heights = sizeSamples.map((x) => x.h);
+    ok(`${name}: every non-idle badge shares one envelope (spread <= 0.5px)`,
+      Math.max(...widths) - Math.min(...widths) <= 0.5 && Math.max(...heights) - Math.min(...heights) <= 0.5,
+      `wSpread=${(Math.max(...widths) - Math.min(...widths)).toFixed(2)} hSpread=${(Math.max(...heights) - Math.min(...heights)).toFixed(2)}`);
+
+    // 2d. 双字符数字 `9+`：缩字号走窄字档，17×17 外径不变（数字不许把圆撑宽）
+    await s.frame({
+      type: 'activeAgents',
+      agents: Array.from({ length: 12 }, (_, i) => ({
+        rootSessionId: 'bot-sess-bg', sessionId: `bg-x${i}`, agentId: `bg-x${i}`, name: `W${i}`, status: 'processing', active: true,
+      })),
+    });
+    await settle(s.page, 250);
+    const nine = await s.page.evaluate(() => {
+      const chip = document.querySelector('#fm-conversations .bot-conv-row[data-session-id="bot-sess-bg"] .bot-conv-status');
+      const glyph = chip?.querySelector('.bot-status-glyph');
+      const r = chip ? chip.getBoundingClientRect() : null;
+      return {
+        text: glyph?.textContent ?? null,
+        cls: glyph ? String(glyph.className) : '',
+        w: r ? r.width : 0,
+        h: r ? r.height : 0,
+        state: chip?.dataset.statusState ?? null,
+        word: document.querySelector('#fm-conversations .bot-conv-row[data-session-id="bot-sess-bg"] .bot-conv-state-word')?.textContent ?? null,
+      };
+    });
+    ok(`${name}: >9 background agents collapse to '9+'`, nine.text === '9+' && nine.state === 'bgagents', `glyph=${nine.text} state=${nine.state}`);
+    ok(`${name}: '9+' uses the narrow type scale`, /is-narrow/.test(nine.cls), `cls=${nine.cls}`);
+    ok(`${name}: '9+' keeps the 17x17 envelope`, Math.abs(nine.w - 17) <= 0.5 && Math.abs(nine.h - 17) <= 0.5, `w=${nine.w} h=${nine.h}`);
+    // 状态词保留真实读数（harness 的 activeAgents 帧是累加的，数量以快照为准 ⇒ 断言口径为
+    // 「仍是带数量的后台词且数量 > 9」，与角标的 `9+` 收敛同源）
+    const bgCount = Number((nine.word || '').match(/^后台(\d+)个$/)?.[1] || 0);
+    ok(`${name}: state word keeps the real count (>9)`, bgCount > 9, `word=${nine.word} count=${bgCount}`);
 
     // 3. Live transition: non-active askUserClosed clears 等待确认 on bot-sess-perm -> 空闲
     await s.frame({ type: 'askUserClosed', sessionId: 'bot-sess-perm', requestId: 'req-perm-1', reason: 'answered' });
