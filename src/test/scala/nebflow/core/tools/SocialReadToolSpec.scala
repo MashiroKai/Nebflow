@@ -11,6 +11,7 @@ import nebflow.core.ask.AskSessions
 import nebflow.neblink.core.MessageSummary
 import nebflow.neblink.social.SocialHistoryStore
 import nebflow.shared.*
+import nebflow.neblink.core.SenderBotIdentity
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
 
@@ -46,12 +47,17 @@ final class SocialReadToolSpec extends munit.FunSuite:
       override def sendAsAgent(
         friendUserId: String,
         body: String,
-        attachments: List[os.Path]
+        attachments: List[os.Path],
+        senderBot: Option[SenderBotIdentity]
       ): IO[Either[String, String]] =
         IO.pure(Right("ok"))
       override def refreshFriends(): IO[FriendListResponse] = IO.pure(FriendListResponse(Nil, Nil, Nil))
       override def listGroups: IO[Either[String, List[GroupSummary]]] = IO.pure(Right(Nil))
-      override def sendGroupAsAgent(groupId: String, body: String): IO[Either[String, String]] = IO.pure(Right("ok"))
+      override def sendGroupAsAgent(
+        groupId: String,
+        body: String,
+        senderBot: Option[SenderBotIdentity]
+      ): IO[Either[String, String]] = IO.pure(Right("ok"))
       override def listFriends: IO[Either[String, FriendListResponse]] =
         IO.pure(Right(FriendListResponse(Nil, Nil, Nil)))
 

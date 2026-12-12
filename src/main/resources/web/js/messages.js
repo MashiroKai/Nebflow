@@ -8,7 +8,7 @@ import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
-import { resolveBotIdentity } from './components/botIdentityPill.js';
+import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread } from './botUnread.js';
 import {
@@ -25,14 +25,12 @@ import {
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
   isSwipeBusy, onSwipeIdle,
 } from './components/convSwipeActions.js';
-import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
 // 四条腿的基座单点（chatItem.js）——本文件只给字段与排列变体。
-import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter, resolveLineFooterPlan } from './chatItem.js';
-// bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点（收编前本处
-// 直接拼 `bubble ${out ? 'user' : 'peer'}`，归属方语义散在模板串里）。
-import { bubbleClass, bubbleSideOfOutgoing } from './bubbleSide.js';
+import { stackGroupFooter } from './chatItem.js';
+// bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点。本文件行结构已交
+// messageRow（词表里自行取用），此处**零**气泡类拼装（禁第二处）。
 import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs } from './utils.js';
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
@@ -41,7 +39,11 @@ import { onMessage, onReconnect, onDisconnect } from './ws.js';
 import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
-import { renderFmBubbleContent } from './chat.js';
+import { fmTextNode } from './chat.js';
+// 消息行**唯一装配器**（作者令 2026-12-12 五批）：行壳 / 作者槽 / 引用块 / 气泡 /
+// 附件区 / footer 归属 / 叠卡展开态监听全部收口在 js/chat/messageRow.js 一处。本模块
+// 只提供数据（正文节点、引用块节点、附件卡节点、footer 字段），禁再自拼行结构（R1）。
+import { messageRow, recomposeRow } from './chat/messageRow.js';
 // 输入条足迹发布（末条被输入条遮挡批 2026-12-05）：手机层会话页末端净空的输入条层
 // 由实测供给，不再用 CSS 常量（单源 = js/mobile/bottomChrome.js）。
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
@@ -3856,7 +3858,9 @@ function buildStackGroupDownloadKey(entrys) {
   }
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const host = btn.closest('.fm-att');
+    // 宿主 = 卡或**行**（批2 起文件下载键在行 footer，不在卡内 —— `.fm-att` 缺席时
+    // 退回行根，下载腿的进度/失败态仍落在同一可见宿主上）。
+    const host = btn.closest('.fm-att') || btn.closest('.row');
     if (!host) return;
     list.forEach((en) => {
       if (en.kind === 'device') void downloadDeviceSavedAttachment(en.att, host, btn, en.src);
@@ -3874,29 +3878,32 @@ function setDownloadIcon(btn) {
 
 /** 文件/状态附件卡：主会话文件面（`.file-card`：图标 + 名称 + footer 信息行）。
  *  footer 信息行 = `[类型, 大小, 状态段]`（状态段 = 过期/上传中/不可读/设备传输态——
- *  信息结构等价适配，申报）。可下载（ready / 设备有本机件）⇒ 下载键挂**标准组件
- *  `trailing` 参数位**（主会话 `.fwd-btn` 圆键同位同几何；字形 = 下载——fm 下载入口
- *  的信息结构位，申报）；不可下载态不挂键（§B.7 ③ 禁可点但点了报错，逐字保留）。 */
+ *  信息结构等价适配，申报）。**卡尾恒为「在 Canvas 打开」**、整卡点击 = 同一动作，
+ *  动作由 `item.open` 能力承载（= previewAttachmentOf 流式开 Canvas，作者令 2026-12-12
+ *  R2）；**下载键不在卡上**，统一由行 footer 承担（attachmentCards 的 dlKeys）。
+ *  不可下载/不可预览态：`open: false` ⇒ 不挂卡尾键也不挂卡级点击（§B.7 ③ 禁死键）。 */
 function buildFileAttachmentCard(att, kind, name, src) {
   const downloadable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
-  const card = buildFileCard(
-    { kind: 'file', name, ext: extOf(name), size: (att && att.size) || 0 },
-    {
-      onOpen: null,
-      trailing: downloadable ? buildDownloadKey(att, kind, src) : null,
-      subNote: kind === 'ready' ? '' : kind === 'device'
-        ? deviceTransferText(att)
-        : t(ATT_NOTE_KEY[kind] || 'messages.attachUnreadable'),
-    },
-  );
-  card.classList.add('fm-att', `fm-att-${kind}`);
-  if (!downloadable) card.setAttribute('aria-disabled', 'true');
-  if (kind === 'device') appendDeviceExtras(card, att, kind);
   const previewable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob'
       ? canPreviewName(String(name))
       : canPreviewLocalPath(src.path)));
+  /** @type {any} */
+  const item = {
+    kind: 'file', name, ext: extOf(name), size: (att && att.size) || 0,
+    // item 能力：打开 = 好友面流式预览（卡不知道 bot 窗是 openPopArtifact）。
+    open: previewable ? () => previewAttachmentOf(att, card, kind, src) : false,
+  };
+  const card = buildFileCard(item, {
+    subNote: kind === 'ready' ? '' : kind === 'device'
+      ? deviceTransferText(att)
+      : t(ATT_NOTE_KEY[kind] || 'messages.attachUnreadable'),
+  });
+  card.classList.add('fm-att', `fm-att-${kind}`);
+  card.dataset.attState = kind;
+  if (!downloadable) card.setAttribute('aria-disabled', 'true');
+  if (kind === 'device') appendDeviceExtras(card, att, kind);
   if (previewable) {
     makeCardPreviewable(card, att, () => previewAttachmentOf(att, card, kind, src));
   }
@@ -4028,7 +4035,8 @@ function buildDownloadKey(att, kind, src, opts = {}) {
   btn.addEventListener('click', (e) => {
     // 角标位在可点面（媒体面/叠卡展开行）内：阻止冒泡成宿主的预览/翻页动作。
     e.stopPropagation();
-    const host = btn.closest('.fm-att');
+    // 宿主 = 卡或**行**（批2：文件下载键在行 footer；媒体卡角标键仍在卡内，两处同一条解析）。
+    const host = btn.closest('.fm-att') || btn.closest('.row');
     if (!host) return;
     if (kind === 'device') void downloadDeviceSavedAttachment(att, host, btn, src);
     else void downloadAttachment(att, host, btn);
@@ -4931,56 +4939,63 @@ function syncFailedBar() {
   }
 }
 
-function fillBubble(bubble, m, conv) {
-  const atts = m && Array.isArray(m.attachments) ? m.attachments : [];
+/** 气泡行内容**数据**装配（消息行统一批 2026-12-12）：正文节点 + 引用块节点。行结构
+ *  （谁放泡内、谁放泡上、顺序、footer 归属）一律由 js/chat/messageRow.js 决定 —— 本函数
+ *  只产出数据，不再写进任何气泡节点（禁第二处结构拼装，R1）。 */
+function fmBodyParts(m, conv, atts) {
   const raw = (m && m.body) || '';
   const quote = parseQuoteBody(raw);
-  const quoteCoord = quote ? quoteCoordOf(m, conv) : null;
   const body = quote ? quote.reply : raw;
+  // 占位正文（媒体独占消息的路径占位串）在附件在场时不上屏（既有口径逐字保留）。
   const hidePlaceholder = atts.length > 0 && body !== '' && body === attPlaceholderBody(atts);
-  return renderFmBubbleContent(bubble, {
-    quoteNode: quote ? quoteBlockEl(quote, quoteCoord) : null,
-    body,
-    hidePlaceholder,
+  const quoteNodes = quote
+    ? [quoteBlockEl(quote, quoteCoordOf(m, conv))].filter(Boolean)
+    : [];
+  const textNode = hidePlaceholder ? null : fmTextNode(body, {
     looksLikeMarkdown,
     bindExtLinks: bindMdExtGate,
-    attachments: atts,
-    buildAttachmentGroup: attachmentGroup,
   });
+  return { quoteNodes, textNode, body, hidePlaceholder };
 }
 
-/** 附件组装配（**单点**，fm-att-component-lib 批）：媒体分组 → 叠卡/平面卡/文件卡，
- *  全部出自 popArtifacts 标准组件（数据参数化入、DOM 出；本函数零形态代码——判据、
- *  分组、QA 标记之外无任何 DOM 装配）。返回 `.fm-att-list` 卡区元素或 null。
+/** 附件卡节点装配（**单点**，fm-att-component-lib 批）：媒体分组 → 叠卡/平面卡/文件卡，
+ *  全部出自 popArtifacts 标准组件（数据参数化入、DOM 出）。返回
+ *  `{ cards, dlKeys }` —— 卡区容器（`.fm-att-list`）由 messageRow 建（容器名是行词汇，
+ *  不是调用方覆盖位）；**文件档的下载键上移到行 footer**（作者令 2026-12-12 批2：
+ *  「下载统一进 footer，多件走整组键」——卡尾恒为「在 Canvas 打开」，卡不再挂下载键）。
  *  媒体件 entry = {att, kind, name, src, itemKind, downloadable}（叠卡动作/字节腿
  *  按件闭包引用）。 */
-function attachmentGroup(atts) {
+function attachmentCards(atts) {
   const mediaEntrys = [];
-  const fileAtts = [];
+  const fileEntrys = [];
   for (const att of atts) {
     const kind = attStateOf(att);
+    const src = kind === 'device' ? deviceByteSourceOf(att) : null;
+    const downloadable = kind === 'ready'
+      || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
     if (mediaFaceKindOf(att, kind, null) === 'media') {
       const name = (att && att.name) || t('messages.attachUnnamed');
-      const src = kind === 'device' ? deviceByteSourceOf(att) : null;
       const itemKind = isVideoAttachmentName(String(name)) ? 'video' : 'image';
-      const downloadable = kind === 'ready'
-        || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
       mediaEntrys.push({ att, kind, name, src, itemKind, downloadable });
     } else {
-      fileAtts.push(att);
+      fileEntrys.push({ att, kind, name: (att && att.name) || '', src, downloadable });
     }
   }
-  if (!mediaEntrys.length && !fileAtts.length) return null;
-  const list = attachmentArea('fm-att-list');
+  const cards = [];
+  if (!mediaEntrys.length && !fileEntrys.length) return { cards, dlKeys: [] };
   if (mediaEntrys.length >= 2) {
     const stack = buildMediaStackGroup(mediaEntrys);
-    if (stack) list.appendChild(stack);
+    if (stack) cards.push(stack);
   } else {
-    mediaEntrys.forEach(e => list.appendChild(attachmentCard(e.att)));
+    mediaEntrys.forEach(e => cards.push(attachmentCard(e.att)));
   }
-  fileAtts.forEach(att => list.appendChild(attachmentCard(att)));
-  if (!list.childElementCount) return null;
-  return list;
+  fileEntrys.forEach(e => cards.push(attachmentCard(e.att)));
+  // footer 下载键：单件 = 该件键；多件 = 整组键（任一不可下载即整键禁用，零假按钮）。
+  const dl = fileEntrys.filter(e => e.att);
+  let dlKeys = [];
+  if (dl.length >= 2) dlKeys = [buildStackGroupDownloadKey(dl.filter(e => e.downloadable).length === dl.length ? dl : [])].filter(Boolean);
+  else if (dl.length === 1 && dl[0].downloadable) dlKeys = [buildDownloadKey(dl[0].att, dl[0].kind, dl[0].src)].filter(Boolean);
+  return { cards, dlKeys };
 }
 
 // ── 气泡方向判据（P5 修复 · 单点）─────────────────────────
@@ -5126,86 +5141,166 @@ function buildInboundMessageAvatar(m, conv) {
   return avWrap;
 }
 
+/** 代发消息的 bot 身份（批5 加性 wire 键 `senderBot`）：`{ id, name }` 或 null。
+ *  `name` 只是**接收方无该 bot 时**的 fallback —— 头像与名字的真源 = 接收方 bot store
+ *  实时解析（createBotIdentityPill 单点，禁在此读缓存快照造第二套名称拼装）。 */
+function senderBotOf(m) {
+  const sb = m && m.senderBot;
+  if (!sb || typeof sb !== 'object') return null;
+  const id = String(sb.id || sb.botId || '').trim();
+  if (!id) return null;
+  const name = String(sb.name || '').trim();
+  return { id, name };
+}
+
+/** 行首作者槽（数据面）：入站好友/成员 ⇒ 既有头像 + 群发送者名。
+ *  槽的**结构**（直接子节点、顺序）由 messageRow 落，这里只回答「谁」。
+ *  🔴 代发 bot 身份**不在本槽**（作者令 2026-12-12 09:41：头像与 BOT 名字放 footer 原
+ *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。 */
+function fmAuthorSpec(m, conv, out) {
+  if (out) return null;
+  const avatar = buildInboundMessageAvatar(m, conv);
+  // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
+  // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
+  if (conv.kind === 'group' && m.senderId) {
+    return { avatar: avatar || undefined, name: groupSenderNameOf(conv, m.senderId), senderId: m.senderId };
+  }
+  return avatar ? { avatar } : null;
+}
+
+/** 行 footer 动作组（复制 / 转发给 agent / 引用）。**只造节点，不落位** —— 落位与分隔符
+ *  由 messageRow 的归属裁定决定（组 footer 在场时并入组 footer）。 */
+function fmRowActions(getWrap, conv, m) {
+  const actions = el('span', 'fm-msg-actions');
+  const copyBtn = el('button', 'fm-msg-act msg-copy');
+  copyBtn.innerHTML = '<i data-lucide="copy"></i>';
+  copyBtn.title = t('messages.copy');
+  copyBtn.setAttribute('aria-label', t('messages.copy')); // title 不保证被 AT 播报
+  // 三窗口 footer 统一（2026-09-14 作者七答）：复制成功反馈 + await/catch（未处理
+  // Promise 拒绝曾在实测里报 pageerror: Write permission denied）。
+  let copyResetTimer = null;
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(m.body || '');
+      copyBtn.innerHTML = '<i data-lucide="check"></i>';
+      copyBtn.classList.add('copied');
+      createIconsIn(copyBtn);
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => {
+        copyBtn.innerHTML = '<i data-lucide="copy"></i>';
+        copyBtn.classList.remove('copied');
+        createIconsIn(copyBtn);
+      }, 1500);
+    } catch (err) {
+      console.error('[messages] Copy failed:', err);
+      markCopyFailed(copyBtn);
+    }
+  });
+  const fwd = el('button', 'fm-msg-act');
+  fwd.innerHTML = '<i data-lucide="forward"></i>';
+  fwd.title = t('messages.forwardToAgent');
+  fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
+  fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
+  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
+  const quoteIcon = quoteEntryIconNode();
+  if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
+  quoteBtn.title = t('messages.quote');
+  quoteBtn.setAttribute('aria-label', t('messages.quote'));
+  quoteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startQuote(getWrap(), conv);
+  });
+  actions.appendChild(copyBtn);
+  actions.appendChild(fwd);
+  actions.appendChild(quoteBtn);
+  return actions;
+}
+
+/** 行 footer 字段（数据面）：徽标 + 纯时钟时间 + 动作组。
+ *  日期行上移批（2026-11-06）口径不变：footer 时间 = **纯时钟** `formatHm`，日期层只在
+ *  跨天居中行 `.fm-day-sep`；`data-ts` / `data-ts-text` / bindTimeToggle 三契约由基座落。
+ *  代发身份（作者令 2026-12-12 09:41）：有 `senderBot` ⇒ **footer 内原「Agent 代发」位**
+ *  换成 Bot 头像 + Bot 名字（单点组件 createBotIdentityPill 的 compact 档，实时解析 +
+ *  订阅 + 主题令牌全在组件里）；键缺席（旧服务端）⇒ **降级**为通用「Agent 代发」徽章
+ *  （旧行为逐字保留）。身份件是**数据节点**（同上附件卡口径），落位/分隔符由基座给。 */
+function fmFooterSpec(m, conv, timeMs, actions, bot) {
+  const badges = [];
+  // 批 D（作者裁定 2026-09-14）：徽标**两端渲染**、无抑制逻辑（out 只决定左右/对齐）。
+  // 群版文案 = 同一枚通用徽章（作者 2026-09-16 决策卡 F1），全站一个键。
+  if (bot) {
+    badges.push({
+      node: createBotIdentityPill({
+        botId: bot.id,
+        fallbackName: bot.name,
+        size: 14,
+        variant: 'compact',
+        className: 'fm-msg-agent-bot',
+      }),
+    });
+  } else if (isAgentSent(m)) {
+    badges.push({ className: 'fm-msg-agent-badge', text: t(AGENT_BADGE_TEXT_KEY) });
+  }
+  if (hasForwarded(fwdKeyOf(conv, m.id))) badges.push({ className: 'fm-msg-forwarded-badge', text: t('messages.forwarded') });
+  return {
+    badges,
+    actions,
+    alwaysTime: true,
+    timeText: timeMs ? formatHm(timeMs) : '',
+    timeFormat: 'clock',
+  };
+}
+
 /** 会话窗气泡行构造器。`export` 面 = 真渲染验收锚点
  *  （tests/bubble-side-color.spec.mjs 用它把夹具消息过一遍**真渲染器**再读
  *  computed backgroundColor —— 不手抄 DOM、不靠肉眼）。运行期唯一调用方是本模块
  *  内部的 renderMessages/appendMessage 等路径，导出不改变任何行为。 */
-export function bubbleEl(m, conv) {
+/** 行装配数据（**唯一描述体**）：首帧装配（bubbleEl）与 keyedDiff 复用腿的原地重组
+ *  （recomposeRow）共用同一份 —— 两腿同形，禁第二份 spec。 */
+function friendRowSpec(m, conv, getWrap) {
   const out = resolveOut(m, conv);
-  const wrap = el('div', `fm-msg ${out ? 'out' : 'in'}`);
-  wrap.dataset.messageId = m.id;
-  wrap.dataset.body = m.body || '';
-  wrap.dataset.createdAt = String(toEpochMs(m.createdAt) || '');
-  // QA 断言面（附件）：条目数 + 逐条呈现态 + 签名（keyedDiff 收敛判据同源）。
-  wrap.dataset.attachments = attSig(m);
-  wrap.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
-  // 设备会话统一批 MVP-1：来源面落 dataset（QA 断言面 + 徽章判据同源）。缺省 `user`。
-  // 🔴 收端只为**提示级**渲染（设计卡 §9 P3）：wire `origin` 未经服务端强制，
-  // 不构成「agent 发」的定论；服务端强制属 MVP-2。
-  wrap.dataset.origin = (m && m.origin === 'agent') ? 'agent' : 'user';
+  const atts = Array.isArray(m.attachments) ? m.attachments : [];
+  const timeMs = toEpochMs(m.createdAt);
+  const parts = fmBodyParts(m, conv, atts);
+  const plan = attachmentCards(atts);
+  const bot = senderBotOf(m);
+  const actions = fmRowActions(getWrap, conv, m);
+  // 文件下载键 = 行 footer 的一部分（作者令批2：下载统一进 footer，多件走整组键）：
+  // 卡尾只留「在 Canvas 打开」，键按件序前置在复制/转发/引用之前。
+  if (plan.dlKeys.length) actions.prepend(...plan.dlKeys);
+  return {
+    variant: 'friend',
+    id: m.id,
+    ts: timeMs,
+    side: out ? 'user' : 'ai',
+    author: fmAuthorSpec(m, conv, out),
+    // 代发身份（数据面）：装配器据此落 `agent-row` 标记；身份的**呈现**在 footer 徽章里。
+    senderBot: bot,
+    quote: parts.quoteNodes,
+    text: parts.textNode ? { node: parts.textNode } : null,
+    files: plan.cards,
+    footer: fmFooterSpec(m, conv, timeMs, actions, bot),
+    dataset: {
+      body: (m && m.body) || '',
+      createdAt: String(timeMs || ''),
+      // QA 断言面（附件）：条目数 + 逐条呈现态 + 签名（keyedDiff 收敛判据同源）。
+      attachments: attSig(m),
+      attCount: String(atts.length),
+      // 设备会话统一批 MVP-1：来源面落 dataset（QA 断言面 + 徽章判据同源）。缺省 `user`。
+      // 🔴 收端只为**提示级**渲染（设计卡 §9 P3）：wire `origin` 未经服务端强制，
+      // 不构成「agent 发」的定论；服务端强制属 MVP-2。
+      origin: (m && m.origin === 'agent') ? 'agent' : 'user',
+      // 代发身份（批5 加性键）：QA 断言面 + 降级判据同源（键缺席 ⇒ 不落 dataset）。
+      ...(bot ? { senderBot: bot.id } : null),
+    },
+  };
+}
 
-  // 气泡 = 主会话面**同一个类族**（四会话统一批 2026-11-05，作者令「普通消息气泡、
-  // 自己的与他人气泡……与主 agent 面同款」）：`bubble` 基类承担几何/字阶/行高/底色
-  // （chat.css `.bubble` 单点），方向只选**角色类** —— 出向 = `user`（= 主会话自己
-  // 的气泡），入向 = `peer`（= 对方；与 `.bubble.ai` 同一条声明块，见 chat.css
-  // `:is(.bubble.ai, .bubble.peer)`：入向气泡在主会话叫 ai、在会话窗叫 peer，
-  // **样式只有一份**）。旧 `.fm-msg-bubble` 保留为宿主钩子（滚动/断词/QA 断言面）。
-  //
-  // 🔴 bubble-side-color 批（2026-11-06）：**归属方**由 js/bubbleSide.js 单点决定
-  // （出向=我方绿 / 入向=对方白），本处只把结论交给 bubbleClass()；底色本身由
-  // css/glass.css「气泡归属方底色单点」块消费令牌，本文件零色值。
-  const side = bubbleSideOfOutgoing(out);
-  // 外壳类拼写走 chatUi.fmBubbleRowClass()（chat-ui-package 批④词表收口：
-  // `fm-msg-bubble` 不再本文件直写）；内芯（角色/归属方类）仍由 bubbleClass() 单点。
-  const bubble = messageBubbleNode(fmBubbleRowClass(bubbleClass(out ? 'user' : 'peer', side)));
-  bubble.dataset.bubbleSide = side;
-  if (!out) {
-    const msgAv = buildInboundMessageAvatar(m, conv);
-    if (msgAv) {
-      wrap.classList.add('fm-msg-has-avatar');
-      wrap.appendChild(msgAv);
-    }
-  }
-  // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
-  // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
-  if (conv.kind === 'group' && !out && m.senderId) {
-    const sender = el('div', 'fm-msg-sender', groupSenderNameOf(conv, m.senderId));
-    sender.dataset.senderId = String(m.senderId);
-    wrap.appendChild(sender);
-  }
-  // 卡出泡（fm-att-component-lib 批 2026-11-02）：附件组 = 泡的**兄弟节点**（自由卡区，
-  // 主会话 user-media 同构——卡不带泡 chrome）。媒体独占消息（占位正文被隐藏、无可见
-  // 文本/引用）⇒ 泡不渲染（卡区就是消息面）；无附件的空正文消息照旧渲染泡（既有
-  // 形态零变化）。行内序：sender → 泡 → 附件组 → meta。
-  const attGroup = fillBubble(bubble, m, conv);
-  const bubbleVisible = bubble.childElementCount > 0 || !attGroup;
-  if (bubbleVisible) wrap.appendChild(bubble);
-  // 行 footer 归属裁定（chatmeta 批 2026-12-01 作者令「每个可见行恰好一个 footer；
-  // 叠卡共用一枚；无内容行零 footer」）：组 footer 在场 ⇒ 组 footer 即该行唯一
-  // footer（时间/动作并入，meta 退场）；无可见内容 ⇒ 双双退场（禁孤儿 footer）。
-  const gf = attGroup ? /** @type {any} */ (attGroup).nfStackGroupFooter : null;
-  const lineFooterPlan = resolveLineFooterPlan({
-    bubbleVisible,
-    hasAttGroup: !!attGroup,
-    attGroupChildren: attGroup ? attGroup.childElementCount : 0,
-    hasGroupFooter: !!gf,
-  });
-  if (attGroup) {
-    wrap.appendChild(attGroup);
-    // 卡区加宽标记（叠卡盒 220 + 扇形出画 + 「展开 N」角标 ≈ 350px > 行 78% 上限）：
-    // 行放开 max-width（泡宽 = 内容自适应不受影响），CSS 侧 `.fm-msg.fm-msg-atts`。
-    wrap.classList.add('fm-msg-atts');
-    // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态**整组** footer 在场；
-    // 展开态退场（每卡自己的 footer 承担）。态机唯一 = 叠卡组件派发的
-    // NF_POP_EXPANDED 事件，本处只听不另判。
-    if (gf && lineFooterPlan.appendGroupFooter) {
-      wrap.appendChild(gf);
-      attGroup.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
-        const d = /** @type {CustomEvent} */ (e).detail;
-        gf.style.display = d && d.expanded ? 'none' : '';
-      });
-    }
-  }
+export function bubbleEl(m, conv) {
+  /** @type {any} 行节点（footer 动作闭包在装配完成后才被点击，此时已赋值） */
+  let wrap = null;
+  // 行装配 = js/chat/messageRow.js **单点**（行壳 / 作者槽 / 引用块 / 气泡 / 附件区 /
+  // footer 归属 / 叠卡展开态监听）。本处只给数据，禁再写任何行结构（R1）。
+  wrap = messageRow(friendRowSpec(m, conv, () => wrap));
 
   // msgmenu 一期：被引消息 id 挂**气泡节点** dataset（🔴「跳转」的**唯一**预留挂点；
   // 跳转逻辑本批不写）。同一函数也在 `keyedDiff` 复用分支调用（收敛点单一）。
@@ -5265,117 +5360,17 @@ export function bubbleEl(m, conv) {
     openBubbleMenu(e.clientX, e.clientY);
   });
 
-  // footer 元信息 pill = 主会话**同一个组件类**（四会话统一批 2026-11-05）：
-  // `.duration-badge`（chat.css 单点：内距/圆角/戒指影/暗档）+ 时间 `.duration-badge-time`
-  // + 分隔 `.duration-badge-divider` + 复制键 `.msg-copy`。旧 `.fm-msg-*` 类保留为
-  // 宿主钩子（断言面/滚动面引用），几何与配色不再由本文件另写一份。
-  const badges = [];
-  // 批 D（作者裁定 2026-09-14 20:5x「双方可见」）：徽标**两端渲染**、无抑制逻辑
-  // —— 修前判据 `out && isAgentSent(m)` 让接收侧（`out === false`）**永不进入**
-  // 本分支（即便 `origin` 已修复到位，对方也看不到）⇒ 与作者诉求相左。
-  // 放开后 `out` 只决定气泡左右 / 对齐（`resolveOut`），**不再是**徽标的可见性条件。
-  // 服务端零改动（`origin` 生产版同样具备）；`model.rs` 注文「Local rendering
-  // only」的语义摩擦已由作者裁定解除（本批附局限声明）。
-  // 群版文案 = **同一枚**通用徽章（作者 2026-09-16 决策卡 F1）：不再按会话 kind
-  // 选键（`messages.agentGroupBadge` 已删，禁死键/禁两套表述），全站一个键
-  // `AGENT_BADGE_TEXT_KEY`；`isAgentSent` 判据零改动，附件帧与徽章同帧共存
-  // （fillBubble 附件卡渲染与本分支正交 ⇒ 结构性支持 A③ 翻案）。
-  if (isAgentSent(m)) badges.push({ className: 'fm-msg-agent-badge', text: t(AGENT_BADGE_TEXT_KEY) });
-  if (hasForwarded(fwdKeyOf(conv, m.id))) badges.push({ className: 'fm-msg-forwarded-badge', text: t('messages.forwarded') });
-  const timeMs = toEpochMs(m.createdAt);
-  // 日期行上移批（2026-11-06 作者令②「会话流里日期行每条都显……跨天只显示一次」）：
-  //   · footer 时间 = **纯时钟** `formatHm`（12/24 偏好同档）——日期层不再落在
-  //     每条 footer 上（旧 formatFooterTime 分层档：昨天/星期X/M月D日会逐条重复，
-  //     正是作者点名要退役的形态）；
-  //   · 日期层上移到跨天**居中日期行** `.fm-day-sep`（`syncDayLines` 每天只插一条，
-  //     label 单点 = `formatFooterDay`，与主会话 footer 同一 formatter 家族）；
-  //   · `data-ts`（跳转锚）+ `data-ts-text`（时钟就地重排）两契约保留；去掉
-  //     `data-ts-text-format="day"` ⇒ 12/24 切换按纯时钟重排（timeFormat 契约）；
-  //   · `bindTimeToggle` 恒绑（主会话恒绑 ⇒ 热区/键盘/aria 语义三面同款）。
-  // 时间/分隔/动作的 DOM 装配收归 chatItem.messageFooter（消息条目统一基座）——
-  // 本处只给**字段**（纯时钟档 formatHm）与**排列**（fm-msg-time / fm-msg-divider）。
-  // data-ts（跳转锚）/ data-ts-text（时钟就地重排）/ bindTimeToggle 恒绑三条契约
-  // 由基座按 spec 落定（与改前逐字同形）。
-
-  const actions = el('span', 'fm-msg-actions');
-  const copyBtn = el('button', 'fm-msg-act msg-copy');
-  copyBtn.innerHTML = '<i data-lucide="copy"></i>';
-  copyBtn.title = t('messages.copy');
-  copyBtn.setAttribute('aria-label', t('messages.copy')); // title 不保证被 AT 播报
-  // 三窗口 footer 统一（2026-09-14 作者七答）：S14/R3 补复制成功反馈——好友面原
-  // 「零反馈」（实测 domChanged=false / anyToast=false / anyCopiedClass=false），
-  // 现收敛到主对话语义（换对勾图 + `.copied` 绿亮 + 1500ms 复位）；
-  // S15/R4 补 `await` + catch——原写法无 await / 无 catch ⇒ 未处理 Promise 拒绝
-  // （实测 pageerror: Write permission denied），失败现走就地提示。转发键（第 2 颗）
-  // 只随共用类 `.fm-msg-act` 的**样式档**变化，存在性与行为不动（E3）。
-  let copyResetTimer = null;
-  copyBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(m.body || '');
-      copyBtn.innerHTML = '<i data-lucide="check"></i>';
-      copyBtn.classList.add('copied');
-      createIconsIn(copyBtn);
-      clearTimeout(copyResetTimer);
-      copyResetTimer = setTimeout(() => {
-        copyBtn.innerHTML = '<i data-lucide="copy"></i>';
-        copyBtn.classList.remove('copied');
-        createIconsIn(copyBtn);
-      }, 1500);
-    } catch (err) {
-      console.error('[messages] Copy failed:', err);
-      markCopyFailed(copyBtn);
-    }
-  });
-  const fwd = el('button', 'fm-msg-act');
-  fwd.innerHTML = '<i data-lucide="forward"></i>';
-  fwd.title = t('messages.forwardToAgent');
-  fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
-  fwd.addEventListener('click', () => forwardBubble(wrap, conv));
-  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
-  const quoteIcon = quoteEntryIconNode();
-  if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
-  quoteBtn.title = t('messages.quote');
-  quoteBtn.setAttribute('aria-label', t('messages.quote'));
-  quoteBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    startQuote(wrap, conv);
-  });
-  actions.appendChild(copyBtn);
-  actions.appendChild(fwd);
-  actions.appendChild(quoteBtn);
-  // 分隔符 = 主会话**真节点**（`.duration-badge-divider` / 设备面 `.dropbox-msg-divider`
-  // 同族；本面口径类 = `.fm-msg-divider`，sapphire.css 既有定义 1px×10px currentColor
-  // @.2 + flex-shrink:0）—— fm-footer-align 批 2026-11-02：旧形态用
-  // `.fm-msg-actions::before` 伪元素（视觉等价、结构不同），现与主会话同构：真节点、
-  // 同几何、同间距档（pill gap 6 + 1 + 6 = 13px，主会话实测同档）。
-  const meta = messageFooter({
-    extraClass: 'fm-msg-meta',
-    dividerClass: 'fm-msg-divider',
-    timeClass: 'fm-msg-time',
-    alwaysTime: true,
-    timestamp: timeMs,
-    timeText: timeMs ? formatHm(timeMs) : '',
-    timeFormat: 'clock',
-    badges,
-    actions,
-  });
-
-  // 行 footer 落位（chatmeta 批归属裁定）：组 footer 在场 ⇒ 时间/动作并入组 footer
-  // （meta 本体退场，整组只在最下方一枚）；否则 meta = 该行唯一 footer。
-  if (lineFooterPlan.mergeMetaIntoGroupFooter && gf) {
-    const timeEl = meta.querySelector('.duration-badge-time');
-    if (timeEl && !gf.querySelector('.duration-badge-time')) gf.appendChild(timeEl);
-    gf.appendChild(el('span', 'duration-badge-divider fm-msg-divider'));
-    gf.appendChild(actions);
-  } else if (lineFooterPlan.appendMeta) {
-    wrap.appendChild(meta);
-  }
+  // footer / 徽标 / 动作行：字段在装配前已交 messageRow（fmFooterSpec + fmRowActions），
+  // 装配基座 = chatItem.messageFooter，归属裁定 = chatItem.resolveLineFooterPlan —— 三处
+  // 都不在本函数里重复实现（消息行统一批 2026-12-12）。
   // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachCheck`）。
   if (selectionMode) attachCheck(wrap);
+  // 行 footer 落位（组 footer 在场 ⇒ 时间/动作并入；否则 meta 唯一）：已由
+  // messageRow 的 applyFooterAttribution 完成（唯一实现），本处不再落第二次。
   // B-P2 送达态三档（发送中 → 已发送 → 已送达，严禁假已读）：
   // 服务端/缓存已落地的出向消息默认落「已发送」，若回执已到则直接升「已送达」。
   // 临时乐观项（tmp-*）由 armOptimisticText 置 PHASE.SENDING（「发送中」）。
-  if (out && m && m.id !== undefined && m.id !== null && !String(m.id).startsWith('tmp-')) {
+  if (resolveOut(m, conv) && m && m.id !== undefined && m.id !== null && !String(m.id).startsWith('tmp-')) {
     applyPhase(wrap, PHASE.SENT);
     if (conv && conv.kind === 'device') {
       const dst = deviceReceiptStateOf(m.id);
@@ -5499,19 +5494,16 @@ function keyedDiff(flow, msgs, conv) {
       if (node.dataset.attachments !== attSig(m)) {
         node.dataset.attachments = attSig(m);
         node.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
-        const b = node.querySelector('.fm-msg-bubble');
-        // 卡出泡（fm-att-component-lib 批）：文本/引用重填 + 附件组重建（fillBubble
-        // 返回组；泡缺席 = 媒体独占行 ⇒ 直取装配单点）。旧卡区摘除、新卡区插回泡后
-        // （泡缺席 ⇒ 插在 meta 之前）；泡被清空（占位正文隐藏）⇒ 摘泡。节点身份不换
-        // ⇒ 乐观项锚定与滚动锚点不受影响（逐字保留）。
-        const g = b ? fillBubble(b, m, conv)
-          : attachmentGroup(m && Array.isArray(m.attachments) ? m.attachments : []);
-        node.querySelectorAll(':scope > .fm-att-list').forEach(old => old.remove());
-        node.classList.toggle('fm-msg-atts', !!g);
-        if (g && b) b.after(g);
-        else if (g) node.insertBefore(g, node.querySelector('.fm-msg-meta'));
-        if (b && b.isConnected && g && !b.childElementCount) b.remove();
+        // 🔴 footer 缺口修复（作者截图③，2026-12-12）：复用腿原先只重填气泡内容与卡区，
+        // **不重算 footer 归属** —— 该行的 footer 决定被钉在旧形态上（旧形态是叠卡 ⇒ 组
+        // footer 收走了 meta，新形态变文件卡/纯文本 ⇒ 组 footer 消失且 meta 不再补 ⇒
+        // 该行**零 footer**，连续消息之间就缺了那枚分隔 footer）。现统一走
+        // recomposeRow = 与首帧**同一份**装配（同一份 spec、同一套归属裁定），节点身份
+        // 不换（乐观项锚定与滚动锚点不受影响）。
+        recomposeRow(node, friendRowSpec(m, conv, () => node));
         if (m.body !== undefined) node.dataset.body = m.body || '';
+        // 多选态勾选面随重组一并复位（attachCheck 挂在行内）。
+        if (selectionMode) attachCheck(node);
       }
       // msgmenu 一期：复用节点的引用挂点与可用性一并收敛（不变量「新 UI 态必须挂
       // dataset 并在此处收敛」——见 `keyedDiff` 头注）。

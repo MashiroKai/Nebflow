@@ -8,6 +8,7 @@
 
 package nebflow.core
 
+import nebflow.neblink.core.SenderBotIdentity
 import cats.effect.IO
 import io.circe.{Json, JsonObject}
 import nebflow.shared.*
@@ -357,10 +358,25 @@ final case class SocialSearchScanOutcome(
 
 trait FriendServicePort:
   def searchUser(q: String): IO[Either[String, Json]]
-  def sendAsAgent(friendUserId: String, body: String, attachments: List[os.Path] = Nil): IO[Either[String, String]]
+
+  /**
+   * agent 代发（好友腿）。`senderBot` = 本次代发的 bot 身份（批5 2026-12-12 加性可选）——
+   * `None` ⇒ 请求体省 `senderBot` 键，接收端退化为通用「Agent 代发」徽章（旧形态逐字不变）。
+   */
+  def sendAsAgent(
+    friendUserId: String,
+    body: String,
+    attachments: List[os.Path] = Nil,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]]
   def refreshFriends(): IO[FriendListResponse]
   def listGroups: IO[Either[String, List[GroupSummary]]]
-  def sendGroupAsAgent(groupId: String, body: String): IO[Either[String, String]]
+
+  def sendGroupAsAgent(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, String]]
   def listFriends: IO[Either[String, FriendListResponse]]
 
   def listConversationEntries: IO[Either[String, List[SocialConversationEntry]]] =

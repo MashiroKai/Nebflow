@@ -290,8 +290,11 @@ function uploadCardEl(item) {
     }
   }
   const card = buildFileCard(
-    { kind: 'file', name: item.name, ext: extOf(item.name || ''), size: item.size },
-    { onOpen: null, trailing, subNote: '', extras },
+    // 上传中间态：字节尚未落盘 ⇒ 该件**无打开能力**（open:false，禁死键）；取消/重试
+    // 键走标准 `extras` 全宽挂件位（消息行统一批后 buildFileCard 不再收 trailing 覆盖位，
+    // 追加位置与改前逐字同位：extras 在卡尾之前、列表末尾）。
+    { kind: 'file', name: item.name, ext: extOf(item.name || ''), size: item.size, open: false },
+    { subNote: '', extras: [...(extras || []), ...(trailing ? [trailing] : [])] },
   );
   card.classList.add('fm-upload', `fm-upload-${item.state}`);
   card.querySelector('.fc-name').classList.add('fm-upload-name');

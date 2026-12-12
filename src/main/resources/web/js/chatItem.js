@@ -105,6 +105,10 @@ export function messageFooter(spec = {}) {
   };
 
   (spec.badges || []).forEach((b) => {
+    // 节点档（2026-12-12 作者令「头像 + BOT 名字放到 footer 原『Agent 代发』位」）：
+    // 身份件由**单点组件**产出后原样入槽（createBotIdentityPill 的实时解析/订阅/
+    // 主题令牌全在组件里）；本基座只负责位置与分隔符，不认识「谁」。
+    if (b && b.node && b.node.nodeType === 1) { badge.appendChild(b.node); return; }
     const s = document.createElement('span');
     if (b.className) s.className = b.className;
     s.textContent = b.text;

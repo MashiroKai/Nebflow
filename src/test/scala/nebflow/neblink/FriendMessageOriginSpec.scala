@@ -96,7 +96,8 @@ class FriendMessageOriginSpec extends FunSuite:
         origin: Option[String],
         attachmentIds: List[String],
         clientMsgId: Option[String],
-        replyToMessageId: Option[Long]
+        replyToMessageId: Option[Long],
+        senderBot: Option[SenderBotIdentity]
       ) =
         IO { seen += origin }.as(Right(io.circe.Json.obj("conversationId" -> "c1".asJson)))
     c.login("dev", "name", "platform", List(NeblinkEndpoint("10.0.0.5", 1, "lan"))).unsafeRunSync()
@@ -118,7 +119,8 @@ class FriendMessageOriginSpec extends FunSuite:
         origin: Option[String],
         attachmentIds: List[String],
         clientMsgId: Option[String],
-        replyToMessageId: Option[Long]
+        replyToMessageId: Option[Long],
+        senderBot: Option[SenderBotIdentity]
       ) =
         IO { seen += origin }.as(Right(io.circe.Json.obj("conversationId" -> "c1".asJson)))
     c.login("dev", "name", "platform", List(NeblinkEndpoint("10.0.0.5", 1, "lan"))).unsafeRunSync()

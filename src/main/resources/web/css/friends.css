@@ -1260,15 +1260,19 @@ button.fm-req-decline:focus-visible {
    —— 会话窗不再从 `--msg-bubble-max-w`（78%，现仅 dropbox 面消费）取数。 */
 /* Row-shell direction was accidentally removed from sapphire.css by the
    four-thread unification. Shared bubble styling does not replace row layout. */
-.fm-msg {
-  display: flex;
+/* 行壳词表已并入 `.row`（作者令 2026-12-12 批4「`.fm-msg` 并入 `.row` 词表」）：
+   共用几何（display / min-width）由 css/chat.css `.row` **单点**给，本块只留会话窗
+   **差异档**（列向 / 泡宽上限 / 不出入场动画 / 零外距——间距由消息流容器 gap 承担）。
+   `.fm-msg` 类名保留为 QA/断言钩子（禁删：测试与探针按它寻址）。 */
+.row.fm-msg {
   flex-direction: column;
-  min-width: 0;
   max-width: var(--ds-bubble-max-w);
+  margin: 0;
+  animation: none;
 }
-.fm-msg.out { align-self: flex-end; align-items: flex-end; }
-.fm-msg.in { align-self: flex-start; align-items: flex-start; }
-.fm-msg > .bubble { max-width: 100%; }
+/* 方向档并入 `.row.out` / `.row.in`（chat.css 与 `.row.user`/`.row.ai` 同一块单源）——
+   会话窗行只带 out/in，不带 user/ai。 */
+.row.fm-msg > .bubble { max-width: 100%; }
 
 /* Author selection: use the primary conversation bubble and footer styling on
    desktop as well as mobile; retain only the FM row layout above. */
@@ -1348,8 +1352,8 @@ button.fm-req-decline:focus-visible {
 .fm-msg .pop-stack-area { width: max-content; max-width: 100%; }
 .fm-msg.out .pop-stack-area > .pill { margin-right: var(--ds-space-8); }
 .fm-msg.in .pop-stack-area > .pill { order: 3; margin-left: var(--ds-space-8); }
-.fm-msg.out .pop-stack-view .media-layer.layer-mid { transform: translateX(-14px) rotate(-2deg); }
-.fm-msg.out .pop-stack-view .media-layer.layer-back { transform: translateX(-26px) rotate(-3.5deg); }
+/* 叠卡扇形两条 transform 规则已并入 chat.css「叠卡扇形单点」块（批4 去重：与本文件
+   原 .fm-msg.out 两条逐字相同，禁两份）。 */
 
 /* 下载键（主会话 `.msg-copy.msg-dl` 键族；字形 = popArtifacts 单点导出）：
    文件卡卡尾 = `.fwd-btn` 位（margin-left:auto）；媒体卡 = `.pop-media-canvas` 角标位。
@@ -1676,6 +1680,30 @@ button.fm-req-decline:focus-visible {
   padding: var(--ds-space-hair) var(--ds-space-2);
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* footer 内 Bot 身份（作者令 2026-12-12 09:41「就把头像和 BOT 的名字放到 footer 那里
+   显示就好了」）：落在**原「Agent 代发」徽章位**（footer 首件，时间之前）。
+   形态 = 与通用徽章同族（etched 底 + pill 半径 + meta 字阶），差异只有「有头像」——
+   头像与名字由 components/botIdentityPill.js 单点产出（含实时解析/订阅/主题令牌），
+   本规则只做 footer 语境的紧凑化与基线对齐：高度不超过既有一行（时间/动作组基线不动），
+   禁在此复写第二套头像或第二套名称拼装。 */
+.duration-badge > .fm-msg-agent-bot {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--ds-space-hair);
+  max-width: 148px;
+  padding: 1px var(--ds-space-2) 1px 2px;
+  background: var(--glass-etched-bg);
+  border: 1px solid var(--glass-etched-border);
+  color: var(--color-frame-text-muted, var(--color-text-muted));
+  vertical-align: baseline;
+}
+.duration-badge > .fm-msg-agent-bot .bot-identity-pill-name {
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 /* 操作组（复制 / 转发）= 常显。作者 2026-09-12 裁定 3：「复制和转发按钮一直

@@ -37,10 +37,15 @@ import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js'
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）：历史重放两腿与 live 腿同点渲染。
 import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 import { createDurationBadgeElement, createMsgFooterBadge, buildInjectedRow, bindCollapsibleToggle, renderAskUserHistory, buildCompactCardRow, sameAskCards, applyThinkingWindowCap } from './chat.js';
+// 轮时长语料的**同一**取词函数（#346 汇总行回读 data-nf-phrase；禁第二份拼法）。
+import { pickTurnPhrase } from './chat/durationBadges.js';
 // pop-upgrade 批(2026-10-03):Pop 工件载荷面(叠卡/文件卡片)单一真源——live
 // (chat.js renderTool)与两条历史重放路共用本模块;popArtifacts 不 import chat.js
 // (chat.js 的 openPopArtifact/popArtifactFromInput 已移入该处再 re-export,无环)。
 import { isPopPayload, parsePopPayload, buildPopArtifactRow, renderPopToolRow, applyLegacyPopCard, buildUserMediaRow, unifyUserMediaFace } from './popArtifacts.js';
+// 消息行**唯一装配器**（作者令 2026-12-12 批3）：历史重放腿与 live 腿（chat.js）**成对**
+// 用同一装配器 —— 两腿同形，刷新不变样（禁任一侧另拼行壳/气泡/footer 归属）。
+import { messageRow, applyRowFooter, bubbleOfRow } from './chat/messageRow.js';
 // msgchip-provenance 批（2026-11-01）：渠道/平台来源注记剥离单点（与 live 腿 chat.js
 // renderUserBubble、牌窗 msgTokenChip 同一实现）。
 import { stripChannelProvenance } from './channelProvenance.js';
@@ -722,15 +727,6 @@ export function restoreFromStorage(opts = {}) {
       const next = msgs[i + 1];
       const isSkillActivation = next && next.type === 'system' && next.i18nKey === 'slash.skillActivated';
       const skillName = isSkillActivation ? (next.params && next.params.skillName) : null;
-      const row = document.createElement('div');
-      row.className = 'row user';
-      // Ask ANSWER marker — same contract as the backend-history leg below
-      // (AskUser 强制展开修令 2026-10-06): mid-turn, never a turn opener.
-      if (m.answerOf) row.dataset.nfAskAnswer = m.answerOf;
-      // tool-card-leak-on-reload 批（2026-11-02）：回合内插话行标——与后端历史腿
-      // 同一 DOM 契约（data-nf-mid-turn = 该 user 行不是轮起点；turnGroup 的段边界
-      // 单点判据据此把同一引擎回合保持为一段）。缺席（旧缓存行/普通开轮行）⇒ 不落标。
-      if (m.midTurn === true) row.dataset.nfMidTurn = '1';
       // 媒体统一适配批（2026-10-20）：存量「已存至」行级换算（单点
       // unifyUserMediaFace）——识别命中 ⇒ 媒体行接管、文本气泡隐去；否则逐字现状。
       const userUnified = unifyUserMediaFace(m.text, m.attachments);
@@ -738,32 +734,39 @@ export function restoreFromStorage(opts = {}) {
       // 注入头 / 附件路径指针行剥除（单点 channelProvenance；与 live 腿 chat.js
       // renderUserBubble 同一实现，两条恢复腿同源）。
       userUnified.text = stripChannelProvenance(userUnified.text).text;
+      // 正文节点（数据）：skill 激活行 = label + 纯文本两件组成同一文本节点。
+      let userTextNode = null;
       if (userUnified.text) {
-        const bubble = document.createElement('div');
-        bubble.className = 'bubble user';
+        userTextNode = document.createElement('div');
         if (isSkillActivation && skillName) {
           const label = document.createElement('div');
           label.className = 'ask-label';
           label.textContent = t('chat.skillLabel', { skill: skillName });
           const content = document.createElement('div');
           content.textContent = userUnified.text;
-          bubble.appendChild(label);
-          bubble.appendChild(content);
+          userTextNode.appendChild(label);
+          userTextNode.appendChild(content);
         } else {
-          const t = document.createElement('div');
           // Plain-text face with mention spans (mention-render batch):
           // identical output when nothing matches; user text never enters
           // markdown on a restore path either.
-          appendUserTextWithFences(t, userUnified.text || '');
-          bubble.appendChild(t);
+          appendUserTextWithFences(userTextNode, userUnified.text || '');
         }
-        row.appendChild(bubble);
       }
+      // 行装配 = messageRow（与 live 腿同一份实现）：Ask ANSWER marker / 回合内插话标
+      // 走 dataset 数据位；footer = A 档（时间 + 复制）。
+      const row = messageRow({
+        variant: 'bot',
+        side: 'user',
+        ts: m.timestamp || undefined,
+        text: userTextNode ? { node: userTextNode } : null,
+        footer: ((m.timestamp && m.timestamp > 0) || m.text) ? { copyText: userUnified.text } : null,
+        dataset: {
+          ...(m.answerOf ? { nfAskAnswer: m.answerOf } : null),
+          ...(m.midTurn === true ? { nfMidTurn: '1' } : null),
+        },
+      });
       const storageMediaRow = buildUserAttachmentRows(row, userUnified.atts, m.timestamp);
-      // Unified v1.2 footer pill (time + copy; copy-only when no timestamp)
-      if ((m.timestamp && m.timestamp > 0) || m.text) {
-        row.appendChild(createAiCopyBadge(m.timestamp, userUnified.text));
-      }
       chat.appendChild(row);
       // #491 主题三 (AC-S4): the independent media card row follows the user
       // row — same shape and order the live path builds.
@@ -809,11 +812,11 @@ export function restoreFromStorage(opts = {}) {
       const isTurnTerminal = m.terminal === true;
       const hasDuration = m.durationMs != null && m.durationMs > 0;
       if (m.text || isTurnTerminal || hasDuration) {
-        const row = document.createElement('div');
-        row.className = 'row ai';
+        // 行壳 / 气泡 = messageRow 单点（与 live 腿 chat.js appendAiText 成对迁入）。
+        const rowMeta = messageRow({ variant: 'bot', side: 'ai', text: null, footer: null });
         // 零正文终轮行（footer-leak 批 2026-11-22）：无气泡、仅余徽章 ⇒ 整行收起
         // （display:none，DOM 保留：turnGroup 仍读 terminal/nfPhrase 判 done）。
-        if (!m.text) row.classList.add('row-empty-final');
+        if (!m.text) rowMeta.classList.add('row-empty-final');
         if (m.text && isBotOnboardingMarker(m.text)) {
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai ob-ghost-seat';
@@ -822,9 +825,9 @@ export function restoreFromStorage(opts = {}) {
           chat.appendChild(row);
           return;
         }
+        const row = rowMeta;
         if (m.text) {
-          const bubble = document.createElement('div');
-          bubble.className = 'bubble ai';
+          const bubble = bubbleOfRow(row);
           // report 块可见性批（作者令 2026-11-20）：只对**源头身份为 root** 的行
           // 摘除面生效（`m.isRoot === true`，缺席 = 旧存量/子会话 ⇒ 全文渲染，
           // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
@@ -855,11 +858,16 @@ export function restoreFromStorage(opts = {}) {
           // 这轮引擎窗口内」的时间戳蕴含推断（零迁移降级路径）。
           if (hasDuration) row.dataset.nfTurnDuration = String(m.durationMs);
         }
+        // footer 落位 = messageRow 的归属实现（单点）：duration 元数据档（#346 汇总行
+        // 回读 data-nf-phrase/model）+ 时间/复制由基座落。
         if (hasDuration) {
-          const badge = createDurationBadgeElement(m.durationMs, m.model, i, m.timestamp, m.text);
-          row.appendChild(badge);
+          applyRowFooter(row, {
+            variant: 'bot',
+            ts: m.timestamp || undefined,
+            footer: { copyText: m.text, duration: { phrase: pickTurnPhrase(m.text, m.durationMs, i), model: m.model } },
+          });
         } else {
-          row.appendChild(createAiCopyBadge(m.timestamp, m.text));
+          applyRowFooter(row, { variant: 'bot', ts: m.timestamp || undefined, footer: { copyText: m.text } });
         }
         chat.appendChild(row);
       }

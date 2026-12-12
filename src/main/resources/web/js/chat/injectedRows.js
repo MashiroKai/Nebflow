@@ -945,11 +945,9 @@ function buildTakeoverPopCard(initialParams) {
   let params = { ...initialParams };
   let stopWatch = null;
   const dedupKey = takeoverDedupKey(params.agentSessionId, params.session, params.tabId);
-  const openBtn = document.createElement('button');
-  openBtn.type = 'button';
-  openBtn.className = 'ui-btn ui-btn-primary takeover-open-btn';
-  openBtn.textContent = t('takeover.openBtn');
-
+  // 打开能力 = item 的（消息行统一批 R2 / buildFileCard 撤除 trailing 覆盖位）：
+  // 卡尾恒为「在 Canvas 打开」圆键，整卡点击与卡尾同动作 —— 接管卡不再外挂
+  // `.takeover-open-btn` 主按钮（同一个动作只留一个入口，禁两枚开键）。
   const open = () => {
     const shortAgent = params.agentName || String(params.requestId || '').slice(0, 8);
     const displayTitle = takeoverWindowTitle({
@@ -969,11 +967,6 @@ function buildTakeoverPopCard(initialParams) {
       });
     });
   };
-  openBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    open();
-  });
-
   const initialShortAgent = params.agentName || String(params.requestId || '').slice(0, 8);
   const initialDisplayTitle = takeoverWindowTitle({
     shortAgent: initialShortAgent,
@@ -981,10 +974,7 @@ function buildTakeoverPopCard(initialParams) {
     url: params.url,
     title: params.title,
   });
-  const card = buildFileCard({ name: initialDisplayTitle, path: params.url || '', ext: 'html' }, {
-    trailing: openBtn,
-    onOpen: open,
-  });
+  const card = buildFileCard({ name: initialDisplayTitle, path: params.url || '', ext: 'html', open }, {});
   card.classList.add('takeover-card');
   const icon = card.querySelector('.fc-icon');
   if (icon) {
@@ -1018,8 +1008,9 @@ function buildTakeoverPopCard(initialParams) {
       if (params.reason) sub.title = params.reason;
       else sub.removeAttribute('title');
     }
-    openBtn.textContent = t('takeover.openBtn');
-    openBtn.setAttribute('aria-label', `${t('takeover.openBtn')} · ${displayTitle}`);
+    // 卡尾开键的无障碍名随标题收敛（键本体 = 标准「在 Canvas 打开」圆键）。
+    const openKey = card.querySelector('.fwd-btn');
+    if (openKey instanceof HTMLElement) openKey.setAttribute('aria-label', `${t('takeover.openBtn')} · ${displayTitle}`);
   };
 
   const subscribeState = () => {

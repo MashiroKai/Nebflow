@@ -7,6 +7,10 @@ import { renderTakeoverCards } from './viewers/browserTakeover.js';
 import { mainBubbleClass } from './chatUi.js';
 // 消息条目统一批 2026-11-18：气泡节点装配基座单点（chatItem.js）。
 import { messageBubbleNode } from './chatItem.js';
+// 消息行**唯一装配器**（作者令 2026-12-12 批3）：bot 窗用户文本行 / bot 文本行 /
+// agent 行 / Pop·媒体交付行的行壳与 footer 归属全部收口到 js/chat/messageRow.js
+// （live 腿 = 本文件，历史重放腿 = persistence.js，两腿同形）。
+import { messageRow, applyRowFooter, bubbleOfRow } from './chat/messageRow.js';
 import { key } from './branding.js';
 import { bindImeGuard, commitEnter } from './imeGuard.js';
 // voice 块补封批 2026-10-31（作者令「封存所有会话的 voice 块」，漏网面）：TTS
@@ -533,19 +537,15 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // 注入气泡（buildInjectedRow / NODE-MESSAGE / mail 头那族）**不动**：那是引擎自己的
   // 投递面展示（带 sender/header 行，语义不同），本批不碰它的视觉。
   text = stripChannelProvenance(text).text;
-  const row = document.createElement('div');
-  row.className = 'row user';
-  row.dataset.msgId = (opts && opts.msgId) || nextChatMsgId();
+  const msgId = (opts && opts.msgId) || nextChatMsgId();
   // tool-card-leak-on-reload 批（2026-11-02）：live 腿的回合内插话标 —— 发送时该
   // 会话仍 busy（引擎回合在跑）⇒ 本行不是轮起点（与回放腿的同一 DOM 契约
   // data-nf-mid-turn；turnGroup 的段边界判据 / workline.turnAnchor 只读它）。
   // 缺席（空闲态发送 / 旧调用点）⇒ 不落标，行为逐字不变。
   // pending:true（离线入队乐观气泡）不算：那一行根本不代表引擎回合内的输入。
-  if (!(opts && opts.pending) && activeView && activeView.sessionId &&
+  const midTurn = !(opts && opts.pending) && !!(activeView && activeView.sessionId &&
       state.busySessionIds && state.busySessionIds.has(activeView.sessionId) &&
-      liveTurnStillOpen(chat)) {
-    row.dataset.nfMidTurn = '1';
-  }
+      liveTurnStillOpen(chat));
   // quote-message 一期：带引用发送 ⇒ 气泡上方引用块（微信形态）。数据单点 =
   // 附件里的 chat-message ref（live/排队/草稿恢复共用同一形状 ⇒ 三个入路零
   // 额外处理）；该 ref 不进气泡内的 ref 卡循环（引用块是它唯一的消费面）。
@@ -564,25 +564,14 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // 「引用块 ≤ 100% 行宽」与气泡 80% 帽的错位。仅引用无气泡（纯引用帧被
   // isRefOnlyFrame 闸拦截；此处防御性兜底）不包裹，保持整行形态零回归。
   // 多块同盒：复合盒是 flex column（chat.css），N 块按顺序纵向叠放，宽度同一支尺。
-  let composite = null;
-  if (quoteBoxes.length && text) {
-    composite = document.createElement('div');
-    composite.className = 'msg-quote-composite';
-    row.appendChild(composite);
-  }
-  quoteBoxes.forEach((box) => (composite || row).appendChild(box));
-
-  // Text bubble (separate)
+  // 文本节点（数据）：Plain-text face with mention spans (mention-render batch)：
+  // identical single-text-node output when nothing matches — user text never enters
+  // markdown. rich-render 批（2026-11-05）：唯一放行的结构是**已闭合的图围栏**。
+  // 引用块摆放（复合盒）与气泡装配 = messageRow 单点（批3 2026-12-12）。
+  let textNode = null;
   if (text) {
-    const bubble = messageBubbleNode(mainBubbleClass('user', activeView.motionEnabled() ? 'nf-pop' : ''));
-    const t = document.createElement('div');
-    // Plain-text face with mention spans (mention-render batch): identical
-    // single-text-node output when nothing matches — user text never
-    // enters markdown. rich-render 批（2026-11-05 作者令第 1 条）：唯一放行的
-    // 结构是**已闭合的图围栏**（```mermaid / ```svg），其余仍逐字纯文本。
-    appendUserTextWithFences(t, text);
-    bubble.appendChild(t);
-    (composite || row).appendChild(bubble);
+    textNode = document.createElement('div');
+    appendUserTextWithFences(textNode, text);
   }
 
   // Attachment faces. #491 主题三 (author 2026-10-05 12:14, 【已裁决】#1):
@@ -591,6 +580,8 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // attachments keep their in-bubble reference card. The old inline
   // att-img/att-file-tag bubbles are gone from the live path.
   const mediaAtts = [];
+  /** @type {HTMLElement[]} ref 卡（泡**之后**的附加行内容；装配位由 messageRow 给） */
+  const refBubbles = [];
   (attachments || []).forEach(att => {
     if (att && (att.type === 'ref' || att.type === 'taskRef')) {
       // quote-message 一期：引用态 ref 的唯一消费面 = 上方引用块（不进 ref 卡
@@ -608,7 +599,7 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
       bubble.classList.add('att-ref-bubble');
       const ref = att.type === 'ref' ? att : normalizeTaskRef(att);
       if (ref) bubble.appendChild(renderRefBlock(ref, { mode: 'message' }));
-      row.appendChild(bubble);
+      refBubbles.push(bubble);
       return;
     }
     mediaAtts.push(att);
@@ -616,12 +607,28 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
 
   // Timestamp + copy button (unified v1.2 footer pill)
   const ts = timestamp || Date.now();
-  const badge = createMsgFooterBadge(ts, text);
+  // 行装配 = js/chat/messageRow.js **单点**（批3 2026-12-12）：行壳 / 引用块 / 气泡 /
+  // ref 卡附加内容 / 附件区 / footer 归属与叠卡分态监听。本处只给数据。
+  const row = messageRow({
+    variant: 'bot',
+    side: 'user',
+    id: msgId,
+    ts,
+    quote: quoteBoxes,
+    text: textNode ? { node: textNode } : null,
+    extra: refBubbles,
+    // footer = 主会话 A 档（时间 + 复制）；装配基座仍 chatItem.messageFooter。
+    footer: { copyText: text },
+    dataset: midTurn ? { nfMidTurn: '1' } : null,
+  });
+  const rowBubble = bubbleOfRow(row);
+  // 入场动画类（motionEnabled 时）——动画态不是结构，装配后按既有权重补类。
+  if (rowBubble && activeView.motionEnabled()) rowBubble.classList.add('nf-pop');
   // f1-send-queue：待送达小标前置（badge 为 inline-flex gap:6px，前置即有自然间距，
   // 不动 time/copy 与分隔符的既有序）。排队呈现回退批：busy 排队腿裸上屏无小标
   // （离线腿 pending:true 是唯一带标形态）。
-  if (opts && opts.pending === true) badge.prepend(createPendingSendMark());
-  row.appendChild(badge);
+  const badge = row.querySelector(':scope > .duration-badge');
+  if (badge && opts && opts.pending === true) badge.prepend(createPendingSendMark());
   // quote-message 一期（spec §2.1）：用户文本行右键 = 复制 + 引用（好友窗 msgmenu
   // 同壳 showPopupMenu；引用走 msgQuote.startQuote 替换语义）。
   attachQuoteMenu(row, {
@@ -660,44 +667,31 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
 }
 
 /**
- * fm 三窗（好友/群/设备）气泡内容渲染器 —— 迁入 chat.js 单一渲染栈（B-P1 阶段 2）。
- * 沿用 chatItem.js 基座（messageBubbleNode / attachmentArea / messageFooter）与
- * chat.js 文本/引用/外链安全渲染管线；严禁接入流式增量、工具卡、AskUser、busy 中断。
- * @param {HTMLElement} bubble
+ * fm 三窗（好友/群/设备）**正文节点**渲染器 —— 迁入 chat.js 单一渲染栈（B-P1 阶段 2）。
+ * 消息行统一批（2026-12-12）后本函数只产**数据**（`.fm-msg-text` 节点），不再碰气泡壳
+ * 与附件区（壳/附件区/footer 归属 = js/chat/messageRow.js 单点）；调用方把节点交给
+ * messageRow 的 `text.node`。严禁接入流式增量、工具卡、AskUser、busy 中断。
+ * @param {string} body
  * @param {{
- *   quoteNode?: HTMLElement|null,
- *   body?: string,
- *   hidePlaceholder?: boolean,
  *   looksLikeMarkdown?: (text: string) => boolean,
  *   bindExtLinks?: (el: HTMLElement) => void,
- *   attachments?: any[],
- *   buildAttachmentGroup?: (atts: any[]) => HTMLElement|null,
  * }} [spec]
- * @returns {HTMLElement|null}
+ * @returns {HTMLElement|null} `.fm-msg-text`（空正文 ⇒ null）
  */
-export function renderFmBubbleContent(bubble, spec = {}) {
-  if (!bubble) return null;
-  bubble.innerHTML = '';
-  if (spec.quoteNode) bubble.appendChild(spec.quoteNode);
-  const body = spec.body || '';
-  if (body && !spec.hidePlaceholder) {
-    if (typeof spec.looksLikeMarkdown === 'function' && spec.looksLikeMarkdown(body)) {
-      const wrap = document.createElement('div');
-      wrap.className = 'fm-msg-text fm-msg-md';
-      wrap.innerHTML = window.renderMarkdown(body, { parseVoice: false, security: 'external' });
-      if (typeof spec.bindExtLinks === 'function') spec.bindExtLinks(wrap);
-      bubble.appendChild(wrap);
-    } else {
-      const node = document.createElement('div');
-      node.className = 'fm-msg-text';
-      appendTextWithRefs(node, body);
-      bubble.appendChild(node);
-    }
+export function fmTextNode(body, spec = {}) {
+  const text = body || '';
+  if (!text) return null;
+  if (typeof spec.looksLikeMarkdown === 'function' && spec.looksLikeMarkdown(text)) {
+    const wrap = document.createElement('div');
+    wrap.className = 'fm-msg-text fm-msg-md';
+    wrap.innerHTML = window.renderMarkdown(text, { parseVoice: false, security: 'external' });
+    if (typeof spec.bindExtLinks === 'function') spec.bindExtLinks(wrap);
+    return wrap;
   }
-  const atts = Array.isArray(spec.attachments) ? spec.attachments : [];
-  return (atts.length > 0 && typeof spec.buildAttachmentGroup === 'function')
-    ? spec.buildAttachmentGroup(atts)
-    : null;
+  const node = document.createElement('div');
+  node.className = 'fm-msg-text';
+  appendTextWithRefs(node, text);
+  return node;
 }
 
 // ---------- 用户附件落盘路径回传（attachmentsSaved） ----------
@@ -864,11 +858,10 @@ export function appendAiText(text, mark) {
     view.stream.currentAiBubble.innerHTML = '';
   }
   if (!view.stream.currentAiBubble) {
-    const row = document.createElement('div');
-    row.className = 'row ai';
-    view.stream.currentAiBubble = document.createElement('div');
-    view.stream.currentAiBubble.className = mainBubbleClass('ai');
-    row.appendChild(view.stream.currentAiBubble);
+    // 行壳 / 气泡 = messageRow 单点（批3）；流式帧写入的行内气泡由 bubbleOfRow 定位，
+    // 禁调用方自拼选择器（行结构不再在本文件）。
+    const row = messageRow({ variant: 'bot', side: 'ai', text: null, footer: null });
+    view.stream.currentAiBubble = bubbleOfRow(row);
     appendChatRow(chat, row);
   }
   // Preserve any option box across re-renders: keep it OUT of the bubble while
@@ -1144,10 +1137,6 @@ export function appendAgentText(agentId, text) {
   const view = activeView;
   const chat = view.dom.chat;
   if (!view.stream.agentBubbles[agentId]) {
-    const row = document.createElement('div');
-    row.className = 'row ai agent-row';
-    const bubble = document.createElement('div');
-    bubble.className = mainBubbleClass('ai');
     let badge = null;
     if (agentId && agentId !== 'default') {
       // F1（作者 2026-09-16 决策卡）：通用「Agent 代发」徽章 —— 主对话面**放弃**
@@ -1156,9 +1145,11 @@ export function appendAgentText(agentId, text) {
       badge = document.createElement('div');
       badge.className = 'agent-badge';
       badge.textContent = t('messages.agentBadge');
-      row.appendChild(badge);
     }
-    row.appendChild(bubble);
+    // 行壳 / 作者槽（徽章位）/ 气泡 = messageRow 单点（批3）。agent 行标记按既有词表补。
+    const row = messageRow({ variant: 'bot', side: 'ai', text: null, footer: null, author: badge });
+    row.classList.add('agent-row');
+    const bubble = bubbleOfRow(row);
     appendChatRow(chat, row);
     view.stream.agentBubbles[agentId] = { bubble, text: '', row, badge };
   }
@@ -1186,7 +1177,8 @@ export function finishAgent(agentId) {
     } else {
       a.bubble.innerHTML = renderMarkdownWithMath(a.text);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
-      if (a.row) a.row.appendChild(createMsgFooterBadge(Date.now(), a.text));
+      // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
+      if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
       // 跟随钉底（2026-10-08，与 finishAi 同族同修）：agent 流式帧经
       // scheduleStreamRender→rafScrollChat 跟随，终态 final render（含 footer
       // 行）是一次原地长高，旧腿不覆盖此处 ⇒ 同一判据补回；已上翻不打扰。
@@ -3549,10 +3541,9 @@ function renderAskAttachments(box, attachments, originLabel, opts = {}) {
       if (!result || !result.ok) { degradeAskAttachment(item, result && result.reason || 'network'); return; }
       openPopArtifact(item.path, item.base);
     };
-    const card = buildFileCard({ path: item.path, name: item.base, ext: extOf(item.base) }, {
-      onOpen: activate,
-      trailing: null,
-    });
+    // 打开能力 = item 的（消息行统一批 R2）：卡尾恒为「在 Canvas 打开」圆键，整卡点击与
+    // 卡尾同动作（= 探测后 openPopArtifact）。buildFileCard 不再收 onOpen/trailing 覆盖位。
+    const card = buildFileCard({ path: item.path, name: item.base, ext: extOf(item.base), open: activate });
     card.classList.add('ask-att-question-card');
     card.dataset.askAttPath = item.path;
     card.tabIndex = 0;

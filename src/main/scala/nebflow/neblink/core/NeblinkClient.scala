@@ -924,7 +924,8 @@ class NeblinkClient(
     origin: Option[String] = None,
     attachmentIds: List[String] = Nil,
     clientMsgId: Option[String] = None,
-    replyToMessageId: Option[Long] = None
+    replyToMessageId: Option[Long] = None,
+    senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, Json]] =
     withSession { token =>
       val fields = List(
@@ -945,7 +946,13 @@ class NeblinkClient(
         // 🔴 `None` ⇒ **省键**（不是 `null`）⇒ 无引用消息的请求体与加键前**逐字节同形**
         // （旧服务端 / 旧网关形态零变化）。追加在**末位**（既有键序不变）。
         // 🔴 仅好友腿：群 / 设备腿走**原文转发**（[[sendGroupMessage]] 不发该键）。
-        replyToMessageId.map(id => "replyToMessageId" -> id.asJson)
+        replyToMessageId.map(id => "replyToMessageId" -> id.asJson),
+        // 批5（作者令 2026-12-12）加性可选键：代发 bot 身份 `{id, name?}`。
+        // 🔴 本列表是**出站字段白名单** —— 不加这行，身份在本层静默消失。
+        // `None` ⇒ 省键（非代发消息的请求体与加键前逐字节同形）。
+        senderBot.map(b =>
+          "senderBot" -> Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
+        )
       ).flatten
       sendRequest(
         "POST",
@@ -985,7 +992,8 @@ class NeblinkClient(
     origin: Option[String] = None,
     attachmentIds: List[String] = Nil,
     clientMsgId: Option[String] = None,
-    replyToMessageId: Option[Long] = None
+    replyToMessageId: Option[Long] = None,
+    senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, (Int, String)]] =
     withSession { token =>
       val fields = List(
@@ -993,7 +1001,13 @@ class NeblinkClient(
         origin.map(o => "origin" -> o.asJson),
         Option.when(attachmentIds.nonEmpty)("attachments" -> attachmentIds.asJson),
         clientMsgId.map(id => "clientMsgId" -> id.asJson),
-        replyToMessageId.map(id => "replyToMessageId" -> id.asJson)
+        replyToMessageId.map(id => "replyToMessageId" -> id.asJson),
+        // 批5（作者令 2026-12-12）加性可选键：代发 bot 身份 `{id, name?}`。
+        // 🔴 本列表是**出站字段白名单** —— 不加这行，身份在本层静默消失。
+        // `None` ⇒ 省键（非代发消息的请求体与加键前逐字节同形）。
+        senderBot.map(b =>
+          "senderBot" -> Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
+        )
       ).flatten
       sendRequestJsonWithStatus(
         "POST",
@@ -1027,13 +1041,20 @@ class NeblinkClient(
     groupId: String,
     body: String,
     origin: Option[String] = None,
-    clientMsgId: Option[String] = None
+    clientMsgId: Option[String] = None,
+    senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, (Int, String)]] =
     withSession { token =>
       val fields = List(
         Some("body" -> body.asJson),
         origin.map(o => "origin" -> o.asJson),
-        clientMsgId.map(id => "clientMsgId" -> id.asJson)
+        clientMsgId.map(id => "clientMsgId" -> id.asJson),
+        // 批5（作者令 2026-12-12）加性可选键：代发 bot 身份 `{id, name?}`。
+        // 🔴 本列表是**出站字段白名单** —— 不加这行，身份在本层静默消失。
+        // `None` ⇒ 省键（非代发消息的请求体与加键前逐字节同形）。
+        senderBot.map(b =>
+          "senderBot" -> Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
+        )
       ).flatten
       sendRequestJsonWithStatus(
         "POST",
