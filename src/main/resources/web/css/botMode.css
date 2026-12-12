@@ -2952,22 +2952,35 @@ html[data-theme="light"] .bot-conv-row[data-status-state] {
   box-shadow: 0 1px 3px rgba(0, 0, 0, .38);
 }
 
+/* 字形居中（作者 2026-12-12 二次打回）：`place-items:center` 只能把**行盒**居中，
+   而文字墨迹相对行盒中心天然偏低 —— 本字体 fw800/10px 的 fontBoundingBox 为
+   ascent 11 / descent 3，而 `!` `✕` 数字的实墨 ascent 7~8 / descent 0~1，二者半差
+   恰为 +0.5px（实测前：`!`/数字墨迹 6..12、`✕` 6..11，圆 0..16 ⇒ 下方留白比上方少 2px）。
+   补偿用 margin 而非 transform：网格居中后盒子顶落到整数 3px（墨迹 5..12、上下留白
+   各 5px），比 `translateY(-.5px)` 的半像素平移更不糊。 */
 .bot-status-glyph {
   max-width: 15px;
+  margin-bottom: 1px;
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
 }
 
-/* 双字符数字（`9+`）：缩字号 + 收字距，盒子仍是 17×17、外径不变。 */
+/* 双字符数字（`9+`）：缩字号 + 收字距，盒子仍是 17×17、外径不变。8px 档的
+   ascent/descent 与实墨比接近（半差 ≈ 0）⇒ 不需要上面那 1px 补偿，否则反而高出 0.5px
+   （实测：带补偿 dy=-0.50、去补偿 dy=0.00）。 */
 .bot-status-glyph.is-narrow {
+  margin-bottom: 0;
   font-size: 8px;
   letter-spacing: -0.4px;
 }
 
-/* 字形色：错误档白字、离线档近黑字（深色档口径）；浅色档统一白字 + 浅投影。 */
+/* 字形色：错误档白字、离线档近黑字（深色档口径）；浅色档统一白字 + 浅投影。
+   离线档的 `–`（en dash）墨迹本身贴在中腰（实墨只占 1px 高、居中偏低 1px），
+   单独再加 2px 底部留白把它抬到与外圆同心（实测前 dy=+1.00、补偿后 dy=0.00）。 */
 .bot-conv-row[data-status-state="frozen-error"] .bot-conv-status { --conv-state-glyph: #fff; }
 .bot-conv-row[data-status-state="offline"] .bot-conv-status { --conv-state-glyph: #12161c; }
+.bot-conv-row[data-status-state="offline"] .bot-status-glyph { margin-bottom: 3px; }
 
 html[data-theme="light"] .bot-conv-row .bot-conv-status {
   --conv-state-glyph: #fff;
@@ -2979,14 +2992,18 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   display: none;
 }
 
-/* 工作中：自转缺口环（无边框、无字形）；整理中：静态半环。环色吃同一个变量。 */
+/* 工作中：自转缺口环；整理中：静态半环。这是**字形**（9px 小环），不是角标的框。
+   几何按整数落位：border-box 11×11（内容 8 + 1.5 描边），(17-11)/2 = 3px ⇒ 外缘
+   3..14、圆心 8.5 与外圆几何中心重合；用 border-box 是因为 content-box 的 9+3=12
+   会把圆心顶到半像素（2.5 起），静态截图即糊边。 */
 .bot-conv-row[data-status-state="working"] .bot-conv-status::before,
 .bot-conv-row[data-status-state="compacting"] .bot-conv-status::before {
   content: "";
-  width: 9px;
-  height: 9px;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--conv-state-glyph, #0b1018) 22%, transparent);
+  border: 1.5px solid transparent;
 }
 
 .bot-conv-row[data-status-state="working"] .bot-conv-status::before {
@@ -2999,21 +3016,13 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   border-bottom-color: var(--conv-state-glyph, #0b1018);
 }
 
-/* 呼吸环：仅等待确认 / 冻结中 / 错误三态。作者 2026-12-12 打回「有的大一圈」的
-   根因是环画在角标**外侧**（inset:-2px ⇒ 视觉外径 21px vs 其余 17px）——改为画在
-   角标**内侧**（inset:0，2px 内环，环色 = 字形对比色），外径恒为 17px，只靠透明度
-   .9 ↔ .45 / 3.4s 呼吸表达不稳定态；无光晕、无缩放。 */
-.bot-conv-row[data-status-state="waiting"] .bot-conv-status::after,
-.bot-conv-row[data-status-state="frozen"] .bot-conv-status::after,
-.bot-conv-row[data-status-state="frozen-error"] .bot-conv-status::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--conv-state-glyph, #0b1018) 52%, transparent);
-  opacity: .9;
+/* 呼吸（作者 2026-12-12 二次打回「我要无边框设计」）：环不再画成边框 —— 不论画在
+   角标外侧（上批，视觉外径 21px）还是内侧（`inset:0` 的 2px 内环），静止截图里都会
+   读成「框」。改为**角标本身保持干净实心圆不动**，只让字形内容呼吸（不透明度
+   1 ↔ .55 / 3.4s）：圆无边框、无描边、几何恒定 17px，静态与常态都是纯色圆角标。 */
+.bot-conv-row[data-status-state="waiting"] .bot-status-glyph,
+.bot-conv-row[data-status-state="frozen"] .bot-status-glyph,
+.bot-conv-row[data-status-state="frozen-error"] .bot-status-glyph {
   animation: botStatusBreathe 3.4s ease-in-out infinite;
 }
 
@@ -3050,14 +3059,14 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
 }
 
 @keyframes botStatusBreathe {
-  0%, 100% { opacity: .9; }
-  50% { opacity: .45; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   /* 与上面带 `[data-status-state="…"]` 的态规则同特异性（后者更晚 ⇒ 静止胜出） */
   .bot-conv-row[data-status-state] .bot-conv-status::before,
-  .bot-conv-row[data-status-state] .bot-conv-status::after {
+  .bot-conv-row[data-status-state] .bot-status-glyph {
     animation: none;
   }
 }

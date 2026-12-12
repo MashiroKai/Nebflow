@@ -336,8 +336,10 @@ async function measureRows(page, sids) {
         state: badge?.dataset.statusState ?? null,
         bubble: badge?.dataset.bubbleState ?? null,
         title: badge?.title ?? '',
+        // 无边框（作者 2026-12-12 二次打回）：`::after` 不得再画任何环/描边
         ringBorder: after?.borderTopWidth ?? null,
         ringAnim: after?.animationName ?? null,
+        glyphAnim: badge?.querySelector('.bot-status-glyph') ? getComputedStyle(badge.querySelector('.bot-status-glyph')).animationName : null,
         spinW: before?.width ?? null,
         spinAnim: before?.animationName ?? null,
         bgRgba: cs ? toRgba(cs.backgroundColor) : null,
@@ -407,7 +409,9 @@ for (const theme of ['light', 'dark']) {
       expect(bySid[sid].state, `${sid}: working`).toBe('working');
       expect(bySid[sid].bubble, `${sid}: bubble class kept`).toBe('s-nebula');
       expect(bySid[sid].glyph, `${sid}: working draws a ring, no glyph`).toBeNull();
-      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      // 缺口环是字形不是角标的框：border-box 11×11（(17-11)/2=3 ⇒ 整数落位、圆心与外圆同心）
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('11px');
+      expect(bySid[sid].ringBorder, `${sid}: badge has no frame`).toBe('0px');
       expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
       expect(bySid[sid].word, `${sid}: state word`).toBe('工作中');
     }
@@ -459,7 +463,9 @@ for (const theme of ['light', 'dark']) {
     for (const sid of sids) assertPlanDRow(bySid[sid], `mobile ${theme} ${sid}`);
     for (const sid of ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long']) {
       expect(bySid[sid].state, `${sid}: working`).toBe('working');
-      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      // 缺口环是字形不是角标的框：border-box 11×11（(17-11)/2=3 ⇒ 整数落位、圆心与外圆同心）
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('11px');
+      expect(bySid[sid].ringBorder, `${sid}: badge has no frame`).toBe('0px');
       expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
     }
     expect(data.friendAvatar, 'friend row avatar is 40px').toBe('40x40');
