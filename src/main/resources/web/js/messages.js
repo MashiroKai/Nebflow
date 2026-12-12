@@ -10,7 +10,7 @@ import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
-import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread, isManuallyMarkedUnread } from './botUnread.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
   sessionStatusSnapshot, statusWord, bubbleStateClass,
   STATUS_IDLE, STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
