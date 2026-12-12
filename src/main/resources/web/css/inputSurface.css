@@ -165,10 +165,26 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
 .bgagent-model-switch {
   background: var(--nf-field-bare-bg);
   border: none;
-  /* 全面圆角批 2026-11-22（§2.6 标记类）：裸件不持有几何 —— 圆角跟随宿主外壳
-     （`.nf-glass` 输入条 / 卡片成形面），自己不写 0 也不写档位。 */
-  border-radius: inherit;
+  /* 裸件零圆角 —— 输入面圆角/响应统一批（2026-12-12，作者实拍报障逐字：
+     「canvas 输入框阴影好像是圆角导致文字有些会被遮挡 … 阴影响应可以是圆角
+       但是不能遮挡文字」）。
+     本条曾写作 `border-radius: inherit`（全面圆角批 2026-11-22），实测是**裁字
+     根因**：inherit 的解析对象是「直接父节点」，而裸件内距恒为 0（文字贴左缘），
+     任何 > 0 的圆角 + `overflow`（textarea 的 hidden/auto）都会把字形与 IME
+     下划线按圆弧裁掉。同一条规则在三个宿主上读出三个值 ——
+       · `.ask-input textarea` → 20px（父 `.ask-input`）⇒ 实测裁掉 13 px 字形像素；
+       · `.note-body textarea` → 12px（父 `.note-body`）⇒ 实测裁掉 11 px；
+       · `#input` → 0px（父 `#input-wrap` 无圆角）⇒ 0 px（同一标准，三种结果）；
+     这就是「不统一」的机械来源。裸件是**零几何**件（无底/无边/无影/零内距），
+     圆角与材质归宿主外壳，自己写 0 —— 不写 0 就等于借宿主的圆心来裁自己的字。
+     机检 = scripts/check-input-surface.mjs I7（输入件 border-radius 禁 inherit）。 */
+  border-radius: var(--nf-field-bare-radius);
   box-shadow: none;
+  /* 移动端原生 tap 高亮关掉（输入面按压反馈批 2026-12-12 09:43 令）：WebKit 会在被点到的
+     **裸件**上闪一块矩形灰（贴字、还带原生圆角，与我们的圆角/内距不一致 ⇒ 观感突兀）。
+     按下反馈统一由「可输入区域自身的柔和灰底」承担（见本文件「按下反馈」段：
+     `--nf-field-press-tint` / `--nf-field-press-radius`），一处口径，鼠标与触摸同观感。 */
+  -webkit-tap-highlight-color: transparent;
   /* 刻意**不写** outline: none —— 裸件同样要被键盘看见。焦点态归下面两条
      焦点规则（指针压回中性 / 键盘给内缩环），此处写 none 会把它们一起盖掉。 */
 }
@@ -305,6 +321,52 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
 .ta-qd-float[data-qd-raised="1"] .ta-qd-answer-input {
   box-shadow: var(--nf-field-shadow);
   transition: box-shadow var(--ds-dur-hover) var(--ds-ease-std);
+}
+
+/* ── 按下反馈：可输入区域自身的一层柔和灰底（全站唯一一档行为）──────────────
+   作者令（2026-12-12 09:43 / 09:48，逐字）：「我要的发挥是可输入区域的发挥，就像
+   那个主输入框那样」「就是绿框这个位置，按这个改（推荐）」；同令：「全局把这个框
+   优化一下，变成有点圆角。现在主输入框也是直角的，记得统一一下标准，让所有这种
+   反馈都统一到一个行为，要有自动化检查，并写进我们的规范里面」。
+   ── 落点铁律（本段是全站唯一定义处，机检 I7③ 钉住，规范 §3.2 同步）：
+     ① 落点 = **可输入区域本身**（`<textarea>`/`<input>` 的盒），**不是外壳** ⇒
+        底栏工具按钮区、右侧发送/附件区、状态胶囊一律不参与（它们没有可输入内容
+        可发灰）。上一版画在外壳上，连底栏一起发灰 —— 09:43 令否掉的正是那个范围；
+     ② 形状 = `--nf-field-press-radius`（= 输入面标准圆角 12px，与盒式件同值）⇒
+        全站一种柔和圆角，**不再有直角**；圆弧的侵入深度必须小于内距，否则按住瞬间
+        的灰底会把首字左下一角咬掉（本文件原始缺陷的同一形态，只是搬到了按压态）——
+        零内距的 composer 内件在下一条规则里补标准内距；
+     ③ 颜色 = `--nf-field-press-tint`（正文色 8% 平色）⇒ 两主题同观感、零渐变、
+        零裸色值、零品牌色；刻意不用 outline（那是"框"，01:48 令否掉的就是框），也
+        不用 box-shadow（外壳影令牌分属 glass.css，改影 = 抄第二份材质）；
+     ④ 零常驻：`:active` 消失即消失，不回写静息态任何属性；聚焦零框零环不变
+        （键盘档可见环仍由 `:focus-visible` 承担，与 base 逐字相同）。
+   成员表 = 输入面「可输入区域」的全部落点（与裸件成员表 / 盒式档逐条对应）。
+   行内微输入（改名行 / 搜索胶囊 / 邮件收件人）不参与：它们没有可发灰的富余空间，
+   按下即进入编辑态，规范 §6 例外清单登记。 */
+#input:active,
+.ask-input textarea:active,
+.note-body textarea:active,
+.fm-input-bar .fm-input:active,
+.nf-findbar-input:active,
+.ta-reply-input textarea:active,
+.ta-qd-answer-input textarea:active,
+.tfl-hit-reply:active,
+.nf-field:active,
+.nf-tag-input:active {
+  background-color: var(--nf-field-press-tint);
+  border-radius: var(--nf-field-press-radius);
+  -webkit-tap-highlight-color: transparent;
+}
+/* 可输入区域的安全内距（按压灰底的圆角前提）：零内距的两个 composer 内件在这里
+   补标准内距 = `--nf-field-pad-*`（6/12，与 `#input-bar` 逐值同）—— 圆弧在 12px
+   圆角下的侵入深度 < 1.6px，远小于 12px 横内距 ⇒ 首字与 IME 下划线不可能被圆角
+   擦到（像素判据见 tests/input-radius-focus-clip.spec.mjs S1/S2/S3）。
+   其余成员（`#input` / `.fm-input` / `.nf-field`）的宿主本就声明了 ≥ 6/12 的内距，
+   此处不重复。静息态就只有这层内距（作者令「配合安全内边距」，不是按压时才变）。 */
+.ask-input textarea,
+.note-body textarea {
+  padding: var(--nf-field-pad-y) var(--nf-field-pad-x);
 }
 
 /* ── 状态档（同一种形态的状态，不是第二套形态）────────────────────────────
