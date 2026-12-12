@@ -273,6 +273,23 @@ say "ready: GET /api/health -> 200 after $((T1 - T0))s"
 # ── deep checks ──────────────────────────────────────────────────────────────
 CHECKS=""
 
+# Zone A/B gate (GatewayReadiness): `/api/health` answers 200 with
+# phase:"warming" while EVERY other route answers 503 + `Retry-After: 1`, so a
+# readiness check that accepts health alone races the portal and turns this
+# harness into a false red on a perfectly healthy jar (measured: health 200 at
+# 3s, `GET /` -> 503 {"phase":"warming"} in the same second, portal 200 once the
+# full app mounts). Honour `Retry-After` before the deep checks — the documented
+# protocol, not a sleep — bounded by the same boot budget.
+ZW_DEADLINE=$(( $(date +%s) + BOOT_TIMEOUT ))
+while :; do
+  ZW_CODE="$(curl -s --connect-timeout 2 --max-time 6 -o /dev/null -w '%{http_code}' \
+             "http://127.0.0.1:$PORT/" 2>/dev/null)"
+  [ "$ZW_CODE" != "503" ] && break
+  [ "$(date +%s)" -ge "$ZW_DEADLINE" ] && break
+  sleep 1
+done
+say "zone: portal gate answered ${ZW_CODE:-none} before deep checks"
+
 # D1: portal page (brand-injected console at /)
 P_CODE="$(curl -s --connect-timeout 2 --max-time 8 -o "$HOME_DIR/portal.html" -w '%{http_code}' \
           "http://127.0.0.1:$PORT/" 2>/dev/null)"
