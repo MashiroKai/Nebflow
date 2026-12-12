@@ -31,11 +31,17 @@ object BrowserPolicy:
 
   /**
    * 调用身份基本校验（作者 2026-11-22 插件分发裁定）：授权 = 项目派发挂载 browser-use 插件
-   * （挂载即授权，不再按身份名单）。守卫只留身份基本校验：Nebula 根，或带会话身份的引擎
-   * 会话（非空 sessionId）；匿名 REST 直调 fail-closed。凭据红线不在此处——见 fillRefusal。
+   * （挂载即授权，不再按身份名单）。守卫只留身份基本校验：带会话身份的引擎会话（非空
+   * sessionId）；匿名 REST 直调 fail-closed。
+   *
+   * 判据域收口（2026-12-11 作者令 ③「清理本判据域的 Nebula 主会话特权概念」）：本判据
+   * **不再**含 `isNebulaRoot` 特权腿——「是不是 Nebula 根」不是九动词的准入条件，会话
+   * 层面（root / temp / bot / subagent）一视同仁；执行身份门是另一道独立闸
+   * （`Tool.requiresTrustedExecutionIdentity` + 逐角色 opt-in），不在本函数里重复。
+   * 凭据红线不在此处——见 fillRefusal。
    */
-  def callerAllowed(isNebulaRoot: Boolean, sessionId: Option[String]): Boolean =
-    isNebulaRoot || sessionId.exists(_.trim.nonEmpty)
+  def callerAllowed(sessionId: Option[String]): Boolean =
+    sessionId.exists(_.trim.nonEmpty)
 
   /** 输出 URL 脱敏：查询串整段替换（cookie/token 常在 query 里）。 */
   def redactUrl(u: String): String =
