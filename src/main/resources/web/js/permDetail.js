@@ -39,8 +39,63 @@
 // 折叠纪律：默认 6 行；超长**不静默截断** —— 全文都在 DOM 里，只是被 CSS 框住，
 // 「展开全部（共 N 行）/ 收起」是真开关（键盘可达）。
 
+// 弹卡 diff 统一渲染批（作者 2026-12-12 12:27/12:45 令「单行自动转多行，按项目内
+// 统一渲染逻辑来」）：真实文件 diff 正文不再逐字纯文本，改**消费** utils.js 的
+// `formatDiff`（工具卡 `renderHighlightedContent` 同一条产线：行号列 + 三态着色，
+// `@@` 头只校行号不渲染）—— 零新渲染器、零新 vendor；无 `@@` 头时 formatDiff 返回
+// null ⇒ 回退既有纯文本（Edit 载荷兜底腿契约不破）。
+import { formatDiff } from './utils.js';
+
 /** 折叠态默认可见行数（CSS 侧 `--perm-cmd-lines` 的唯一写点）。 */
 export const PERM_CMD_FOLD_LINES = 6;
+
+/**
+ * `formatDiff` 产物（`<pre>…</pre>` 整块 HTML —— 工具卡按整块注入）的内层 HTML。
+ * 弹卡正文元素**自身已是** `.perm-cmd` pre（折叠上限 `--perm-cmd-lines` 单点就钉在
+ * 这一层），再套一层 `<pre>` 会多出 UA 外边距与第二个滚动容器 ⇒ 只取内层。
+ * 形状不符（产物形态变了）返回 null ⇒ 调用方回退纯文本，契约不破。
+ * @param {string} html
+ * @returns {string|null}
+ */
+function formatDiffInner(html) {
+  const m = /^<pre>([\s\S]*)<\/pre>$/.exec(html);
+  return m ? m[1] : null;
+}
+
+/**
+ * `.perm-cmd` 折叠/展开开关（折叠纪律单点：① 调用正文与 ①′ 真实 diff 正文共用）。
+ * 行数上限只在 CSS（`--perm-cmd-lines`），JS 只翻类名与开关文案 —— 折叠/展开不写
+ * 第二份尺寸。
+ * @param {HTMLElement} host 开关挂载点（与正文同容器，紧随正文之后）
+ * @param {HTMLElement} pre 正文元素（`.perm-cmd`）
+ * @param {number} lines 「共 N 行」读数（按卡上**实际渲染**行计：`@@` 头不渲染，故
+ *   真实 diff 的行数与载荷行数不等，读数以卡面为准）
+ * @param {(key: string, params?: Record<string, string|number>) => string} t
+ * @returns {HTMLButtonElement}
+ */
+function mountCmdFold(host, pre, lines, t) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'perm-cmd-toggle';
+  toggle.hidden = true;
+  const setExpanded = (on) => {
+    pre.classList.toggle('expanded', on);
+    toggle.textContent = on ? t('perm.detail.collapse') : t('perm.detail.expand', { lines });
+    toggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+  };
+  toggle.addEventListener('click', () => setExpanded(!pre.classList.contains('expanded')));
+  host.appendChild(toggle);
+  setExpanded(false);
+  // 只有真的溢出才给开关（不溢出的正文不给死键）；rAF 等布局落定，
+  // 宿主不可见（非活动会话）时 scrollHeight 恒 0 ⇒ 保守地按行数判定。
+  const decide = () => {
+    const overflowing = pre.scrollHeight > pre.clientHeight + 1;
+    toggle.hidden = !(overflowing || lines > PERM_CMD_FOLD_LINES);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(decide);
+  else decide();
+  return toggle;
+}
 
 /** 后端 `targetPathOf` 认的路径键（作用域行给一次 ⇒ 正文块不再重复印）。 */
 const PATH_KEYS = ['file_path', 'path', 'target', 'notebook_path'];
@@ -282,6 +337,8 @@ export function renderPermDetail(host, detail, t, opts = {}) {
   // ⓪ 真实文件 diff（authoritative-diff 批）：引擎在弹卡当刻读目标设备上的现文件、
   //    按工具语义预演后下发的 unified diff。标题如实写「文件实际 diff」；新文件全为
   //    + 行；不可达 / 读不到时如实标注原因并回退显示请求载荷（本块不存在）。
+  //    渲染走 utils.js `formatDiff`（弹卡 diff 统一渲染批 2026-12-12）：行号列 + 三态，
+  //    行号列由 CSS 承载吊挂沟槽，长行在内容列内折行（`chat.css` `.perm-realdiff`）。
   if (engineDiff && typeof engineDiff === 'object') {
     const status = typeof engineDiff.status === 'string' ? engineDiff.status : '';
     if (status === 'diff' || status === 'new_file') {
@@ -298,10 +355,21 @@ export function renderPermDetail(host, detail, t, opts = {}) {
         box.appendChild(title);
         const pre = document.createElement('pre');
         pre.className = 'perm-cmd perm-realdiff-body';
-        pre.textContent = diffText;
+        // 统一渲染（2026-12-12 作者令）：优先消费 utils.js `formatDiff`（工具卡同一条
+        // 产线，内部 `esc()` 转义）——行号列 / 删红加绿灰三态 / `@@` 头只校行号；
+        // 返回 null（无 `@@` 头：Edit 载荷兜底腿、旧引擎）⇒ 逐字纯文本，契约不破。
+        const formatted = formatDiff(diffText);
+        const innerHtml = formatted ? formatDiffInner(formatted) : null;
+        if (innerHtml !== null) pre.innerHTML = innerHtml;
+        else pre.textContent = diffText;
         pre.tabIndex = 0;
         pre.setAttribute('aria-label', title.textContent);
         box.appendChild(pre);
+        // 折叠纪律对真实 diff 同样成立（2026-12-12 与否决「压成 6 行小窗还不能展开」同批）：
+        // 复用 ① 同款开关 + `--perm-cmd-lines` 单点；`scrollHeight` 判定对折行天然成立
+        // （折行只改视觉行数，溢出判据不变），「共 N 行」按卡面实际渲染行计。
+        const renderedRows = pre.querySelectorAll('.diff-line').length;
+        mountCmdFold(box, pre, renderedRows || diffText.split('\n').length, t);
         frag.appendChild(box);
       }
     } else if (status === 'unavailable') {
@@ -340,30 +408,8 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     // 可见标签已去掉（作者令「内联进原卡内容流」）：语义名留给读屏。
     pre.setAttribute('aria-label', t('perm.detail.command') + (detail.tool ? ' · ' + detail.tool : ''));
     frag.appendChild(pre);
-
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'perm-cmd-toggle';
-    toggle.hidden = true;
-    frag.appendChild(toggle);
-    const lines = bodyText.split('\n').length;
-    const setExpanded = (on) => {
-      // 行数上限完全在 CSS（`--perm-cmd-lines`），JS 只翻类名 ——
-      // 折叠/展开不写第二份尺寸。
-      pre.classList.toggle('expanded', on);
-      toggle.textContent = on ? t('perm.detail.collapse') : t('perm.detail.expand', { lines });
-      toggle.setAttribute('aria-expanded', on ? 'true' : 'false');
-    };
-    toggle.addEventListener('click', () => setExpanded(!pre.classList.contains('expanded')));
-    setExpanded(false);
-    // 只有真的溢出才给开关（不溢出的命令不给死键）；rAF 等布局落定，
-    // 宿主不可见（非活动会话）时 scrollHeight 恒 0 ⇒ 保守地按行数判定。
-    const decide = () => {
-      const overflowing = pre.scrollHeight > pre.clientHeight + 1;
-      toggle.hidden = !(overflowing || lines > PERM_CMD_FOLD_LINES);
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(decide);
-    else decide();
+    // 折叠/展开开关走单点（与真实 diff 正文同一实现）；读数按正文逻辑行。
+    mountCmdFold(frag, pre, bodyText.split('\n').length, t);
   }
 
   // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行）：「写类门控 · 逐条确认」

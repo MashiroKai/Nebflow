@@ -4509,8 +4509,10 @@ body.mobile-layer #notification-banner .notif-item {
   min-width: 0;
 }
 
-/* 窄屏（手机 375）：作用域每项各占一行（长绝对路径不撑破卡面），命令靠横向滚动
-   而不是压扁 —— 与 `.bubble.ai pre` 既有窄屏行为一致，不另起一套。 */
+/* 窄屏（手机 375）：作用域每项各占一行（长绝对路径不撑破卡面），**命令正文**靠横向
+   滚动而不是压扁 —— 与 `.bubble.ai pre` 既有窄屏行为一致，不另起一套。（真实 diff
+   正文是例外：它按 2026-12-12 裁定在内容列内折行，见 `.perm-realdiff .diff-content`
+   —— 逐字命令要保真原样，可 diff 的行是「读数」不是「可复制命令」。） */
 @media (max-width: 520px) {
   .perm-scope {
     flex-direction: column;
@@ -4538,6 +4540,48 @@ body.mobile-layer #notification-banner .notif-item {
 }
 .perm-realdiff-body {
   margin-bottom: 0;
+}
+
+/* 弹卡 diff 统一渲染 + 单行折行（2026-12-12 作者令「单行自动转多行、按项目内统一
+   渲染逻辑来」）：正文由 utils.js `formatDiff` 产出（与工具卡同一条产线：行号列 +
+   删红/加绿/上下文灰三态，`@@` 头只校行号不渲染）。弹卡容器不在 `.ds-tool-card`
+   作用域内 ⇒ 这里落等价 scope，**令牌一字不改**（同源：`--ds-success-icon` /
+   `--ds-danger-icon` 12% 混底、`--ds-text-dim` 行号、`--ds-radius-chip` 圆角、
+   `--ds-veil-focus` hover veil）—— 严禁新色值。
+   折行（`pre-wrap` + `overflow-wrap: anywhere`，同 design-system.css
+   `.ds-tool-card pre.hljs` 先例）落在**内容列**：长行在行内折成多行，tint 连通不断色，
+   行号列天然是吊挂沟槽 —— 续行永远在内容列里，不会被读成新的一行；横向溢出随之消失，
+   与 `.perm-cmd` 的 `max-height` 折叠（6 视觉行 + 「展开」开关）无冲突。 */
+.perm-realdiff .diff-line {
+  display: flex;
+  gap: var(--ds-space-1);
+  border-radius: var(--ds-radius-chip);
+}
+.perm-realdiff .diff-line:hover {
+  background: var(--ds-veil-focus);
+}
+.perm-realdiff .diff-lineno {
+  flex: 0 0 auto;
+  min-width: 28px;
+  color: var(--ds-text-dim);
+  text-align: right;
+  user-select: none;
+}
+.perm-realdiff .diff-add {
+  border-radius: var(--ds-radius-chip);
+  color: var(--ds-success-icon);
+  background: color-mix(in srgb, var(--ds-success-icon) 12%, transparent);
+}
+.perm-realdiff .diff-del {
+  border-radius: var(--ds-radius-chip);
+  color: var(--ds-danger-icon);
+  background: color-mix(in srgb, var(--ds-danger-icon) 12%, transparent);
+}
+.perm-realdiff .diff-content {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Inline code for showing command/file detail in permission prompt */
