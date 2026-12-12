@@ -186,7 +186,12 @@ for (const scheme of ['light', 'dark']) {
       trunc: trunc, truncPx: parseFloat(trunc) || 0,
       colMask: cols ? (getComputedStyle(cols).maskImage || getComputedStyle(cols).webkitMaskImage) : null,
       colBottom: cols ? +cols.getBoundingClientRect().bottom.toFixed(1) : null,
-      colOverflow: cols && cols.parentElement ? getComputedStyle(cols.parentElement).overflow : null,
+      // 横向锁定批（2026-12-12）：列壳的 overflow 改判为**两轴分开读** ——
+      // 纵轴仍是判据本体（穿过底缘/不硬裁 ⇒ visible，本批逐字保留），横轴改
+      // `clip`（「完全锁定横向滚动」的唯一不翻转组合，见 ask.css .ask-colwrap 注）。
+      // `overflow` 简写在两面不等值时计算值是两个值的串，不能再用它冒充单值判据。
+      colOverflowY: cols && cols.parentElement ? getComputedStyle(cols.parentElement).overflowY : null,
+      colOverflowX: cols && cols.parentElement ? getComputedStyle(cols.parentElement).overflowX : null,
       maskStops: (() => {
         const mi = cols ? (getComputedStyle(cols).maskImage || getComputedStyle(cols).webkitMaskImage) : '';
         if (!mi || mi === 'none') return [];
@@ -244,7 +249,8 @@ for (const scheme of ['light', 'dark']) {
     // C4 再改判（毛玻璃批 2026-11-06，作者令「ask 气泡用真毛玻璃」）：mask 载体
     // 整体退役（mask 是 backdrop root，架空子气泡 backdrop-filter = 半透明假玻璃，
     // 改前像素实证 diff ≈ 0.22）⇒ 底缘收口改 **列 padding-bottom = --ask-under +
-    // --ds-space-1h**：① 列零 mask-image；② colwrap 仍 overflow:visible；③ 内容
+    // --ds-space-1h**：① 列零 mask-image；② colwrap 纵轴仍 overflow:visible（横轴
+    // 2026-12-12 起由 clip 锁定，见下条与 ask.css 同名批注）；③ 内容
     // 最低可达位 = 输入条顶缘上方一个列缝（最新气泡完全在聊天框之上，作者同日令
     // ②「可以拉动到聊天框之上」；改前最新气泡底边扎进输入条 17px）。
     // 几何腿只在列**真的被布局出来**时才算数：本夹具的亮档里 canvas 面是 0×0
@@ -258,8 +264,8 @@ for (const scheme of ['light', 'dark']) {
     const contentOk = !geomMeasurable || (m.lastBubToInputGap !== null && Math.abs(m.lastBubToInputGap - m.dockRowGap) <= 1.5);
     const padOk = !geomMeasurable || (m.colPadBottom > 0 && Math.abs(m.colPadBottom - (m.colUnder + m.dockRowGap)) <= 1.5);
     ok('C4 底缘收口锚在列 padding（列零 mask + padding-bottom = --ask-under + row-gap + 最新气泡在输入条之上；mask 载体已随毛玻璃批 2026-11-06 退役；几何腿不可测时只判 CSS 形）',
-      String(m.colMask || 'none') === 'none' && m.colOverflow === 'visible' && gapOk && contentOk && padOk,
-      JSON.stringify({ mask: String(m.colMask), overflow: m.colOverflow, padBottom: m.colPadBottom, under: m.colUnder, rowGap: m.dockRowGap, gap: m.colToInputGap, bubGap: m.lastBubToInputGap, geomMeasurable, wrap: m.colwrapRect }));
+      String(m.colMask || 'none') === 'none' && m.colOverflowY === 'visible' && m.colOverflowX === 'clip' && gapOk && contentOk && padOk,
+      JSON.stringify({ mask: String(m.colMask), overflowY: m.colOverflowY, overflowX: m.colOverflowX, padBottom: m.colPadBottom, under: m.colUnder, rowGap: m.dockRowGap, gap: m.colToInputGap, bubGap: m.lastBubToInputGap, geomMeasurable, wrap: m.colwrapRect }));
     ok('C5 截断由内容 mask 承担、零可见遮罩条（dock 内无 .ds-edge-fade / .ask-veil 元素）',
       await page.evaluate(() => document.querySelectorAll('.ask-dock .ds-edge-fade, .ask-dock .ask-veil').length === 0),
       'verdict=veil 计数');
