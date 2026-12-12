@@ -212,19 +212,25 @@ object PluginCommand extends CliCommand:
 
   end PluginAvailable
 
-  /** `stand plugin mount <name> [--session <id>] [--wait-secs <n>]` — 整插件挂载（确认卡）。 */
+  /**
+   * `stand plugin mount <name> [--session <id>]` — 整插件挂载（确认卡）。
+   *
+   * 2026-12-12（插件挂载审批统一批）：`--wait-secs` **删除**——等待上限不再是 CLI 自己
+   * 的旋钮，而是与标准权限卡同一个 `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`（缺省 10min）。
+   * 全部放行档下不弹卡、直接挂载（判定在引擎侧 `ToolReversibility.askReason`）。
+   */
   private object PluginMount extends CliSubcommand:
     def name = "mount"
 
     def description =
       "Mount an installed, dispatch-allowed plugin into THIS session (whole plugin: tools join the tools array next turn, " +
-        "skills enter the request tail, MCP servers start on demand; confirmation card required; monotonic — no unmount). " +
+        "skills enter the request tail, MCP servers start on demand; the standard permission card approves it — no card at " +
+        "all when the app is in auto-all; monotonic — no unmount). " +
         "Refused without a session binding: the Bash-injected session env var (agent path) or explicit --session (human path)."
 
     def params = List(
       CliParam("plugin", None, "Plugin name (as listed by `stand plugin available`)"),
-      CliParam("session", None, "Explicit session id (default: the Bash-injected session env var; mismatch = refused)"),
-      CliParam("wait-secs", None, "Confirmation-card wait in seconds (default 240, clamp 10-900)")
+      CliParam("session", None, "Explicit session id (default: the Bash-injected session env var; mismatch = refused)")
     )
 
     def run(ctx: CliContext): IO[CliResult] =
@@ -245,14 +251,12 @@ object PluginCommand extends CliCommand:
                   )
                 )
               case Right(Some(session)) =>
-                val waitSecs = ctx.args.get("wait-secs").flatMap(_.toIntOption).getOrElse(240)
                 client
                   .post(
                     "/api/plugins/mount",
                     io.circe.Json.obj(
                       "session" -> io.circe.Json.fromString(session),
-                      "plugin" -> io.circe.Json.fromString(plugin),
-                      "waitSecs" -> io.circe.Json.fromInt(waitSecs)
+                      "plugin" -> io.circe.Json.fromString(plugin)
                     )
                   )
                   .map { resp =>

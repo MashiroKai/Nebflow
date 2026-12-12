@@ -132,11 +132,19 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
     try os.remove.all(base)
     catch case _: Throwable => ()
 
-  /** 隔离配置：zhipu 真腿（glm-4-flash）+ 第二层开关显式开。 */
+  /**
+   * 隔离配置：zhipu 真腿（glm-4-flash）+ 第二层开关显式开 + **逐次确认档**。
+   *
+   * `safety.defaultMode` 由插件挂载审批统一批（2026-12-12）显式钉成 confirm-edits：挂载
+   * 卡的档位判定现在与工具审批同一函数（`ToolReversibility.askReason`）——应用默认档是
+   * auto-all（启动默认）时**不出卡**直接挂载，而本 spec 的链路正是「确认卡→批准→挂载」，
+   * 故必须把档位钉在需要人工放行的档，否则本用例会绕过它要验的那条腿。
+   */
   private def writeConfig(): os.Path =
     val path = PathUtil.configJsonReadPath(PathUtil.dataRoot)
     val key = keyFile.map(os.read(_).trim).getOrElse("")
     val cfg = Json.obj(
+      "safety" -> Json.obj("defaultMode" -> Json.fromString("confirm-edits")),
       "llm" -> Json.obj(
         "providers" -> Json.obj(
           "zhipu" -> Json.obj(

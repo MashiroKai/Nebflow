@@ -54,6 +54,26 @@ object PermissionCardDetail:
         case _ => Level(1, "", "")
 
   /**
+   * `askPermission` 帧的**唯一组装点**（2026-12-12 插件挂载审批统一批）。
+   *
+   * WHY：权限卡有两个产出方——标准工具审批（`AgentSessionExecution.askUserPermission`）
+   * 与宿主合成的会话级动作（`PresenceRoutes` 的 `stand plugin mount`）。改前两处各写
+   * 一份字段清单，插件卡那份把 `dangerLevel` 写死成 1、也不走同一份档位投影 ⇒ 同一张
+   * 卡两种形状。这里只做「已算好的事实 ⇒ 帧」的形状投影（`dangerLevel` 仍出自
+   * [[levelOf]]，理由/作用域仍出自 [[build]]），**不做任何新判定**。
+   */
+  def frame(call: ToolCall, mode: SafetyMode, summary: String, permDetail: JsonObject): Json =
+    Json.obj(
+      "type" -> "askPermission".asJson,
+      "toolName" -> call.name.asJson,
+      "summary" -> summary.asJson,
+      "input" -> call.input.asJson,
+      "dangerLevel" -> levelOf(call).value.asJson,
+      "safetyMode" -> SafetyMode.toString(mode).asJson,
+      "permDetail" -> permDetail.asJson
+    )
+
+  /**
    * 命令正文：要执行的**实际文本**（Bash = 命令行原文，逐字保留换行；
    * Curl = `METHOD url`；文件类 = 目标路径；写类 = 经凭据遮蔽的动作摘要；
    * 其余 = 参数 JSON 的显式摘要）。

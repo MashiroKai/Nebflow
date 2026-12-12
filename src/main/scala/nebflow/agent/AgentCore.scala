@@ -133,14 +133,30 @@ object AgentCore:
    *   一倍（离开座位的普通人仍来得及批），又比卡死现场小一个量级（链上停滞
    *   的代价上限被钉死在 10min）。
    * - 超时结局 = 失败关闭（fail-closed deny）：绝不放行，只按拒绝收口。
+   *
+   * 2026-12-12（插件挂载审批统一批）：本读点是**所有**权限等待（标准工具卡 /
+   * mcpPermission 卡 / 插件挂载卡）的唯一超时来源。系统属性
+   * `nebflow.permission.wait.timeoutSec` 优先级最高，只为一件事存在——让测试进程能在
+   * 同一 JVM 内把等待压到秒级（`sys.env` 进程内不可改）；生产配置仍走环境变量。
    */
   def permissionWaitTimeoutMs: Long =
-    sys.env
-      .get("NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC")
+    sys.props
+      .get("nebflow.permission.wait.timeoutSec")
+      .orElse(sys.env.get("NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC"))
       .flatMap(_.trim.toLongOption)
       .filter(_ > 0)
       .map(_ * 1000L)
       .getOrElse(600_000L)
+
+  /**
+   * 权限等待超时的用户可读结论（**唯一文案点**）：标准工具卡、mcpPermission 卡与
+   * 插件挂载卡共用同一句，避免「同一件事三种说法」（2026-12-12 统一批）。
+   * `suffix` 供各调用方追加各自的后果说明（如「插件 X 未挂载」）。
+   */
+  def permissionWaitTimedOutMessage(afterMs: Long, suffix: String = ""): String =
+    s"权限等待超时（${afterMs / 1000}s，可用环境变量 NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC 调整）：" +
+      "等待期间未收到答复，本次按拒绝收口（未计入用户拒绝；卡片保留，用户仍可迟到答复）" +
+      suffix
 
   /** 权限等待结局：用户真实答复，或超时（等待方据此失败关闭，绝不静默）。 */
   enum PermissionWaitOutcome:

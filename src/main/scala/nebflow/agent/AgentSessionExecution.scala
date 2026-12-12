@@ -3016,7 +3016,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
     // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
     resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
-      val currentMode = nebflow.core.SafetyMode.toString(effectiveMode)
       permissionDeferredRef.modify {
         case existing @ Some(_) =>
           val r = ToolExecResult("Another permission request is already pending", isError = true)
@@ -3055,7 +3054,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     )
                   )
                 case _ => nebflow.core.ToolReversibility.askReason(call.name, call.input, effectiveMode)
-              val dangerLevel = detail.levelOf(call).value
               val selfDeviceName =
                 try nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
                 catch case _: Throwable => ""
@@ -3077,15 +3075,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   diffPreviewOpt,
                   writeExtra
                 )
-              Json.obj(
-                "type" -> "askPermission".asJson,
-                "toolName" -> call.name.asJson,
-                "summary" -> summary.asJson,
-                "input" -> call.input.asJson,
-                "dangerLevel" -> dangerLevel.asJson,
-                "safetyMode" -> currentMode.asJson,
-                "permDetail" -> permDetail.asJson
-              )
+              // 帧形状的**唯一组装点**（PermissionCardDetail.frame）——宿主合成的
+              // 会话级动作卡（插件挂载）与本处同点产出，字段口径不再各写一份。
+              detail.frame(call, effectiveMode, summary, permDetail)
             ).flatMap { permJson =>
               // P2: every agent (root or sub-agent) sends the request straight to
               // the InteractionHub — no depth/parentRef relay chain. The hub holds
@@ -3151,12 +3143,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           s"写类确认卡等待超时（${afterMs / 1000}s 未决，可用环境变量 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 调整）：引擎侧自动拒绝并落账（计入连败，2 次连败将暂停写类 10 分钟；卡片保留，用户仍可迟到答复）。",
                           isError = true
                         )
-                      else
-                        ToolExecResult(
-                          s"权限等待超时（${afterMs / 1000}s，可用环境变量 NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC 调整）："
-                            + "等待期间未收到答复，本次按拒绝收口（未计入用户拒绝；卡片保留，用户仍可迟到答复）",
-                          isError = true
-                        )
+                      else ToolExecResult(AgentCore.permissionWaitTimedOutMessage(afterMs), isError = true)
                     auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
                     if approved then executeTool(call, toolCtx)
@@ -3195,26 +3182,22 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     }
 
   /**
-   * permission-landing 批 P1（2026-11-18）：超时撤回——按 requestId **精确**回收 hub
-   * 槽位（`CloseRequest`：幂等 + 广播 askUserClosed 关卡帧到所有可能显卡的窗口）。
-   * 与 `CleanupForSession` 的区别同 #147 接线段：不按 sourceSession 批量回收，同
-   * 会话其它 pending 卡不受牵连。`ridOpt=None`（hub 未接线 / 本地渲染腿）⇒ no-op。
-   */
-  /**
    * permission-card-timeout 批（2026-12-02）：等待超时后不再销毁 hub 槽位——改为发送
    * `TimeoutRequest(rid)` 标记 `timedOut = true` 并广播 `askPermissionTimedOut`，
-   * 卡片保持可点，用户迟到答复仍可送达并唤醒对应会话。`ridOpt=None`（hub 未接线 / 本地
-   * 渲染腿）⇒ no-op。
+   * 卡片保持可点，用户迟到答复仍可送达并唤醒对应会话。`ridOpt=None`（hub 未接线 /
+   * 本地渲染腿）⇒ no-op。
+   *
+   * 2026-12-12（插件挂载审批统一批）：动作本体收口到
+   * [[nebflow.agent.InteractionHub.markWaitTimedOut]] 单点（插件挂载卡同点共用），
+   * 本处只保留「按资源取 hub」的接线；其上那份 permission-landing P1 的
+   * CloseRequest 旧注释随本批删除（同一件事两种说法正是漂移源头）。
    */
   private def markPermissionRequestTimedOut(
     resourcesOpt: Option[AgentRuntimePort],
     requestIdOpt: Option[String]
   ): IO[Unit] =
-    requestIdOpt.traverse_ { rid =>
-      resourcesOpt.traverse_(_.interactionHubRef.get.flatMap {
-        case Some(hub) => (hub ! InteractionHubCommand.TimeoutRequest(rid)).void
-        case None => IO.unit
-      })
+    resourcesOpt.traverse(_.interactionHubRef.get).flatMap { hubOpt =>
+      nebflow.agent.InteractionHub.markWaitTimedOut(hubOpt.flatten, requestIdOpt)
     }
 
   /**

@@ -35,6 +35,25 @@ object InteractionHub:
   private val logger = NebflowLogger.forName("nebflow.agent.interaction")
 
   /**
+   * permission-card-timeout 批（2026-12-02）**单点**：请求方自己的有界等待到期 ⇒
+   * 发 `TimeoutRequest`（标记槽位 `timedOut = true`、广播 `askPermissionTimedOut`、
+   * **槽位保留**，用户迟到答复仍经原 requestId 送达并生效）。
+   *
+   * 2026-12-12（插件挂载审批统一批）：本函数是三类权限卡（标准工具卡 /
+   * mcpPermission / 插件挂载卡）超时后唯一撤卡动作。改前插件挂载卡自己发
+   * `CloseRequest`（销毁槽位 + 关卡帧）——同一件事两套语义：标准卡里用户迟到点
+   * 「允许」照样生效，插件卡里那张卡已经凭空消失了。`None`（hub 未接线 /
+   * requestId 缺席）= no-op。
+   */
+  def markWaitTimedOut(
+    hub: Option[ActorRef[InteractionHubCommand]],
+    requestId: Option[String]
+  ): IO[Unit] =
+    (hub, requestId) match
+      case (Some(ref), Some(rid)) if rid.nonEmpty => (ref ! InteractionHubCommand.TimeoutRequest(rid)).void
+      case _ => IO.unit
+
+  /**
    * R10 审计面（作者裁定 U5=F-b）：ask / answer 两个**既有单点**各追加一行
    * `nebflow.audit`（先例 `AgentControlTool`：内核持全机权限 + 远端动作不可逆 ⇒
    * 事后可归因）。字段含 `sourceSession`——事后用 `delegate-kernel-` 前缀下过滤
