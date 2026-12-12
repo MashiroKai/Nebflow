@@ -627,4 +627,113 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     end for
   }
 
+  // ══════════════════════════════════════════════════════════════════════
+  // P0-2 / P1（2026-12-12 作者令）：压缩失败轮**绝不结算 completed**
+  //
+  // 现场（delegate-nebflow-d0383a1d）：轮内压缩失败后引擎把失败文案当普通终稿
+  // ⇒ 任务行 completed + 台账「结果已回投派发会话」，lastError 恒空、台账 state
+  // 仍 open。本用例钉死修后行为：先按 checkpoint 续跑（有限预算），预算耗尽 ⇒
+  // 显式 failed 终态且 lastError/failureType 带 `compact_failed` 原因码。
+  // ══════════════════════════════════════════════════════════════════════
+
+  test(
+    "compaction-failure terminal: resumed from the persisted checkpoint on budget, then EXPLICIT failed with lastError naming compact_failed — never a completed"
+  ) {
+    val system = ActorSystem(s"bsup-cf-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-cf-")
+    val parentSid = "cf-parent-1"
+    val childSid = "delegate-cf-1"
+    val failureText = CompactionTerminal.failureText(
+      "Compact phase returned no text (thinking-only response) — the summary must be written as text, not reasoning"
+    )
+    // 生产形态：历史 + 本轮失败终稿（本轮 run 的产物）。
+    val compactFailedTurn = List(
+      Message(MessageRole.User, Left("按 v4 脚本拍摄 7 个镜头")),
+      Message(MessageRole.Assistant, Left("shot v02-projects.png saved")),
+      Message(MessageRole.Assistant, Left(failureText))
+    )
+    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
+    for
+      resources <- mkResources(system, tmp)
+      // 父会话登记在场（MailboxProducer.deliver 父在场守卫）。
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "compact-failed test parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      // checkpoint 在位：失败轮之前的转录已落盘 ⇒ 恢复腿有素材可续。
+      _ <- resources.sessionStore.saveMessagesForSession(childSid, compactFailedTurn)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "cf-parent-rec-1")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      spawned <- Ref.of[IO, Int](0)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "cf-child-0")
+      _ <- resources.agentRegistry.update(
+        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) =>
+            spawned.update(_ + 1) *> system
+              .spawn(mkRecordingChild(childCmds), s"cf-child-${scala.util.Random.nextInt(100000)}"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "v4 演示拍摄",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "按 v4 脚本拍摄 7 个镜头",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "cf-supervisor-1"
+      )
+      // 压缩失败 ×3：前两次吃掉重启预算（续跑），第三次预算耗尽 ⇒ 显式 failed。
+      _ <- supervisor ! AgentEvent.Completed(childSid, compactFailedTurn)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 1))
+      _ <- supervisor ! AgentEvent.Completed(childSid, compactFailedTurn)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
+      _ <- supervisor ! AgentEvent.Completed(childSid, compactFailedTurn)
+      _ <- waitUntil(10.seconds)(
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "failed"))
+      )
+      _ <- IO.sleep(300.millis) // 任务行写沉降
+      mailed <- SessionMailbox.scanPending(parentSid)
+      cmds <- childCmds.get
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      _ <- system.stopAll
+      _ <- IO {
+        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
+          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
+        )
+        ()
+      }
+    yield
+      assert(
+        !mailed.exists(_.event.eventType == "completed"),
+        s"a compaction failure must NEVER be delivered as completed: ${mailed.map(_.event.eventType)}"
+      )
+      val failed = mailed.find(_.event.eventType == "failed").getOrElse(fail("no failed terminal delivered"))
+      assertEquals(
+        failed.event.metadata("failureType").flatMap(_.asString),
+        Some(CompactionTerminal.ReasonCode),
+        "the terminal metadata must carry the compact_failed reason code"
+      )
+      assert(
+        failed.event.payload.contains(CompactionTerminal.ReasonCode),
+        s"the delivered payload must name compact_failed: ${failed.event.payload}"
+      )
+      // P1：失败轮从 checkpoint 续跑（新 child 收到了恢复指令），不是静默收停。
+      assert(cmds.nonEmpty, s"the failed turn must be resumed from its checkpoint, got cmds=$cmds")
+      // P0-2：任务行如实结算——failed + 非空 lastError 带原因码。
+      val task = tasks.find(_.taskId == childSid).getOrElse(fail("task row missing"))
+      assertNotEquals(task.status, "completed", "the task row must not settle completed on a compaction failure")
+      assertEquals(task.status, "failed")
+      assert(
+        task.lastError.exists(_.contains(CompactionTerminal.ReasonCode)),
+        s"lastError must be non-empty and name compact_failed, got: ${task.lastError}"
+      )
+    end for
+  }
+
 end BackoffSupervisorEmptyBurnSpec

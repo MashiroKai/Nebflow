@@ -206,6 +206,68 @@ object FullCompact:
       .getOrElse(0)
 
   // ------------------------------------------------------------------
+  // 摘要相位抗 thinking-only 的降级腿（P0-1，2026-12-12 作者令）
+  // ------------------------------------------------------------------
+
+  /** 降级摘要的总字符预算（与 preservedRoundsMaxChars 同量级，远小于模型摘要）。 */
+  val DegradedSummaryBudgetChars: Int = 8_000
+
+  /** 单条消息在降级摘要里的字符上限（保留首尾，中间省略）。 */
+  val DegradedSummaryEntryChars: Int = 600
+
+  /**
+   * **机械降级摘要**（P0-1 兜底腿）：Compact 相位连续返回空正文
+   * （thinking-only）且重试预算耗尽时，由本函数**不调用模型**、直接从转录拼出
+   * 一份保底摘要，交回正常压缩装配（[[parseResponseDetailed]] 的 full 分支允许
+   * 无标签正文，因此本函数自带 `<summary>` 头以便诊断面直接可读）。
+   *
+   * 取舍（写死，不做选择器）：
+   *   - **尾部保真优先**：最后一条用户消息（当前任务）逐字在场——压缩后它是唯一
+   *     记录（与 [[PromptCatalog.Compact.CompactPreamble]] 的 TAIL FIDELITY RULE 同
+   *     一契约，本腿无模型可用，只能机械照抄）；
+   *   - 再带最近若干条用户指令与助手产出片段的**截断**摘录（每条
+   *     [[DegradedSummaryEntryChars]]，整体 [[DegradedSummaryBudgetChars]]）；
+   *   - 全部截断都显式标注 `…`，绝不静默丢内容——**降级是诚实的保底，不是摘要**。
+   *
+   * 纯函数（无 IO / 无 provider 依赖），spec 直接钉字节面。
+   */
+  def degradedSummary(messages: List[Message], budgetChars: Int = DegradedSummaryBudgetChars): String =
+    val conversation = dropTrailingCompactReminder(messages)
+
+    def clip(text: String, limit: Int): String =
+      val t = text.replace("\r", "").trim
+      if t.length <= limit then t else t.take(limit) + s" …[truncated ${t.length - limit} chars]"
+
+    val userTexts = conversation.filter(_.role == MessageRole.User).map(_.textContent).filter(_.trim.nonEmpty)
+    val assistantTexts = conversation.filter(_.role == MessageRole.Assistant).map(_.textContent).filter(_.trim.nonEmpty)
+    val activeTask =
+      userTexts.lastOption.map(clip(_, DegradedSummaryEntryChars * 2)).getOrElse("(no user message found)")
+    val priorUsers = userTexts.dropRight(1).takeRight(3).map(clip(_, DegradedSummaryEntryChars))
+    val recentWork = assistantTexts.takeRight(6).map(clip(_, DegradedSummaryEntryChars))
+
+    def bulleted(title: String, items: List[String]): String =
+      if items.isEmpty then s"$title\n- (none)\n" else s"$title\n" + items.map(i => s"- $i").mkString("\n") + "\n"
+
+    val head =
+      "<summary>\n" +
+        "[DEGRADED SUMMARY] The compaction model returned no summary TEXT (thinking-only response) — " +
+        "this summary was built mechanically from the transcript tail, no model involvement. " +
+        s"${conversation.size} messages were compressed; detail is lost here, the verbatim tail rounds below " +
+        "are the authoritative recent context.\n\n" +
+        "## Active task (LAST user message, verbatim)\n" +
+        activeTask + "\n\n"
+    val tail = "</summary>"
+    val assembled = head +
+      bulleted("## Earlier user instructions (most recent last, clipped)", priorUsers) + "\n" +
+      bulleted("## Recent assistant output (clipped)", recentWork) +
+      tail
+    if assembled.length <= budgetChars then assembled
+    else
+      val over = assembled.length - tail.length - budgetChars
+      s"${head.take(math.max(0, head.length - over))} …[degraded summary truncated $over chars]$tail"
+  end degradedSummary
+
+  // ------------------------------------------------------------------
   // Tail-fidelity preservation (2026-09-07 压缩摘要尾部保真)
   // ------------------------------------------------------------------
 

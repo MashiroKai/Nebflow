@@ -29,7 +29,13 @@ case class CompactConfig(
   preservedRoundsMaxChars: Int = 60_000,
   // Per-ToolResult content cap inside the preserved tail (defense in depth
   // on top of Layer B's placeholder pass; user text is NEVER truncated).
-  preservedToolResultMaxChars: Int = 8_000
+  preservedToolResultMaxChars: Int = 8_000,
+  // ---- 摘要相位抗 thinking-only（P0-1，2026-12-12 作者令）----
+  // Compact 相位返回空正文（thinking-only）时的显式重试次数：每次重试附带
+  // 「摘要必须写在正文文本里」的提醒（`PromptCatalog.Compact.TextRetryReminder`）；
+  // 预算耗尽 ⇒ 机械降级摘要（`FullCompact.degradedSummary`，截断保底），
+  // **绝不让整轮直接失败**。0 = 关闭重试（直接降级）。
+  summaryTextRetries: Int = 2
 ):
 
   /**

@@ -2202,6 +2202,18 @@ object AgentActor extends AgentCore with AgentSession:
     ctx: ActorContext[AgentCommand]
   ): IO[Unit] = AgentCompactionHandlers.emitAbandonedCompaction(state, depth)
 
+  /** P0-1（2026-12-12）：Compact 相位空正文（thinking-only）的重试/降级腿。 */
+  private[agent] def handleCompactEmptyText(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    AgentCompactionHandlers.handleCompactEmptyText(agentDef, resources, depth, parentRef, state, replyTo, result)
+
   private[agent] def dropCompactionScratch(state: AgentState): AgentState =
     AgentCompactionHandlers.dropCompactionScratch(state)
 

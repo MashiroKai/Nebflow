@@ -452,7 +452,41 @@ class AgentActorCompactionSpec extends FunSuite:
   // loop would issue further requests.
   // ============================================================
 
-  private class ThinkingOnlyLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
+  // ══════════════════════════════════════════════════════════════════════
+  // P0-1（2026-12-12 作者令）：摘要相位抗 thinking-only
+  //
+  // 现场（delegate-nebflow-d0383a1d，298 msgs）：Compact 相位返回空正文 ⇒ 整轮
+  // 直接判死（`Compact phase returned no text (thinking-only response)`）。修后：
+  // ① 带「正文必须是文本」提醒显式重试（CompactConfig.summaryTextRetries），
+  // ② 预算耗尽 ⇒ 机械降级摘要（DEGRADED SUMMARY）让整轮继续。
+  // 判据：压缩相位请求次数 = 1 + 重试预算（重试真的发生了）、总量有界（无
+  // mail-reminder 死循环）、且**没有** compaction 失败终稿落到会话里。
+  // ══════════════════════════════════════════════════════════════════════
+
+  private val compactSignature = nebflow.prompts.PromptCatalog.Compact.ReminderSignature
+
+  /** 该请求是不是压缩相位请求（压缩提醒在场 = 判据，不靠请求序号反推）。 */
+  private def isCompactRequest(req: LlmRequest): Boolean =
+    req.messages.exists(
+      _.content.fold(t => t.replace("\r", "").contains(compactSignature), _ => false)
+    )
+
+  private def isTextRetryRequest(req: LlmRequest): Boolean =
+    req.messages.exists(
+      _.content.fold(t => t.contains("Your PREVIOUS reply had an EMPTY text body"), _ => false)
+    )
+
+  /**
+   * 可编排的压缩相位 provider：
+   *   - `textFromAttempt`：从第 N 次压缩相位请求起返回正文摘要（None = 永远 thinking-only，
+   *     用于降级腿）；其余请求一律返回普通正文，让会话正常收轮。
+   */
+  private class ScriptedCompactLlm(
+    requests: cats.effect.Ref[IO, Int],
+    compactRequests: cats.effect.Ref[IO, Int],
+    retryReminders: cats.effect.Ref[IO, Int],
+    textFromAttempt: Option[Int] = None
+  ) extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
       IO.raiseError(new RuntimeException("send not expected in this test"))
@@ -461,11 +495,18 @@ class AgentActorCompactionSpec extends FunSuite:
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
-      Stream.eval(counter.update(_ + 1)) >>
-        Stream(
-          StreamChunk.ThinkingDelta("summarizing but writing nothing into text"),
-          StreamChunk.Done(None, None)
-        )
+      val compact = isCompactRequest(req)
+      val retriedWithReminder = compact && isTextRetryRequest(req)
+      Stream.eval(requests.update(_ + 1)) >>
+        Stream.eval(IO.whenA(compact)(compactRequests.update(_ + 1))) >>
+        Stream.eval(IO.whenA(retriedWithReminder)(retryReminders.update(_ + 1))) >>
+        Stream.eval(compactRequests.get).flatMap { n =>
+          val wantsText = textFromAttempt.exists(limit => compact && n >= limit)
+          if compact && !wantsText then
+            Stream(StreamChunk.ThinkingDelta("summarizing but writing nothing into text"), StreamChunk.Done(None, None))
+          else if compact then Stream(StreamChunk.TextDelta("COMPACTED SUMMARY"), StreamChunk.Done(None, None))
+          else Stream(StreamChunk.TextDelta("DONE"), StreamChunk.Done(None, None))
+        }
 
   private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO]): IO[SharedResources] =
     for
@@ -497,19 +538,20 @@ class AgentActorCompactionSpec extends FunSuite:
       voiceMutedRef = voiceMuted
     )
 
-  private def assertNoFurtherRequests(counter: cats.effect.Ref[IO, Int]): IO[Unit] =
-    def go(deadline: Long): IO[Unit] =
-      counter.get.flatMap { n =>
-        if n > 1 then
-          IO.raiseError(
-            new RuntimeException(s"mail-reminder loop live: $n LLM requests after a thinking-only compact failure")
-          )
-        else if System.currentTimeMillis() > deadline then IO.unit
-        else IO.sleep(100.millis) *> go(deadline)
-      }
-    go(System.currentTimeMillis() + 1500L)
+  /** 等会话转录里出现某段文本（压缩成功后 persistIfSession 是 fork 腿，故轮询）。 */
+  private def awaitSessionText(resources: SharedResources, sid: String, needle: String): IO[String] =
+    def go(deadline: Long): IO[String] =
+      resources.sessionStore
+        .loadMessagesForSession(sid)
+        .map(_.map(_.content.fold(identity, _ => "")).mkString("\n"))
+        .flatMap { body =>
+          if body.contains(needle) then IO.pure(body)
+          else if System.currentTimeMillis() > deadline then IO.pure(body)
+          else IO.sleep(100.millis) *> go(deadline)
+        }
+    go(System.currentTimeMillis() + 5_000L)
 
-  test("V5: thinking-only Compact response fails compaction — no mail-reminder dead loop") {
+  test("V5: thinking-only Compact responses are retried with a text reminder, then DEGRADE — the turn survives") {
     val system = ActorSystem("compact-thinking-only-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -518,8 +560,11 @@ class AgentActorCompactionSpec extends FunSuite:
     PathUtil.setDataRoot(tmp / "data")
     try
       val program = for
-        counter <- IO.ref(0)
-        llm = new ThinkingOnlyLlm(counter)
+        requests <- IO.ref(0)
+        compactRequests <- IO.ref(0)
+        retryReminders <- IO.ref(0)
+        // 永远 thinking-only：重试预算耗尽是唯一出口 ⇒ 必须走降级腿。
+        llm = new ScriptedCompactLlm(requests, compactRequests, retryReminders, textFromAttempt = None)
         resources <- mkResources(system, tmp, llm)
         agentDef = AgentDef(name = "standalone-agent", description = "test", tools = List("Read"), systemPrompt = "")
         // expectsMail=true reproduces the dead-loop precondition (team members
@@ -540,9 +585,78 @@ class AgentActorCompactionSpec extends FunSuite:
           "v5-agent"
         )
         _ <- ref ! AgentCommand.TriggerCompaction("full", None, None)
-        _ <- assertNoFurtherRequests(counter)
-        finalCount <- counter.get
-      yield assert(finalCount == 1, s"exactly one compact-turn request expected, got $finalCount")
+        body <- awaitSessionText(resources, "v5-agent", "DEGRADED SUMMARY")
+        compacts <- compactRequests.get
+        retries <- retryReminders.get
+        total <- requests.get
+      yield
+        assert(
+          body.contains("DEGRADED SUMMARY"),
+          s"the turn must continue on a mechanically degraded summary instead of dying:\n${body.take(600)}"
+        )
+        assertEquals(
+          compacts,
+          1 + CompactConfig().summaryTextRetries,
+          "the compact phase must be attempted once plus the full retry budget (retries really happen)"
+        )
+        assertEquals(
+          retries,
+          CompactConfig().summaryTextRetries,
+          "every retry must carry the explicit text-only reminder"
+        )
+        assert(total <= compacts + 2, s"no mail-reminder dead loop: total=$total compacts=$compacts")
+        assert(
+          !body.contains(CompactionTerminal.Marker),
+          "a retried/degraded compaction must not end the turn with a compaction-failure terminal"
+        )
+      program.unsafeRunSync()
+    finally
+      nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)
+      PathUtil.setDataRoot(prevRoot)
+      system.stopAll.attempt.void.unsafeRunSync()
+      os.remove.all(tmp)
+    end try
+  }
+
+  test("V5b: a text summary on the retry succeeds — no degradation, compaction is applied") {
+    val system = ActorSystem("compact-thinking-retry-test")
+    val tmp = os.temp.dir()
+    val prevRoot = PathUtil.dataRoot
+    val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
+    nebflow.core.LlmLogWriter.setEnabled(false)
+    PathUtil.setDataRoot(tmp / "data")
+    try
+      val program = for
+        requests <- IO.ref(0)
+        compactRequests <- IO.ref(0)
+        retryReminders <- IO.ref(0)
+        // 第 2 次压缩相位请求起返回正文摘要 ⇒ 重试即成功，绝不降级。
+        llm = new ScriptedCompactLlm(requests, compactRequests, retryReminders, textFromAttempt = Some(2))
+        resources <- mkResources(system, tmp, llm)
+        agentDef = AgentDef(name = "standalone-agent", description = "test", tools = List("Read"), systemPrompt = "")
+        ref <- system.spawn(
+          AgentActor(
+            agentDef = agentDef,
+            resources = resources,
+            wsSend = _ => IO.unit,
+            depth = 0,
+            parentRef = None,
+            sessionId = Some("v5b-agent"),
+            sessionName = Some("v5b"),
+            initialMessages = Nil,
+            expectsMail = true
+          ),
+          "v5b-agent"
+        )
+        _ <- ref ! AgentCommand.TriggerCompaction("full", None, None)
+        body <- awaitSessionText(resources, "v5b-agent", "COMPACTED SUMMARY")
+        compacts <- compactRequests.get
+        retries <- retryReminders.get
+      yield
+        assert(body.contains("COMPACTED SUMMARY"), s"the model summary must land in the transcript:\n${body.take(600)}")
+        assert(!body.contains("DEGRADED SUMMARY"), "a successful retry must not degrade")
+        assertEquals(compacts, 2, "exactly one retry before success")
+        assertEquals(retries, 1, "the retry carries exactly one text-only reminder")
       program.unsafeRunSync()
     finally
       nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)

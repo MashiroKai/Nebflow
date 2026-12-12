@@ -483,6 +483,25 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
     val ReminderSignature: String =
       CompactPreamble.linesIterator.take(2).mkString("\n").replace("\r", "")
 
+    /**
+     * 摘要相位 thinking-only 的**重试提醒**（P0-1，2026-12-12 作者令：压缩摘要要抗
+     * thinking-only）。
+     *
+     * 消费点 = `AgentCompactionHandlers.handleCompactEmptyText`：Compact 相位返回空
+     * 正文时随重试请求注入（不动 preamble——preamble 是 8 份 profile 提示的共同头，
+     * 只为「上一次空正文」改写它会让首轮也被这段话污染）。
+     *
+     * 头两行与 [[ReminderSignature]] **逐字相同**（派生式，非手抄）：判据
+     * `CompactService.isCompactReminder` 因此命中——压缩放弃时它随
+     * `CompactionAbandon.dropScratch` 一并摘除，也绝不混进保留轮。
+     */
+    val TextRetryReminder: String =
+      ReminderSignature + "\n" +
+        """|Your PREVIOUS reply had an EMPTY text body (thinking-only): the summary went into the
+          |reasoning block, so nothing was recorded. Retry NOW and put the whole <analysis> and
+          |<summary> into the TEXT body of your reply. All tools remain DISABLED — TEXT ONLY.
+          |""".stripMargin
+
   end Compact
 
   // ═══════════════════════════════════════════════════════════════════

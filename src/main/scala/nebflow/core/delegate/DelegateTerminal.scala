@@ -212,12 +212,12 @@ object DelegateTerminal:
       resources.pluginMcp
         .release(delegateId)
         .handleErrorWith(e => logger.warn(s"delegate plugin MCP release failed: ${e.getMessage}"))
-    // 台账↔面板对账批：终态交付自动台账记账——record.taskId 定义时 append 结算 note
-    // （复活注记读任务行 revivalCount随行）。fail-soft。
-    val ledgerNote =
-      DelegateLedgerReconcile
-        .ledgerSettlementNote(resources.subAgentTaskStore, record, delegateId, taskStatus)
-        .handleErrorWith(e => logger.warn(s"delegate settlement note failed: ${e.getMessage}"))
+    // 台账↔面板对账批：结算 note **已迁出本序列**（P0-2，2026-12-12 作者令）——
+    // 「结果已回投派发会话」注记必须在结果真实投递成功后才可写入，而本清理序列
+    // 先于投递执行（BackoffSupervisor.notifyParentAndStopImpl 的
+    // `delegateCleanup *> … *> notify`）。现在由监督者在 `notify` 之后调用
+    // [[DelegateLedgerReconcile.ledgerSettlementNote]]，并把真实投递结果作为
+    // `delivered` 传入：未投递 ⇒ 注记写「结果未回投派发会话（…）」，不再谎称回投。
     val graceRemoval: IO[Unit] =
       if dispatcherLifecycle then
         DelegateFlowMapLifecycle
@@ -257,7 +257,7 @@ object DelegateTerminal:
           record.foreach(nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted)
         }.handleErrorWith(e => logger.warn(s"delegate auto change-submit failed for $delegateId: ${e.getMessage}"))
       else IO.unit
-    verdictLine *> ledgerNote *> autoChangeSubmit *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
+    verdictLine *> autoChangeSubmit *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
   end onTerminalCleanup
 
 end DelegateTerminal

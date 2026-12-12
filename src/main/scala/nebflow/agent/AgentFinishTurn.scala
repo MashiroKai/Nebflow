@@ -132,26 +132,21 @@ private[agent] object AgentFinishTurn:
       handleCompactResponse(agentDef, resources, depth, parentRef, state, result.text)
     else if state.pendingCompaction.exists(
         _.phase == CompactionPhase.Compact
-      ) && result.toolCalls.isEmpty && result.text.isEmpty
+      ) && result.toolCalls.isEmpty && result.text.trim.isEmpty
     then
       // F0 (2026-08-30, compact-injection-shield Q1): a Compact-phase response
-      // with EMPTY text (thinking-only) must be treated as a compaction
-      // FAILURE, never allowed to fall through to the mail-check rung. Tools
-      // are disabled during compaction (pipeLlmCall sets tools=Some(Nil)), so
-      // the "you must call Mail" reminder loop is a deterministic dead loop —
-      // production deaths 03:29/03:41/08:45 each burned ~219K input ×2 retries
-      // before compaction-abandoned silently. handleCompactFailure increments
-      // the circuit-breaker counter, emits CompactFailed, completes the
-      // deferred waiter, and (auto-compaction) ends the turn with an honest
-      // failure instead of laundering it through the mail-reminder mechanism.
-      handleCompactFailure(
-        agentDef,
-        resources,
-        depth,
-        parentRef,
-        state,
-        "Compact phase returned no text (thinking-only response) — the summary must be written as text, not reasoning"
-      )
+      // with EMPTY text (thinking-only) must NOT fall through to the mail-check
+      // rung. Tools are disabled during compaction (pipeLlmCall sets
+      // tools=Some(Nil)), so the "you must call Mail" reminder loop is a
+      // deterministic dead loop — production deaths 03:29/03:41/08:45 each
+      // burned ~219K input ×2 retries before compaction-abandoned silently.
+      //
+      // P0-1 (2026-12-12 作者令「摘要相位抗 thinking-only」)：空正文**不再直接判
+      // 压缩失败**——它常是瞬时形态（模型把摘要写进了 reasoning 块）。先带「正文必须
+      // 是文本」提醒显式重试（CompactConfig.summaryTextRetries），预算耗尽后机械降级
+      // （FullCompact.degradedSummary）让整轮继续；两者都走不通才落
+      // handleCompactFailure（如实失败结算 + compact_failed 原因码）。
+      handleCompactEmptyText(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if state.pendingCompaction.isDefined && result.toolCalls.nonEmpty then
       handleCompactFailure(agentDef, resources, depth, parentRef, state, "Compact model unexpectedly called tools")
     else if state.askMode.isDefined && result.toolCalls.isEmpty then

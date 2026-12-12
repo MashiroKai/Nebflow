@@ -1122,6 +1122,39 @@ object BackoffSupervisor:
               .warn(s"BackoffSupervisor: ignored completion for foreign session '$sessionId' (owner=$subagentId)")
               .as(this)
 
+          // ═══ P0-2（2026-12-12 作者令：压缩失败被误标 completed）═══
+          // 压缩失败轮**绝不结算 completed**。旧行为：失败文案被当成普通终稿 ⇒ 终稿
+          // 非空 ⇒ completeNormally ⇒ 任务行 completed + 台账「结果已回投派发会话」，
+          // 而 lastError 恒空、台账 state 仍 open（自相矛盾，监督面零信号）。现在分两段
+          // 如实处置：
+          //   ① 有重启预算 ⇒ 从**已落盘的 checkpoint** 续跑（P1：轮失败前的转录已由
+          //      finishTurn 持久化，respawn 走 ResumeHandoff 从正常边界恢复；压缩轮的
+          //      摘要 reminder 已在失败腿摘除，恢复轮不会一上来就被要求写摘要）；
+          //   ② 预算耗尽 ⇒ 显式 failed 终态：lastError 带 `compact_failed` 原因码 +
+          //      failureType 元数据（监督面/stuck 面/面板一律可见），投递不成功也不谎称回投。
+          case AgentEvent.Completed(_, messages, turnFinal)
+              if CompactionTerminal.failureReason(messages, turnFinal).isDefined =>
+            val reason = CompactionTerminal.failureReason(messages, turnFinal).getOrElse("")
+            val now = System.currentTimeMillis()
+            val recent = restartHistory.filter(t => now - t < withinTimeRange.toMillis)
+            if recent.length < maxRestarts then
+              logger.warn(
+                s"BackoffSupervisor: child $childName turned in a COMPACTION FAILURE instead of a result " +
+                  s"(${reason.take(200)}); retry #${recent.length + 1}/$maxRestarts from the persisted checkpoint " +
+                  "— never reporting completion for it"
+              )
+              respawnSafely(ctx, "compact-failed", now, recent)
+            else
+              logger.warn(
+                s"BackoffSupervisor: child $childName compaction failed and the retry budget is exhausted " +
+                  s"($maxRestarts) — explicit failed terminal (${CompactionTerminal.ReasonCode}), never a silent completion"
+              )
+              notifyParentAndStop(
+                "failed",
+                CompactionTerminal.settlementPayload(description, reason),
+                CompactionTerminal.failureMetadata.add("failedSessionId", subagentId.asJson)
+              )
+
           case AgentEvent.Completed(_, messages, turnFinal) =>
             if !isEmptyBurnCompletion(messages, turnFinal) then
               // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
@@ -2259,7 +2292,11 @@ object BackoffSupervisor:
               )
               .as(true)
 
-        val notify: IO[Unit] = completionGenerationIO.flatMap { completionGeneration =>
+        // 交付回执语义（P0-2，2026-12-12 作者令「『结果已回投派发会话』注记必须在结果
+        // 真实投递成功后才可写入」）：本腿返回**真实投递结果**（true = 条目已落父会话
+        // 持久邮箱并被确认；false = 未落盘 / 父会话已不在 / 身份冲突），台账结算注记据此
+        // 决定写「已回投」还是「未回投」，绝不无条件声称回投。
+        val notify: IO[Boolean] = completionGenerationIO.flatMap { completionGeneration =>
           val terminalEvent = terminalEventFor(completionGeneration)
           val terminalIdentity =
             if completionGeneration.isEmpty then subagentId else s"$subagentId#$completionGeneration"
@@ -2308,9 +2345,11 @@ object BackoffSupervisor:
                     if confirmed then
                       resources.subAgentTaskStore
                         .acknowledgeNotification(parentSessionId, subagentId, capturedRun.get, terminalIdentity)
-                        .void
+                        .as(true)
                     else
-                      logger.error(s"Conflicting terminal mailbox identity $terminalIdentity; pending result retained")
+                      logger
+                        .error(s"Conflicting terminal mailbox identity $terminalIdentity; pending result retained")
+                        .as(false)
                   }
                 case SessionMailbox.MailResult.AlreadyPresent =>
                   (SessionMailbox.scanPending(parentSessionId), SessionMailbox.scanTaken(parentSessionId))
@@ -2322,45 +2361,60 @@ object BackoffSupervisor:
                             entry.event.correlationId.contains(subagentId) && entry.event.payload == payload &&
                             entry.event.metadata("parentSessionId").flatMap(_.asString).contains(parentSessionId) &&
                             nebflow.core.mail.CompletionDebtStore.generationOf(entry.event) == completionGeneration =>
-                        nebflow.core.mail.CompletionDebtStore.pending(subagentId).flatMap {
-                          case Right(Some(debt)) if debt.recipientSessionId == parentSessionId =>
-                            nebflow.core.mail.CompletionDebtStore
-                              .acknowledge(subagentId, parentSessionId, debt.messages, completionGeneration)
-                              .flatMap(ok =>
-                                IO.whenA(!ok)(
-                                  logger
-                                    .error(s"completion debt conflict while confirming existing mail for '$subagentId'")
+                        nebflow.core.mail.CompletionDebtStore
+                          .pending(subagentId)
+                          .flatMap {
+                            case Right(Some(debt)) if debt.recipientSessionId == parentSessionId =>
+                              nebflow.core.mail.CompletionDebtStore
+                                .acknowledge(subagentId, parentSessionId, debt.messages, completionGeneration)
+                                .flatMap(ok =>
+                                  IO.whenA(!ok)(
+                                    logger
+                                      .error(
+                                        s"completion debt conflict while confirming existing mail for '$subagentId'"
+                                      )
+                                  )
                                 )
+                            case _ =>
+                              logger.error(
+                                s"completion debt missing or invalid while confirming existing mail for '$subagentId'"
                               )
-                          case _ =>
-                            logger.error(
-                              s"completion debt missing or invalid while confirming existing mail for '$subagentId'"
-                            )
-                        }
+                          }
+                          .as(true)
                       case _ =>
-                        logger.error(
-                          s"conflicting existing terminal mail for '$subagentId' in '$parentSessionId'; completion debt retained"
-                        )
+                        logger
+                          .error(
+                            s"conflicting existing terminal mail for '$subagentId' in '$parentSessionId'; completion debt retained"
+                          )
+                          .as(false)
                     }
                 case SessionMailbox.MailResult.Failed(cause) if cause == "parent-session-gone" =>
                   // 交付腿已在生产者侧响亮留痕（不产垃圾文件）；终态三清照常。
-                  IO.unit
+                  // 投递结果 = 未投（父会话不在世，本批结果没有收件人）。
+                  IO.pure(false)
                 case SessionMailbox.MailResult.Failed(cause) =>
-                  logger.warn(
-                    s"[mailbox-producer] terminal for '$subagentId' NOT on disk after retries (parent='$parentSessionId' cause=$cause) — " +
-                      s"boot reconcile will synthesize a replacement entry from the task ledger"
-                  )
+                  logger
+                    .warn(
+                      s"[mailbox-producer] terminal for '$subagentId' NOT on disk after retries (parent='$parentSessionId' cause=$cause) — " +
+                        s"boot reconcile will synthesize a replacement entry from the task ledger"
+                    )
+                    .as(false)
                 case SessionMailbox.MailResult.Enqueued(_) | SessionMailbox.MailResult.Coalesced(_) =>
-                  capturedRun.fold(IO.unit)(run =>
-                    resources.subAgentTaskStore
-                      .acknowledgeNotification(parentSessionId, subagentId, run, terminalIdentity)
-                      .void
-                  )
+                  capturedRun
+                    .fold(IO.unit)(run =>
+                      resources.subAgentTaskStore
+                        .acknowledgeNotification(parentSessionId, subagentId, run, terminalIdentity)
+                        .void
+                    )
+                    .as(true)
               }
           else
             parentRef match
               case Some(ref) =>
-                ref ! terminalEvent // Actor tell is not an acceptance ack; retain debt for replay.
+                // Actor tell is not an acceptance ack; retain debt for replay.
+                // 注意：`!` 返回的是 IO（延迟发送）——必须随本腿的 IO 一起执行，
+                // 否则本方法改返回投递结果后这条投递会被丢弃（2026-12-12 修）。
+                (ref ! terminalEvent).as(true)
               case None =>
                 // mail-continuation delivery backstop（2026-10-09）：parentRef=None ⇒
                 // 本终态结果**没有任何投递对象**——历史分支是裸 IO.unit，结果在回传
@@ -2396,7 +2450,9 @@ object BackoffSupervisor:
                     case None => IO.unit) *>
                   // F2 持久兜底（监督链自动恢复批 2026-10-22，见上注）——WARN 之后
                   // 事件照常持久投递；append 失败只 WARN（父队列面故障不拖垮终态三清）。
-                  f2DeliveryBackstop(terminalEvent)
+                  f2DeliveryBackstop(terminalEvent) *>
+                  // 投递结果 = 未投（无父引用；F2 只是延迟可达，不是本轮已投）。
+                  IO.pure(false)
           end if
         } // completionGeneration 代际外包（#2141/#2178：事件与入箱身份同代）
 
@@ -2409,6 +2465,20 @@ object BackoffSupervisor:
         val clearCancelledDebt =
           if eventType == "cancelled" then nebflow.core.mail.CompletionDebtStore.cancel(subagentId)
           else IO.unit
+
+        // ── P2 监督告警模式（2026-12-12 作者令）：「压缩失败却标 completed」──
+        // 结算前的最后一道自检：`completed` 终态与失败证据并存 = 自相矛盾终态
+        // （本轮事故形态：任务行 completed + lastError 空 + 台账 state 仍 open）。
+        // 判据纯函数在 [[CompactionTerminal.falseCompleteAlarm]]；命中 ⇒ 响亮
+        // ERROR（监督面第一告警面，与 terminal-notify-escape 同口径）。本闸**只
+        // 告警不动作**：终态已经写定，纠正归 boot 对账 / 作者裁定。
+        val falseCompleteGuard: IO[Unit] =
+          CompactionTerminal.falseCompleteAlarm(taskStatus, payload, None) match
+            case None => IO.unit
+            case Some(alarm) =>
+              logger.error(
+                s"[supervision-alarm] delegate '$subagentId' (parent='$parentSessionId', eventType=$eventType) — $alarm"
+              )
 
         // ── 轮次模型的终态记账（append-only；fail-soft 只 WARN）──────────────
         // 旧轮次迟到事件（债的 roundId ≠ 当前轮 roundId——新轮已开后的旧代
@@ -2486,19 +2556,38 @@ object BackoffSupervisor:
                 IO.pure(Behaviors.stopped[AgentEvent]))
                 .handleErrorWith(_ => IO.pure(Behaviors.stopped[AgentEvent]))
           else
-            taskUpdate
+            falseCompleteGuard *> taskUpdate
               .flatMap { accepted =>
                 if !accepted then (childRef ! AgentCommand.Stop(s"$source-stale-run")).as(Behaviors.stopped[AgentEvent])
                 else
-                  (delegateCleanup *> clearCancelledDebt *> roundSettleWrite *> notify *> diagWrite *> cleanupPendingAsks(
-                    resources,
-                    subagentId
-                  ) *>
-                    DelegateBudget.release(subagentId) *>
-                    resources.agentRegistry.update(_ - subagentId) *>
-                    (childRef ! AgentCommand.Stop(s"$source-complete")) *>
-                    IO.pure(Behaviors.stopped[AgentEvent])
-                )
+                  (delegateCleanup *> clearCancelledDebt *> roundSettleWrite) *>
+                    // P0-2（2026-12-12 作者令）：台账的「结果已回投派发会话」注记必须等
+                    // **真实投递结果**——`notify` 现在返回它（true = 条目已落父会话持久
+                    // 邮箱并确认）。未投递时台账写诚实的「未回投」，彻底消除「会话终态
+                    // 说回投了、台账 state 仍 open」的自相矛盾。
+                    // 结算注记排在终态三清之后（它自带阻塞盘 IO，绝不拖慢既有收停序列：
+                    // 子会话 Stop / 预算释放 / registry 清行的相对时序逐字不变）。
+                    notify.flatMap { delivered =>
+                      diagWrite *> cleanupPendingAsks(
+                        resources,
+                        subagentId
+                      ) *>
+                        DelegateBudget.release(subagentId) *>
+                        resources.agentRegistry.update(_ - subagentId) *>
+                        (childRef ! AgentCommand.Stop(s"$source-complete")) *>
+                        nebflow.core.delegate.DelegateLedgerReconcile
+                          .ledgerSettlementNote(
+                            resources.subAgentTaskStore,
+                            nebflow.core.delegate.DelegateRegistry.find(subagentId),
+                            subagentId,
+                            taskStatus,
+                            delivered = delivered
+                          )
+                          .handleErrorWith(e =>
+                            logger.warn(s"delegate settlement note failed: ${e.getMessage}")
+                          ) *>
+                        IO.pure(Behaviors.stopped[AgentEvent])
+                    }
               }
               // 完成必回报（P5 第二波）：终态链上任何意外逃逸（邮箱写入抛错 / registry
               // / Stop 腿意外）绝不静默吞掉——旧行为 `handleErrorWith(_ => stopped)` 零

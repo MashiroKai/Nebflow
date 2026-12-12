@@ -272,6 +272,64 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
     }
   }
 
+  // ── L2b（P0-2，2026-12-12 作者令）：回投注记门控 ──────────────────────────
+  //
+  // 「结果已回投派发会话」必须在结果**真实投递成功**后才能写；未投递（邮箱未落盘 /
+  // 父会话已不在 / 身份冲突）时台账必须写诚实的「结果未回投派发会话（…）」——
+  // 旧行为无条件写「已回投」，与台账 state / 会话终态自相矛盾（本轮事故实证）。
+
+  test("L2b: an undelivered terminal must NOT claim delivery in the ledger note") {
+    withFx("l2b") { fx =>
+      val seat = os.temp.dir(prefix = "recon-seat-l2b")
+      try
+        for
+          entry <- IO(newLedgerEntry(fx, "recon undelivered task"))
+          parent = "recon-parent-l2b"
+          _ <- fx.store.recordTask(mkTask("delegate-nebflow-c2", parent, "failed"))
+          _ <- IO(DelegateRegistry.put(mkRecord("delegate-nebflow-c2", seat.toString, Some(entry))))
+          rec <- IO(DelegateRegistry.find("delegate-nebflow-c2"))
+          _ <- DelegateLedgerReconcile.ledgerSettlementNote(
+            fx.store,
+            rec,
+            "delegate-nebflow-c2",
+            "failed",
+            delivered = false
+          )
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(note.isRight)
+          body = note.getOrElse("")
+          _ = assert(body.contains("结果未回投派发会话"), s"the note must say it was NOT delivered:\n$body")
+          _ = assert(
+            !body.contains("—— 结果已回投派发会话"),
+            s"the delivered claim must be absent when delivery failed:\n$body"
+          )
+        yield ()
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
+      end try
+    }
+  }
+
+  test("L2b: a delivered terminal still writes the verbatim delivered claim") {
+    withFx("l2c") { fx =>
+      val seat = os.temp.dir(prefix = "recon-seat-l2c")
+      try
+        for
+          entry <- IO(newLedgerEntry(fx, "recon delivered task"))
+          parent = "recon-parent-l2c"
+          _ <- fx.store.recordTask(mkTask("delegate-nebflow-c3", parent, "completed"))
+          _ <- IO(DelegateRegistry.put(mkRecord("delegate-nebflow-c3", seat.toString, Some(entry))))
+          rec <- IO(DelegateRegistry.find("delegate-nebflow-c3"))
+          _ <- DelegateLedgerReconcile.ledgerSettlementNote(fx.store, rec, "delegate-nebflow-c3", "completed")
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(note.isRight)
+          body = note.getOrElse("")
+          _ = assert(body.contains("结果已回投派发会话"), s"a real delivery must be recorded:\n$body")
+        yield ()
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
+      end try
+    }
+  }
+
   // ── L4：防断链——终态结算的分支/提交锚点（阶段一残留：锚点恒硬编码「未取到」）────
 
   /** 确定性 git 现场：repo-local 身份（不依赖宿主全局 user.email），返回 (repo, 目标分支 head sha)。 */
