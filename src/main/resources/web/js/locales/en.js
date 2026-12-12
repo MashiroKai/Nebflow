@@ -2109,6 +2109,10 @@ export default {
   // the frontend timeout reconciliation (snapshot sweep / click fallback / history
   // annotation) — the card explicitly says NOT executed.
   'askUser.timeoutClosed': 'Timed out and closed — not executed',
+  // answer-queue batch (author 2026-12-12 item ③): an answer given inside the WS
+  // reconnect window is never dropped — the frame enters the bounded resend queue
+  // and the card says so explicitly until the connection is back.
+  'askUser.answerQueued': 'Answer saved — it will be sent automatically when the connection returns',
   // permission-card-timeout batch (2026-12-02): card stays clickable on timeout;
   // only show a late-reply hint without invalidating buttons.
   'askUser.timeoutLateReplyHint': 'Wait timed out — you can still reply and your answer will be delivered late',

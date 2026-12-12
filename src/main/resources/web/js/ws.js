@@ -608,6 +608,11 @@ export function pendingSendCount() {
   return pendingSends.length;
 }
 
+/** 补发队列内容快照（诊断/spec 只读；返回帧本体，不改变队形与语义）。 */
+export function pendingSendsSnapshot() {
+  return pendingSends.map((item) => (item && item.__nfQueued === 1 ? item.msg : item));
+}
+
 /** 连接开启后按序补发 pending 队列（仅由 onopen 调用一次）。
  *  resend-dedup 批（修复批 #569）幂等契约：本函数**无条件按序补发**是「真未送达
  *  ⇒ 补送不丢」的承担腿（离线入队的帧从未被写过任何 socket ⇒ 必然未送达），
@@ -619,12 +624,18 @@ export function pendingSendCount() {
 function flushPendingSends() {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
   while (pendingSends.length > 0) {
-    const msg = pendingSends.shift();
+    const item = pendingSends.shift();
+    // 队列项形态 = {__nfQueued:1, msg, onSent?}（sendWs 唯一入队口）。
+    const queued = item && item.__nfQueued === 1;
+    const msg = queued ? item.msg : item;
     try {
       state.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      if (queued && typeof item.onSent === 'function') {
+        try { item.onSent(); } catch (e) { console.error('[ws] queued onSent callback error:', e); }
+      }
     } catch (e) {
       console.error('[ws] pending send failed - keeping it at the head of the queue:', e);
-      pendingSends.unshift(msg);
+      pendingSends.unshift(item);
       return;
     }
   }
@@ -637,16 +648,283 @@ export function sendWsIfOpen(msg) {
   return true;
 }
 
-/** @param {WSOutgoingMessage | string} msg */
-export function sendWs(msg) {
+/**
+ * @param {WSOutgoingMessage | string} msg
+ * @param {{ onSent?: () => void }} [opts] 入队项的补发成功回调（答复帧「待发送 ⇒
+ *   已发出」的卡面收口唯一入口；直发路径不回调——调用方已同步拿到 true）。
+ * @returns {boolean} true = 已写入 socket；false = 已入有界补发队列（**不是丢弃**）
+ */
+export function sendWs(msg, opts) {
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
     return true;
   }
   // 未连接 ⇒ 入有界队列（不静默丢弃）。溢出丢最旧。
-  pendingSends.push(msg);
+  pendingSends.push({
+    __nfQueued: 1,
+    msg,
+    onSent: opts && typeof opts.onSent === 'function' ? opts.onSent : null,
+  });
   while (pendingSends.length > PENDING_SEND_CAP) pendingSends.shift();
   return false;
+}
+
+/** 补发队列的受控冲刷（spec 缝 2026-12-12 批 ③）：入队语义无需等真重连即可验证。 */
+export function _flushPendingSendsForTest() {
+  flushPendingSends();
+}
+
+/**
+ * 把一帧直接喂给**真实**入站派发体（spec 缝 2026-12-12 批 · 主根因）：用例无需
+ * 握手即可断言「别的会话帧到达后 activeView 是否被还原 / 用户手势是否仍有效」。
+ * @param {object|string} msg
+ * @returns {boolean} 恒为 true（派发体是模块级实现，永在）
+ */
+export function _dispatchFrameForTest(msg) {
+  handleInboundFrame({ data: typeof msg === 'string' ? msg : JSON.stringify(msg) });
+  return true;
+}
+
+/** 入站帧派发体（2026-12-12 批：从 connect 的闭包提到模块级 —— 派发语义逐字不变，
+ *  但用例无需真握手即可驱动；见 spec 缝 `_dispatchFrameForTest`）。 */
+function handleInboundFrame(e) {
+  // 大帧渲染遮蔽（perf 台账 922 号）：超大帧（historyPage 大页等）的
+  // JSON.parse + 处理器同步段本身就是一次主线程长任务 —— 与其让宽限定时器
+  // 在阻塞结束前先到（miss 记一笔假账），不如把这段如实标记为渲染在途。
+  // try/finally 保证异常路径也退门；小帧零额外开销（一次 length 比较）。
+  const bigFrame = typeof e.data === 'string' && e.data.length > HB_BIG_FRAME_GATE_CHARS;
+  if (bigFrame) renderGateBegin();
+  try {
+    const msg = JSON.parse(e.data);
+
+    // 通道活性水位（freezetimeout B2 · 施工图 §4.2③）：收到**任何**入站帧 = 这条
+    // 通道还活着，是 busy 看门在阶梯到点时可用的唯一独立活性证据。必须在下面各
+    // early-return（pong 等）之前推进。
+    state.lastWsInboundAt = Date.now();
+
+    // Pong reply - clear pending flag (used by heartbeat + wake detection)
+    if (msg.type === 'pong') {
+      state.pendingPong = false;
+      hbMisses = 0;
+      shelteredMisses = 0;   // 传输遮蔽窗计数随活性证据清零（本地回路短路批）
+      if (hbPingAt) {
+        const rtt = Date.now() - hbPingAt;
+        hbPingAt = 0;
+        // 衰减保留：连续正常心跳会把一次性抖动收回 5s 底限。
+        hbMaxRttMs = Math.max(rtt, Math.round(hbMaxRttMs * 0.5));
+      }
+      return;
+    }
+
+    // 控制台单实例四修批（2026-10-29 作者令 · 隐私面）：被顶出态（consoleSuperseded，
+    // 唯一写点 = takeoverModal.js）一律不渲染新内容帧——服务端已对该会话连接断喂
+    // （ConsoleTakeover.gateFrame），此处前端兜底（旧引擎 / 本连接直发帧）。放行
+    // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
+    // 提示 / consoleRecoveryClear 撤自愈卡 / takeoverClear 撤接管卡）。放在 pong 之后：
+    // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
+    if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'takeoverClear') {
+      return;
+    }
+
+    if (durableTaskFrameObserver?.(msg)) return;
+
+    // ── BUG 6 fix: save/restore activeView ────────────────────────────
+    // activeView is a module-global (chatView.js). The bg-agent/flow
+    // interceptors below call setActiveView() to render into popup ChatViews,
+    // which would otherwise leak into subsequent rendering within the same
+    // event-loop tick. Snapshot here and restore after each interceptor
+    // branch so popup rendering never disturbs the user's current view.
+    const savedView = activeView;
+
+    // ── Ask dock: per-file ask sessions route to the dock ──────────────
+    // (ask-* sessionIds are never the active main session; handled BEFORE
+    // the session filter so the dock lane never touches the main view.)
+    if (msg.sessionId && typeof msg.sessionId === 'string' && msg.sessionId.startsWith('ask-')
+        && (askFrameSink || askFrameSinks.size)) {
+      try { askFrameSink?.(msg); } catch (e) { console.error('[ws] ask handler error for', msg.type, ':', e.message); }
+      // 旁听者（gitviz 分支管理问答）：各自只吃自己前缀的会话，异常不得影响主消费者。
+      for (const fn of askFrameSinks) {
+        try { fn(msg); } catch (e) { console.error('[ws] ask旁听 error for', msg.type, ':', e.message); }
+      }
+      setActiveView(savedView);
+      return;
+    }
+
+    // ── fm session bridge: friend_event fan-out to the conv's ChatView ──
+    // P12 阶段 1（纯增件）：帧镜像投给会话桥视图后**继续走既有路由**——
+    // friend_event 是 GLOBAL 帧（无 sessionId），下面 :1584 起的 view 路由对它
+    // 本来就是「view=null + 保 activeView」，数据腿（handlers.friend_event →
+    // messages.js onFriendEvent）不在这里 return 的前提下原样执行。桥通道
+    // 自带 try/catch（bridge 侧异常不得拖垮数据腿），且不碰 activeView。
+    if (msg.type === 'friend_event' && fmFrameSink) {
+      try { fmFrameSink(msg); } catch (e) { console.error('[ws] fm bridge error for', msg.event, ':', e.message); }
+    }
+
+    // ── Message filtering ────────────────────────────────────────────
+    // GLOBAL/TERMINAL/STREAM sets are module-level (see top of file) for O(1)
+    // lookup and to avoid per-message allocation.
+    // Sub-agent frames (nodeSessionId present) must NOT be gated on sessionId:
+    // NodeRunner's routeSubagentWsSend leaves sessionId = the sub-agent's OWN id
+    // (emitInjectedUserEvent already stamped it), while DelegateTool's routeWsSend
+    // overwrites sessionId with the PARENT's. Every node-/dispatcher- live frame is
+    // therefore dropped here, so a running sub-agent's popup shows history only
+    // until the agent finishes and its ui.json lands on disk.
+    // Exempt them; the owning window is decided downstream (bg-agent step
+    // interceptor + the injected-bubble ownership gate in main.js).
+    // Frames WITHOUT nodeSessionId evaluate this condition exactly as before —
+    // same operands in the same order, one extra final operand.
+    if (state.activeSessionId && msg.sessionId && msg.sessionId !== state.activeSessionId &&
+        !GLOBAL_MSG_TYPES.has(msg.type) && !TERMINAL_MSG_TYPES.has(msg.type) &&
+        !STREAM_MSG_TYPES.has(msg.type) &&
+        !msg.nodeSessionId) {
+      return;
+    }
+
+    // ── View routing ─────────────────────────────────────────────────
+    // Find the ChatView that displays this session. Set it as activeView
+    // so rendering functions target the correct window. The pre-message
+    // binding is restored after the dispatch (see the guarded restore below
+    // the handler loop): rendering functions only need the routed view for
+    // the SYNCHRONOUS span of the dispatch, while user gestures must never
+    // be left looking at another session's view (author 2026-12-12 主根因).
+    let view = findViewBySessionId(msg.sessionId);
+    // Messages without sessionId default to primary view (e.g. 'thinking'
+    // events that use msg.sessionId || activeSessionId internally).
+    if (!view && !msg.sessionId && !GLOBAL_MSG_TYPES.has(msg.type)) {
+      view = chatViews.primary || null;
+    }
+    // Global messages (serverConfig, sessionList, configData…) are app-wide
+    // and carry no sessionId — they must NOT null the current view. Before
+    // this guard, every serverConfig broadcast called setActiveView(null),
+    // tearing down the active window after any config save (STT/freeze
+    // echo). Keep the pre-message view for them.
+    const routedView = (msg.sessionId || !GLOBAL_MSG_TYPES.has(msg.type)) ? (view || null) : savedView;
+    setActiveView(routedView);
+
+    // ── Background-agent popup: intercept events with nodeSessionId ─────
+    // Delegate sub-agent events carry nodeSessionId (injected by DelegateTool's
+    // routeWsSend - the "delegate-" prefix is backend protocol). Route them
+    // to the bg-agent popup's ChatView.
+    // Checked BEFORE flowStepInterceptor because both use nodeSessionId —
+    // bg-agent IDs start with "delegate-"/"subtask-" so we can distinguish.
+    if (msg.nodeSessionId && isBgAgentId(msg.nodeSessionId) && bgAgentStepInterceptor && bgAgentStepInterceptor(msg)) {
+      const converted = convertAgentEvent(msg);
+      if (converted) {
+        const convList = handlers[converted.type];
+        // Gating EXEMPT (regression fix): Delegate/SubTask sessions are
+        // ephemeral - the backend only persists their ui.json at completion,
+        // so getHistory returns empty while the sub-agent is still running.
+        // Before hidden-view gating, live events rendered into the hidden
+        // popup container and masked that gap; gating made the popup blank.
+        // Render live (pre-gating behavior). Memory stays bounded via
+        // cleanupBgAgentView's post-done TTL + the stepViews LRU cap.
+        const convView = activeView;
+        if (convList) for (const h of convList.slice()) {
+          try { h(converted, convView); }
+          catch (e) { console.error('[ws] bg-agent handler error for', converted.type, ':', e.message); }
+        }
+      }
+      // Also dispatch the original event (for bg-agent indicator status, etc.)
+      const origView = activeView;
+      const list = handlers[msg.type];
+      if (list) for (const h of list.slice()) {
+        try { h(msg, origView); }
+        catch (e) { console.error('[ws] bg-agent handler error for', msg.type, ':', e.message); }
+      }
+      setActiveView(savedView); // restore pre-message view (BUG 6)
+      return;
+    }
+
+    // ── Team agent events: convert + route to the agent's popup ──
+    // MailTool.activateAgent stamps Mail-activated team agent events with
+    // nodeSessionId = "team-<sessionId>". Convert them to standard chat
+    // events (agentTextDelta → textDelta, etc. - same as the flow/delegate
+    // branches below) and route them to the popup ChatView. The popup is
+    // registered under the BARE sessionId, so strip the
+    // prefix before converting/looking up. Must NOT fall through to the
+    // flow interceptor below - its ensureStepView would key on the
+    // prefixed id and never match the popup.
+    if (msg.nodeSessionId && msg.nodeSessionId.startsWith('team-')) {
+      const bareSid = msg.nodeSessionId.replace(/^team-/, '');
+      const teamView = findViewBySessionId(bareSid) || null;
+      setActiveView(teamView);
+      // Management panel (2026-08-22): the team branch routes converted
+      // events itself, but the popup's status footer still needs the raw
+      // lifecycle meta (running/thinking/tool/stuck-clear) — apply it here.
+      if (teamMetaApplier) teamMetaApplier(msg);
+      const converted = convertAgentEvent({ ...msg, nodeSessionId: bareSid });
+      if (converted) {
+        const convList = handlers[converted.type];
+        const convView = streamDispatchView(teamView);
+        if (convList) for (const h of convList.slice()) {
+          try { h(converted, convView); }
+          catch (e) { console.error('[ws] team handler error for', converted.type, ':', e.message); }
+        }
+      }
+      // Also dispatch the original event (status tracking, delegate
+      // indicator, stream timeouts) with the pre-routed view.
+      const teamList = handlers[msg.type];
+      if (teamList) for (const h of teamList.slice()) {
+        try { h(msg, view); }
+        catch (e) { console.error('[ws] team handler error for', msg.type, ':', e.message); }
+      }
+      setActiveView(savedView); // restore pre-message view (BUG 6)
+      return;
+    }
+
+    // ── Flow agent popup: intercept events with nodeSessionId ────
+    // Flow agent events carry nodeSessionId (injected by FlowAgentActivator).
+    // Route them to the agent's hidden ChatView for the popup.
+    // They must NOT render into the primary chat view.
+    if (msg.nodeSessionId && flowStepInterceptor && flowStepInterceptor(msg)) {
+      // interceptFlowStep already set activeView to the flow ChatView.
+      // Convert agent* events to standard chat events so chat.js
+      // rendering functions (textDelta, toolStart, toolEnd, done, etc.)
+      // render into the popup's ChatView just like the main chat window.
+      const converted = convertAgentEvent(msg);
+      if (converted) {
+        const convList = handlers[converted.type];
+        // Hidden popup → view=null: accumulate state buffers only, no DOM.
+        const convView = streamDispatchView(activeView);
+        if (convList) for (const h of convList.slice()) {
+          try { h(converted, convView); }
+          catch (e) { console.error('[ws] handler error for', converted.type, ':', e.message); }
+        }
+      }
+      // Also dispatch the original event (for status tracking, etc.)
+      // Interactive events keep the real view (render into hidden container).
+      const origView = (msg.type === 'askUser' || msg.type === 'askPermission') ? activeView : streamDispatchView(activeView);
+      const list = handlers[msg.type];
+      if (list) for (const h of list.slice()) {
+        try { h(msg, origView); }
+        catch (e) { console.error('[ws] handler error for', msg.type, ':', e.message); }
+      }
+      setActiveView(savedView); // restore pre-message view (BUG 6)
+      return;
+    }
+
+    // Dispatch to handlers
+    const list = handlers[msg.type];
+    if (list) for (const h of list.slice()) {
+      try { h(msg, view); }
+      catch (e) { console.error('[ws] handler error for', msg.type, ':', e.message); }
+    }
+
+    // ── BUG 6 fix (2026-12-12 主根因批): restore the pre-message view ─────
+    // The routed view is a DISPATCH-TIME binding only. Without this restore a
+    // frame of another session left activeView at that session's view — or at
+    // null when no ChatView shows it — for as long as that traffic kept
+    // arriving, so the user's own window lost every gesture handler that read
+    // the global (引用/附件引用/卡片注入/牌窗本地腿; see chatView.js
+    // viewForUserAction). Guard: only revert a value WE installed — a handler
+    // that switched views itself (e.g. openConversation) keeps its choice.
+    if (activeView === routedView) setActiveView(savedView);
+
+  } catch (err) {
+    console.error('[ws] message parse error:', err);
+  } finally {
+    if (bigFrame) renderGateEnd();
+  }
 }
 
 // ---------- Connect ----------
@@ -1282,13 +1560,27 @@ async function attemptLanNearPathJump() {
 }
 
 
-const HB_INTERVAL_MS = 30000;
-const HB_PONG_GRACE_MIN_MS = 5000;
+const HB_INTERVAL_MS = 30000;const HB_PONG_GRACE_MIN_MS = 5000;
 const HB_PONG_GRACE_MAX_MS = 30000;
 const HB_MAX_MISSES = 3;
 let hbMisses = 0;          // 连续 miss 计数（收到 pong / 新连接 / 进后台即归零）
 let hbPingAt = 0;          // 最近一次 ping 的发出时刻（算 RTT）
 let hbMaxRttMs = 0;        // 实测 RTT 高点（逐次成功后对折衰减：一次性抖动不会永久放宽）
+
+// ── 后台保活（作者 2026-12-12 批 ④：后台不发心跳 ⇒ 回前台必重连）────────────
+// 现场：后台期本拍直接 `hbMisses = 0; return;`（一帧不发）⇒ 服务端 90s 僵尸回收
+// 把连接判死，回前台 checkConnection 必走重连。修法只动**前端**（服务端
+// WebSocketRoutes.scala 正被 #4663 修改，避开）：hidden 期每拍发 ping，且仍然
+// **不计 miss**——后台的「没回 pong」照旧不作数，只是入账水位继续推进。
+//
+// 为什么「每拍都发」而不是「距上次保活 ≥N 才发」（作者 2026-12-12 复核裁定一）：
+// 拍源是 setInterval(30s)，浏览器后台把定时器节流/对齐到 ≥60s，而**实际触发点带
+// 亚毫秒抖动**。任何「≥60000 才发」的闸都会落在抖动的对立面上：拍间隔 59999ms 时
+// 判未满而跳拍 ⇒ 后台变 120s 一发，贴死服务端 WsZombieGuard.ConsoleLiveness 的
+// deadAfter=90s。删掉这道闸即删掉整类抖动风险：后台每拍 = 浏览器给的节流拍本身
+// （≥60s 一拍，< 90s 回收窗），前台拍节奏不受影响（前台走 hbProbe 判死腿）。
+let hiddenKeepAliveAt = 0;
+let hiddenKeepAlives = 0;
 
 // ── 传输遮蔽（heartbeat × 大文件传输解耦，本地回路短路批 2026-10-22 兜底腿）──
 // 单条有序 WS 流上，一个大帧（readFile 2MB content / 隧道 bulk body）在途期间
@@ -1347,7 +1639,7 @@ export function hbTransferStats() {
 
 /**
  * 心跳诊断读数（perf 台账 922 号 · spec 用）：连续 miss 计数、遮蔽窗计数、
- * 实测 RTT 高点、渲染门 busy 与在途传输数。只读，零副作用。
+ * 实测 RTT 高点、渲染门 busy 与在途传输数、后台保活拍数。只读，零副作用。
  */
 export function hbStats() {
   return {
@@ -1356,15 +1648,28 @@ export function hbStats() {
     maxRttMs: hbMaxRttMs,
     renderBusy: renderGateBusy(),
     activeFileTransfers,
+    hiddenKeepAlives,
+    hiddenKeepAliveAt,
   };
+}
+
+/** 后台保活一拍（hidden 期 ping；不计 miss —— 见上方后台保活注）。
+ *  @returns {boolean} 本次是否真的发出 */
+function hiddenKeepAlive() {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
+  hiddenKeepAliveAt = Date.now();
+  hiddenKeepAlives++;
+  sendWs({type: 'ping'});
+  return true;
 }
 
 /**
  * spec 缝（perf 台账 922 号；_keepaliveTestHooks 先例）：受控触发一次真实
  * hbProbe（ping + 宽限定时器武装），让遮蔽腿无需等 30s 自然拍即可验证。
+ * `tick` = 心跳定时的**唯一实现**（hidden 保活腿的受控入口，2026-12-12 批 ④）。
  */
 export function _hbTestHooks() {
-  return { probe: hbProbe };
+  return { probe: hbProbe, tick: heartbeatTick };
 }
 
 /**
@@ -1373,6 +1678,21 @@ export function _hbTestHooks() {
  * 挂载腿（main.js 补页异步挂载）随后接力持门，直到挂载完成。
  */
 const HB_BIG_FRAME_GATE_CHARS = 262144;
+
+/** 心跳一排（唯一定时实现；onopen 的 interval 与 _hbTestHooks().tick 共用）。
+ *  前台 = 判死探针；后台 = 保活（发 ping、不计 miss —— 后台的「没回 pong」
+ *  不是死连接，但服务端的僵尸回收只认入站水位，故每拍都必须发）。 */
+function heartbeatTick() {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  // 冻结/后台期**暂停计时**（freezetimeout B2 · 施工图 §4.1 B 面）：后台期间浏览器
+  // 会掐/降频定时器，此刻的「没回 pong」不是 socket 死了，不能计入 miss。
+  if (document.visibilityState === 'hidden') {
+    hbMisses = 0;
+    hiddenKeepAlive();
+    return;
+  }
+  hbProbe();
+}
 
 /** 发一次 ping 并在宽限内等 pong；未等到记一次 miss —— 连续 HB_MAX_MISSES 次才判死。 */
 function hbProbe() {
@@ -1588,13 +1908,7 @@ export function connect() {
     // 会置空 onclose 后 close()（不触发 onclose ⇒ 走不到下面的 clearInterval），若不在
     // 此处清掉，旧 interval 泄漏 ⇒ 双倍 ping / 双倍 miss 计数（实测 pingTs 间隔 70ms）。
     if (state.heartbeat) { clearInterval(state.heartbeat); state.heartbeat = null; }
-    state.heartbeat = setInterval(() => {
-      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
-      // 冻结/后台期**暂停计时**（freezetimeout B2 · 施工图 §4.1 B 面）：后台期间浏览器
-      // 会掐/降频定时器，此刻的「没回 pong」不是 socket 死了，不能计入 miss。
-      if (document.visibilityState === 'hidden') { hbMisses = 0; return; }
-      hbProbe();
-    }, HB_INTERVAL_MS);
+    state.heartbeat = setInterval(heartbeatTick, HB_INTERVAL_MS);
     // On (re)connect, notify callbacks so they can fetch state that
     // requires an open WS (e.g. workspace items, scheduled tasks).
     const isReconnect = hasConnectedBefore;
@@ -1666,235 +1980,8 @@ export function connect() {
     // a transient/error notification can flash the reconnect banner on a live WS.
   };
 
-  state.ws.onmessage = (e) => {
-    // 大帧渲染遮蔽（perf 台账 922 号）：超大帧（historyPage 大页等）的
-    // JSON.parse + 处理器同步段本身就是一次主线程长任务 —— 与其让宽限定时器
-    // 在阻塞结束前先到（miss 记一笔假账），不如把这段如实标记为渲染在途。
-    // try/finally 保证异常路径也退门；小帧零额外开销（一次 length 比较）。
-    const bigFrame = typeof e.data === 'string' && e.data.length > HB_BIG_FRAME_GATE_CHARS;
-    if (bigFrame) renderGateBegin();
-    try {
-      const msg = JSON.parse(e.data);
-
-      // 通道活性水位（freezetimeout B2 · 施工图 §4.2③）：收到**任何**入站帧 = 这条
-      // 通道还活着，是 busy 看门在阶梯到点时可用的唯一独立活性证据。必须在下面各
-      // early-return（pong 等）之前推进。
-      state.lastWsInboundAt = Date.now();
-
-      // Pong reply - clear pending flag (used by heartbeat + wake detection)
-      if (msg.type === 'pong') {
-        state.pendingPong = false;
-        hbMisses = 0;
-        shelteredMisses = 0;   // 传输遮蔽窗计数随活性证据清零（本地回路短路批）
-        if (hbPingAt) {
-          const rtt = Date.now() - hbPingAt;
-          hbPingAt = 0;
-          // 衰减保留：连续正常心跳会把一次性抖动收回 5s 底限。
-          hbMaxRttMs = Math.max(rtt, Math.round(hbMaxRttMs * 0.5));
-        }
-        return;
-      }
-
-      // 控制台单实例四修批（2026-10-29 作者令 · 隐私面）：被顶出态（consoleSuperseded，
-      // 唯一写点 = takeoverModal.js）一律不渲染新内容帧——服务端已对该会话连接断喂
-      // （ConsoleTakeover.gateFrame），此处前端兜底（旧引擎 / 本连接直发帧）。放行
-      // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
-      // 提示 / consoleRecoveryClear 撤自愈卡 / takeoverClear 撤接管卡）。放在 pong 之后：
-      // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
-      if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'takeoverClear') {
-        return;
-      }
-
-      if (durableTaskFrameObserver?.(msg)) return;
-
-      // ── BUG 6 fix: save/restore activeView ────────────────────────────
-      // activeView is a module-global (chatView.js). The bg-agent/flow
-      // interceptors below call setActiveView() to render into popup ChatViews,
-      // which would otherwise leak into subsequent rendering within the same
-      // event-loop tick. Snapshot here and restore after each interceptor
-      // branch so popup rendering never disturbs the user's current view.
-      const savedView = activeView;
-
-      // ── Ask dock: per-file ask sessions route to the dock ──────────────
-      // (ask-* sessionIds are never the active main session; handled BEFORE
-      // the session filter so the dock lane never touches the main view.)
-      if (msg.sessionId && typeof msg.sessionId === 'string' && msg.sessionId.startsWith('ask-')
-          && (askFrameSink || askFrameSinks.size)) {
-        try { askFrameSink?.(msg); } catch (e) { console.error('[ws] ask handler error for', msg.type, ':', e.message); }
-        // 旁听者（gitviz 分支管理问答）：各自只吃自己前缀的会话，异常不得影响主消费者。
-        for (const fn of askFrameSinks) {
-          try { fn(msg); } catch (e) { console.error('[ws] ask旁听 error for', msg.type, ':', e.message); }
-        }
-        setActiveView(savedView);
-        return;
-      }
-
-      // ── fm session bridge: friend_event fan-out to the conv's ChatView ──
-      // P12 阶段 1（纯增件）：帧镜像投给会话桥视图后**继续走既有路由**——
-      // friend_event 是 GLOBAL 帧（无 sessionId），下面 :1584 起的 view 路由对它
-      // 本来就是「view=null + 保 activeView」，数据腿（handlers.friend_event →
-      // messages.js onFriendEvent）不在这里 return 的前提下原样执行。桥通道
-      // 自带 try/catch（bridge 侧异常不得拖垮数据腿），且不碰 activeView。
-      if (msg.type === 'friend_event' && fmFrameSink) {
-        try { fmFrameSink(msg); } catch (e) { console.error('[ws] fm bridge error for', msg.event, ':', e.message); }
-      }
-
-      // ── Message filtering ────────────────────────────────────────────
-      // GLOBAL/TERMINAL/STREAM sets are module-level (see top of file) for O(1)
-      // lookup and to avoid per-message allocation.
-      // Sub-agent frames (nodeSessionId present) must NOT be gated on sessionId:
-      // NodeRunner's routeSubagentWsSend leaves sessionId = the sub-agent's OWN id
-      // (emitInjectedUserEvent already stamped it), while DelegateTool's routeWsSend
-      // overwrites sessionId with the PARENT's. Every node-/dispatcher- live frame is
-      // therefore dropped here, so a running sub-agent's popup shows history only
-      // until the agent finishes and its ui.json lands on disk.
-      // Exempt them; the owning window is decided downstream (bg-agent step
-      // interceptor + the injected-bubble ownership gate in main.js).
-      // Frames WITHOUT nodeSessionId evaluate this condition exactly as before —
-      // same operands in the same order, one extra final operand.
-      if (state.activeSessionId && msg.sessionId && msg.sessionId !== state.activeSessionId &&
-          !GLOBAL_MSG_TYPES.has(msg.type) && !TERMINAL_MSG_TYPES.has(msg.type) &&
-          !STREAM_MSG_TYPES.has(msg.type) &&
-          !msg.nodeSessionId) {
-        return;
-      }
-
-      // ── View routing ─────────────────────────────────────────────────
-      // Find the ChatView that displays this session. Set it as activeView
-      // so rendering functions target the correct window. No swap/restore —
-      // the view object holds all its own state.
-      let view = findViewBySessionId(msg.sessionId);
-      // Messages without sessionId default to primary view (e.g. 'thinking'
-      // events that use msg.sessionId || activeSessionId internally).
-      if (!view && !msg.sessionId && !GLOBAL_MSG_TYPES.has(msg.type)) {
-        view = chatViews.primary || null;
-      }
-      // Global messages (serverConfig, sessionList, configData…) are app-wide
-      // and carry no sessionId — they must NOT null the current view. Before
-      // this guard, every serverConfig broadcast called setActiveView(null),
-      // tearing down the active window after any config save (STT/freeze
-      // echo). Keep the pre-message view for them.
-      if (msg.sessionId || !GLOBAL_MSG_TYPES.has(msg.type)) {
-        setActiveView(view || null);
-      } else {
-        setActiveView(savedView);
-      }
-
-      // ── Background-agent popup: intercept events with nodeSessionId ─────
-      // Delegate sub-agent events carry nodeSessionId (injected by DelegateTool's
-      // routeWsSend - the "delegate-" prefix is backend protocol). Route them
-      // to the bg-agent popup's ChatView.
-      // Checked BEFORE flowStepInterceptor because both use nodeSessionId —
-      // bg-agent IDs start with "delegate-"/"subtask-" so we can distinguish.
-      if (msg.nodeSessionId && isBgAgentId(msg.nodeSessionId) && bgAgentStepInterceptor && bgAgentStepInterceptor(msg)) {
-        const converted = convertAgentEvent(msg);
-        if (converted) {
-          const convList = handlers[converted.type];
-          // Gating EXEMPT (regression fix): Delegate/SubTask sessions are
-          // ephemeral - the backend only persists their ui.json at completion,
-          // so getHistory returns empty while the sub-agent is still running.
-          // Before hidden-view gating, live events rendered into the hidden
-          // popup container and masked that gap; gating made the popup blank.
-          // Render live (pre-gating behavior). Memory stays bounded via
-          // cleanupBgAgentView's post-done TTL + the stepViews LRU cap.
-          const convView = activeView;
-          if (convList) for (const h of convList.slice()) {
-            try { h(converted, convView); }
-            catch (e) { console.error('[ws] bg-agent handler error for', converted.type, ':', e.message); }
-          }
-        }
-        // Also dispatch the original event (for bg-agent indicator status, etc.)
-        const origView = activeView;
-        const list = handlers[msg.type];
-        if (list) for (const h of list.slice()) {
-          try { h(msg, origView); }
-          catch (e) { console.error('[ws] bg-agent handler error for', msg.type, ':', e.message); }
-        }
-        setActiveView(savedView); // restore pre-message view (BUG 6)
-        return;
-      }
-
-      // ── Team agent events: convert + route to the agent's popup ──
-      // MailTool.activateAgent stamps Mail-activated team agent events with
-      // nodeSessionId = "team-<sessionId>". Convert them to standard chat
-      // events (agentTextDelta → textDelta, etc. - same as the flow/delegate
-      // branches below) and route them to the popup ChatView. The popup is
-      // registered under the BARE sessionId, so strip the
-      // prefix before converting/looking up. Must NOT fall through to the
-      // flow interceptor below - its ensureStepView would key on the
-      // prefixed id and never match the popup.
-      if (msg.nodeSessionId && msg.nodeSessionId.startsWith('team-')) {
-        const bareSid = msg.nodeSessionId.replace(/^team-/, '');
-        const teamView = findViewBySessionId(bareSid) || null;
-        setActiveView(teamView);
-        // Management panel (2026-08-22): the team branch routes converted
-        // events itself, but the popup's status footer still needs the raw
-        // lifecycle meta (running/thinking/tool/stuck-clear) — apply it here.
-        if (teamMetaApplier) teamMetaApplier(msg);
-        const converted = convertAgentEvent({ ...msg, nodeSessionId: bareSid });
-        if (converted) {
-          const convList = handlers[converted.type];
-          const convView = streamDispatchView(teamView);
-          if (convList) for (const h of convList.slice()) {
-            try { h(converted, convView); }
-            catch (e) { console.error('[ws] team handler error for', converted.type, ':', e.message); }
-          }
-        }
-        // Also dispatch the original event (status tracking, delegate
-        // indicator, stream timeouts) with the pre-routed view.
-        const teamList = handlers[msg.type];
-        if (teamList) for (const h of teamList.slice()) {
-          try { h(msg, view); }
-          catch (e) { console.error('[ws] team handler error for', msg.type, ':', e.message); }
-        }
-        setActiveView(savedView); // restore pre-message view (BUG 6)
-        return;
-      }
-
-      // ── Flow agent popup: intercept events with nodeSessionId ────
-      // Flow agent events carry nodeSessionId (injected by FlowAgentActivator).
-      // Route them to the agent's hidden ChatView for the popup.
-      // They must NOT render into the primary chat view.
-      if (msg.nodeSessionId && flowStepInterceptor && flowStepInterceptor(msg)) {
-        // interceptFlowStep already set activeView to the flow ChatView.
-        // Convert agent* events to standard chat events so chat.js
-        // rendering functions (textDelta, toolStart, toolEnd, done, etc.)
-        // render into the popup's ChatView just like the main chat window.
-        const converted = convertAgentEvent(msg);
-        if (converted) {
-          const convList = handlers[converted.type];
-          // Hidden popup → view=null: accumulate state buffers only, no DOM.
-          const convView = streamDispatchView(activeView);
-          if (convList) for (const h of convList.slice()) {
-            try { h(converted, convView); }
-            catch (e) { console.error('[ws] handler error for', converted.type, ':', e.message); }
-          }
-        }
-        // Also dispatch the original event (for status tracking, etc.)
-        // Interactive events keep the real view (render into hidden container).
-        const origView = (msg.type === 'askUser' || msg.type === 'askPermission') ? activeView : streamDispatchView(activeView);
-        const list = handlers[msg.type];
-        if (list) for (const h of list.slice()) {
-          try { h(msg, origView); }
-          catch (e) { console.error('[ws] handler error for', msg.type, ':', e.message); }
-        }
-        setActiveView(savedView); // restore pre-message view (BUG 6)
-        return;
-      }
-
-      // Dispatch to handlers
-      const list = handlers[msg.type];
-      if (list) for (const h of list.slice()) {
-        try { h(msg, view); }
-        catch (e) { console.error('[ws] handler error for', msg.type, ':', e.message); }
-      }
-
-    } catch (err) {
-      console.error('[ws] message parse error:', err);
-    } finally {
-      if (bigFrame) renderGateEnd();
-    }
-  };
+  // 入站帧派发体（模块级实现 handleInboundFrame；spec 缝 _dispatchFrameForTest 共用）。
+  state.ws.onmessage = handleInboundFrame;
 }
 
 // ---------- LLM Log toggle sync ----------

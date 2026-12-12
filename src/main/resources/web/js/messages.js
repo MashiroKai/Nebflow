@@ -10,7 +10,7 @@ import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
-import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread } from './botUnread.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
   sessionStatusSnapshot, statusWord, bubbleStateClass,
   STATUS_IDLE, STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
@@ -1207,7 +1207,9 @@ function renderList() {
   }
   pendingListRender = false;
   if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
-    if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
+    // 撤未读闸（作者 2026-12-12 批 ②-a）：列表**重渲**不是「用户看了这个会话」的
+    // 证据 —— 手动标上的未读不许被这一腿清掉（显式打开会话的腿才清）。
+    if (clearBotUnread(state.activeSessionId, { silent: true, respectManual: true })) updateBadge();
   }
   // B3-2：会话列表 = `innerHTML` 全量重建（行节点整批换掉）。行自带
   // `data-focus-key="conv:<id>"`（本批补上的生产者），重渲前后按 key 回焦 ——
@@ -1551,7 +1553,10 @@ function botSessionRow(s, opts = {}) {
     onToggleRead: archived ? null : () => {
       const cur = row.__session || s;
       const curUnread = getBotSessionUnreadCount(cur.id);
-      setBotSessionUnreadCount(cur.id, curUnread > 0 ? 0 : 1);
+      // 手动标未读/已读唯一写口（作者 2026-12-12 批 ②）：与侧栏右键同一存储口径
+      // （未读计数 + 手动标记集 + 服务端同步），锁死「标了又被 renderList 撤回」。
+      if (curUnread > 0) unmarkSessionUnread(cur.id);
+      else markSessionUnread(cur.id);
       renderList();
       updateBadge();
     },
@@ -2227,7 +2232,8 @@ export function closeChat(opts) {
   unmountFmChatView(openConvId);
   unmountFromMain();
   if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
-    if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
+    // 关窗同属**自动**清未读腿 ⇒ 不撤回手动标未读（作者 2026-12-12 批 ②）。
+    if (clearBotUnread(state.activeSessionId, { silent: true, respectManual: true })) updateBadge();
   }
   // U-b：窗口一关，在飞乐观项的节点即脱离文档 ⇒ 登记随之作废（在飞 POST 的
   // 续接腿会因 `node.isConnected === false` 自动走最小回落）。
@@ -2534,7 +2540,14 @@ export async function openConversation(conversationId, rowEl) {
     api.setConversationManualUnread(conversationId, false).catch(() => {});
   }
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
-  if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
+  if (modalEls && modalEls.inMain && openConvId === conversationId) {
+    // 早退同步服务端（作者 2026-12-12 批 ②-c）：本分支只清了本地手动未读，服务端
+    // 的 conv-manual-unread.json 没跟上 ⇒ 刷新/多端回来又亮红点。走 markConvRead
+    // （已读上报 + 手动位撤回 + 角标/列表同步的同一腿），有末条消息走 markRead。
+    if (wasManualUnread) markConvRead(conv);
+    modalEls.input.focus({ preventScroll: true });
+    return;
+  }
   // 设备会话（MVP-1）：同窗骨架、另一条数据面（网关本机 dropbox 腿）⇒ 走设备分支。
   if (conv.kind === 'device') { openDeviceConversation(conv, rowEl); return; }
   triggeringRow = rowEl || null;

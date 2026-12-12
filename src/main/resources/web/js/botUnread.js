@@ -159,6 +159,46 @@ function persistBotUnreadCounts() {
   }
 }
 
+// ── 手动标未读（作者 2026-12-12 批 ②：三处口径对齐 + 同步服务端）──────────────
+// 单一存储口径 = 未读计数（`sessionUnreadCounts`）+ 服务端会话未读位
+// （POST /api/sessions/{sid}/unread|read），另有本地「手动标记」集
+// （`state.markedUnreadSessions`，与侧栏右键同一持久键）作**撤回闸**：自动清未读
+// 腿（列表重渲/关窗/回前台）遇到它就不动该会话。
+const MARKED_STORAGE_KEY = 'marked_unread';
+
+function persistMarkedUnreadSet() {
+  try {
+    localStorage.setItem(deviceScopedKey(MARKED_STORAGE_KEY), JSON.stringify([...(state.markedUnreadSessions || [])]));
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+/** 该会话是否被用户**手动标未读**（纯手动标记集；自动清未读腿的撤回闸判据）。 */
+export function isManuallyMarkedUnread(sid) {
+  return !!(sid && state.markedUnreadSessions && state.markedUnreadSessions.has(sid));
+}
+
+/** 「标为未读」唯一写口（侧栏会话右键 / 消息列表行开关同一实现）：本地手动集 +
+ *  未读计数各 1 + 服务端同步。修前侧栏只写手动集 ⇒ 统一列表读不到（缺陷②-b）。 */
+export function markSessionUnread(sid) {
+  if (!sid) return false;
+  if (!state.markedUnreadSessions) state.markedUnreadSessions = new Set();
+  state.markedUnreadSessions.add(sid);
+  persistMarkedUnreadSet();
+  return setBotSessionUnreadCount(sid, Math.max(1, getBotSessionUnreadCount(sid)), { syncServer: true });
+}
+
+/** 「标为已读」唯一写口：清手动集 + 清计数 + 服务端同步（幂等）。 */
+export function unmarkSessionUnread(sid) {
+  if (!sid) return false;
+  if (state.markedUnreadSessions && state.markedUnreadSessions.has(sid)) {
+    state.markedUnreadSessions.delete(sid);
+    persistMarkedUnreadSet();
+  }
+  return clearBotUnread(sid, { syncServer: true });
+}
+
 function persistLegacyUnreadSet() {
   try {
     localStorage.setItem(deviceScopedKey('unread'), JSON.stringify([...state.unreadSessions]));
@@ -227,8 +267,16 @@ export function incrementBotUnread(sid, { count = 1, preview = '', botName = '',
   return true;
 }
 
-export function clearBotUnread(sid, { silent = false, syncServer = true } = {}) {
+export function clearBotUnread(sid, { silent = false, syncServer = true, respectManual = false } = {}) {
   if (!sid) return false;
+  const markedManual = !!(state.markedUnreadSessions && state.markedUnreadSessions.has(sid));
+  // 撤未读闸（作者 2026-12-12 批 ②）：**自动**清未读腿（列表重渲 / 关窗 / 回前台）
+  // 不得撤回用户刚手动标上的未读 —— 显式打开会话的腿（respectManual=false）才清。
+  if (respectManual && markedManual) return false;
+  if (markedManual) {
+    state.markedUnreadSessions.delete(sid);
+    persistMarkedUnreadSet();
+  }
   const hadCount = getBotSessionUnreadCount(sid) > 0;
   const hadFlag = state.unreadSessions && state.unreadSessions.has(sid);
   const sessionObj = Array.isArray(state.sessions) ? state.sessions.find((item) => item && item.id === sid) : null;
@@ -258,7 +306,8 @@ export function clearBotUnread(sid, { silent = false, syncServer = true } = {}) 
 function clearFocusedActiveBotUnread() {
   const sid = state.activeSessionId;
   if (sid && isBotOrTempSessionId(sid) && isBotSessionFocused(sid)) {
-    clearBotUnread(sid);
+    // 回前台/聚焦是**自动**清未读腿 ⇒ 不撤回手动标未读（作者 2026-12-12 批 ②）。
+    clearBotUnread(sid, { respectManual: true });
   }
 }
 

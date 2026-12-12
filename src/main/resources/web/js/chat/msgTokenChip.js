@@ -62,14 +62,27 @@ export async function sid8Of(sessionId) {
 // ── 同会话本地查（前端内存 = 聊天 DOM 的真实用户文本行）──────────────────────
 
 /**
+ * 当前视图 = **手势口径**（作者 2026-12-12 批 · 主根因）：牌面落点（点击的那枚 chip）
+ * 的 DOM 归属优先，其次当前会话。禁读派发期全局 activeView —— 别的会话来帧会把它
+ * 写成 null，本地腿因此判不出会话（同会话零等待降级成只能等引擎腿）。
+ * @param {Node|null} [anchorEl]
+ */
+function gestureView(anchorEl) {
+  const helper = state.viewForUserAction;
+  if (helper) return helper(anchorEl || null) || null;
+  return (state.getActiveView && state.getActiveView()) || null;
+}
+
+/**
  * 活动视图聊天 DOM 里的**可铸牌用户行**（引擎铸牌条件的前端对位镜像，按行序 =
  * 铸牌序）：真实用户文本行（排除注入行 .bubble.injected / 定时卡、排除无正文的
  * 纯媒体行、排除带兄弟媒体卡行的文本+附件混合行——引擎对带 blocks 的输入禁铸）。
  * 返回 [{text, ts, row}]。判据读数全部来自既有渲染面（__nfQuoteDesc / data-ts），
  * 不新增渲染契约。
+ * @param {Node|null} [anchorEl] 手势锚（牌窗 = 被点的 chip）
  */
-export function localUserMessages() {
-  const view = state.getActiveView && state.getActiveView();
+export function localUserMessages(anchorEl) {
+  const view = gestureView(anchorEl);
   const chat = view && view.dom && view.dom.chat;
   if (!chat || !chat.isConnected) return [];
   const out = [];
@@ -123,15 +136,16 @@ export async function lookupEngine(core) {
 }
 
 /** 同会话本地腿：token 的 sid8 与活动会话判同 ⇒ 按铸牌序号对位内存用户行。
- *  跨会话 / 非安全源 / 窗口外（分页未载入）= null。 */
-export async function lookupLocal(token) {
+ *  跨会话 / 非安全源 / 窗口外（分页未载入）= null。
+ *  @param {string} token @param {Node|null} [anchorEl] 手势锚（被点的 chip） */
+export async function lookupLocal(token, anchorEl) {
   const m = RE_TOKEN_PARSE.exec(String(token || '').trim());
   if (!m) return null;
-  const view = state.getActiveView && state.getActiveView();
+  const view = gestureView(anchorEl);
   const sid8 = await sid8Of(view && view.sessionId);
   if (!sid8 || m[1] !== sid8) return null;
   const seq = parseInt(m[2], 10);
-  const rows = localUserMessages();
+  const rows = localUserMessages(anchorEl);
   const hit = rows[seq - 1];
   if (!hit) return null;
   return {
@@ -149,7 +163,7 @@ export async function lookupLocal(token) {
  * 结果进页内缓存；onUpdate 至多两次（local → final）。
  * @returns {Promise<{status:'ok', data:{text:string,ts:number,sessionId:string,sessionName:string,local:boolean}}|{status:'miss'}>}
  */
-export async function resolveMsgToken(token, onUpdate) {
+export async function resolveMsgToken(token, onUpdate, anchorEl) {
   const raw = String(token || '').trim();
   if (resolveCache.has(raw)) {
     const cached = resolveCache.get(raw);
@@ -161,7 +175,7 @@ export async function resolveMsgToken(token, onUpdate) {
   const m = RE_TOKEN_PARSE.exec(raw);
   if (!m) return { status: 'miss' };
   const enginePromise = lookupEngine(m[1] + '-' + m[2]);
-  const localPromise = lookupLocal(raw);
+  const localPromise = lookupLocal(raw, anchorEl);
   let local = null;
   try {
     local = await localPromise;
@@ -375,14 +389,22 @@ export function openMsgTokenPopover(chip, token) {
 
   resolveMsgToken(raw, (data) => {
     if (popEl && popEl.dataset.token === raw) renderPopBody(data);
-  });
+  }, chip);
 }
 
 // ── 文档级委托（单点安装；innerHTML 重建不掉 listener）──────────────────────
 
 let installed = false;
 
-/** 安装 chip 点击委托（main.js 组合根调用一次；幂等）。 */
+/**
+ * 安装 chip 点击委托（main.js 组合根调用一次；幂等）。
+ *
+ * 🔴 **捕获相**（作者 2026-12-12 批 ①：畸形牌 `[引用未能解析：{{msg:…}}]` 上
+ * 的 chip 点了被吞）：冒泡相委托会被宿主面板的 `stopPropagation` 截断 —— askDialog
+ * 等面板在自身容器上装了冒泡相 stopPropagation（遮住正文点击），牌面就落在
+ * document 之前被吃掉。capture 在宿主之前拿到事件（`utils.js` 复制钮同款修法），
+ * 命中 `.msg-token-chip` 才 stopPropagation（不命中 = 零干预，冒泡腿行为逐字不变）。
+ */
 export function installMsgTokenChip() {
   if (installed) return;
   installed = true;
@@ -393,7 +415,7 @@ export function installMsgTokenChip() {
     e.preventDefault();
     e.stopPropagation();
     openMsgTokenPopover(chip, chip.dataset.msgToken || '');
-  });
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     if (!(e.target instanceof Element)) return;
@@ -402,5 +424,5 @@ export function installMsgTokenChip() {
     e.preventDefault();
     e.stopPropagation();
     openMsgTokenPopover(chip, chip.dataset.msgToken || '');
-  });
+  }, true);
 }

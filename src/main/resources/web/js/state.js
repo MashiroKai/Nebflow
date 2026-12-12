@@ -391,6 +391,14 @@ const state = {
   /** @type {null | (() => any)} */
   getActiveView: null,
 
+  // User-gesture view resolution (author 2026-12-12 batch · 主根因): the ONE
+  // 口径 for handlers driven by a real user action — DOM ownership →
+  // state.activeSessionId → visible primary, never the dispatch-time global
+  // (see chatView.js viewForUserAction). Same cycle-cut accessor pattern as
+  // getActiveView so leaf modules (msgQuote / msgTokenChip) need no import edge.
+  /** @type {null | ((anchorEl?: Node|null) => any)} */
+  viewForUserAction: null,
+
   // Background tasks update helper
   updateBgTasksUI: null,
 

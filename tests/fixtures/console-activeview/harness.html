@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<!-- console-activeview harness.html — static harness for the author 2026-12-12 batch
+     「控制台点击不生效 / 标未读被撤回 / 引用失效」. Mounts the REAL frontend modules
+     (chatView / ws / msgQuote / input.attachments / chat.msgTokenChip / botUnread /
+     convSwipeActions / gesture.axisLock / frontendErrorReport / chat) on a throwaway
+     static server — zero backend, zero sbt, zero real WebSocket handshake.
+
+     Exposed hooks (all take/return plain data; no assertions here):
+       __h.seed()                    → primary ChatView + activeSessionId + fake OPEN ws
+       __h.otherSessionFrame()       → 别的会话的 STREAM 帧（走真实 ws.js 派发体）
+       __h.activeViewIsPrimary()     → 派发后 activeView 是否已还原
+       __h.quoteNow()                → 行级「引用」手势（不碰输入框）
+       __h.quoteCount()              → 主窗 pendingAttachments 里的 chat-message ref 数
+       __h.appendRef()               → input/attachments.appendRefToActiveView
+       __h.injectText(text)          → input.injectUserMessage（其余见返回值）
+       __h.chipLocalLookup(token)    → 牌窗本地腿（同会话对位）
+       __h.mountChip(stopPanel)      → 面板内（冒泡相 stopPropagation）的牌面
+       __h.clickMountedChip()        → 点它（page.click 走真事件链，见 spec）
+       __h.popoverOpen()             → 牌窗是否弹开
+       __h.unreadMark/unreadAutoClear/unreadOpen/unreadUnread → 标未读三口
+       __h.serverCalls()             → 记录到的 /api/sessions/*/{unread,read} 调用
+       __h.mountAskCard(rid)         → 真实 renderAskUser 活卡
+       __h.clickAskConfirm()         → 选首个选项 + 确认（真点击）
+       __h.answerQueued()            → 卡面待发送态读数
+       __h.wsQueue()                 → ws.js 补发队列快照/长度
+       __h.setWs(mode)               → 'open' | 'closed'
+       __h.flushQueue()              → 补发队列受控冲刷（真 onopen 同一实现）
+       __h.hbTick()                  → 心跳一排（hidden 保活腿的受控入口）
+       __h.hbStats()                 → 心跳/保活诊断读数
+       __h.setHidden(bool)           → 强制 document.visibilityState
+       __h.advanceClock(ms)          → 受控时钟前移（拍间隔断言的确定性来源）
+       __h.axis(dx,dy,pointerType)   → 轴锁纯函数
+       __h.mountSwipeRow()           → 真实会话行（enhanceConvRowSwipe）
+       __h.swipeRowClicks()          → 行点击计数（冒泡相 listener 收到几次）
+       __h.installErrorReport()      → 前端报错上报安装
+       __h.throwAsync(msg)           → 抛一个未捕获异常（异步 ⇒ 走 window 'error'）
+       __h.jsErrors()                → 上报快照
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>console-activeview harness</title>
+  <style>
+    html, body { margin: 0; background: #101418; color: #e6e6e6; font: 14px/1.4 system-ui, sans-serif; }
+    #panel { padding: 8px; }
+    #chat { height: 320px; overflow-y: auto; border: 1px solid #333; }
+    #attachment-preview { min-height: 24px; border: 1px dashed #444; }
+    #input { width: 300px; height: 40px; }
+    #fm-conversations { width: 320px; }
+    .h-row { position: relative; height: 56px; overflow: hidden; border-bottom: 1px solid #333; }
+    .h-row .h-content { height: 56px; display: flex; align-items: center; padding-left: 28px; }
+    .swipe-actions { position: absolute; right: 0; top: 0; bottom: 0; display: flex; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <div id="chat"></div>
+    <div id="attachment-preview"></div>
+    <div id="input-bar"><textarea id="input"></textarea><button id="send-btn"></button></div>
+  </div>
+  <div id="fm-conversations"></div>
+  <script type="module">
+    const WEB = '/src/main/resources/web/js';
+
+    // ── 受控时钟（裁定一验收用）：只前进不后退的 Date.now 偏移量 ──
+    // 后台保活拍的现场形态是「setInterval 节流/对齐 + 亚毫秒抖动」，受控用例要把
+    // 拍间隔做成精确的 59999ms / 60000ms 才能复现「判未满而跳拍」。页面内唯一的
+    // 时钟读取点就是 ws.js 的拍内判定，故此覆盖只服务 spec，且偏移单调前进（不会
+    // 让任何既有读数倒流）。
+    let __clockOffset = 0;
+    const __realNow = Date.now.bind(Date);
+    Date.now = () => __realNow() + __clockOffset;
+
+    // 静止 WebSocket 桩（导入 ws.js 之前装好）：基线树的前对照腿要靠 connect() 把
+    // 入站派发体装起来，而静态服务器不会完成 WS 握手 ⇒ 真 socket 会 onclose →
+    // 重连风暴（并可能 reload）。桩只提供常量与空实现：握手既不成功也不失败，
+    // 派发体照常武装（它只在 connect 内同步赋值，与 socket 生命周期无关）。
+    class StubWebSocket {
+      constructor(url) {
+        this.url = url;
+        this.readyState = 0;
+        this.onopen = null; this.onclose = null; this.onerror = null; this.onmessage = null;
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    StubWebSocket.CONNECTING = 0;
+    StubWebSocket.OPEN = 1;
+    StubWebSocket.CLOSING = 2;
+    StubWebSocket.CLOSED = 3;
+    window.WebSocket = StubWebSocket;
+
+    const chatView = await import(`${WEB}/chatView.js`);
+    const stateMod = await import(`${WEB}/state.js`);
+    const state = stateMod.default;
+    const ws = await import(`${WEB}/ws.js`);
+    const botUnread = await import(`${WEB}/botUnread.js`);
+    const quote = await import(`${WEB}/msgQuote.js`);
+    const attach = await import(`${WEB}/input/attachments.js`);
+    const chip = await import(`${WEB}/chat/msgTokenChip.js`);
+    const axis = await import(`${WEB}/gesture/axisLock.js`);
+    const swipe = await import(`${WEB}/components/convSwipeActions.js`);
+    // 前对照腿（pre-fix 基线）：本批新增的模块/导出于基线树不存在 ⇒ 软导入 + 调用点
+    // 逐个 typeof 守卫，让同一份 harness 在修复前后都能跑（前后差异即判据）。
+    let errReport = null;
+    try { errReport = await import(`${WEB}/frontendErrorReport.js`); } catch { errReport = null; }
+    const chat = await import(`${WEB}/chat.js`);
+    const inputMod = await import(`${WEB}/input.js`);
+
+    // ── 服务端调用记录（fetch 单点拦截；只记 URL/method，不碰响应形状）──
+    const calls = [];
+    window.fetch = async (url, init) => {
+      calls.push({ url: String(url), method: (init && init.method) || 'GET' });
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const SID = 'sess-main';
+    const OTHER = 'sess-other';
+    let sentFrames = [];
+
+    function fakeSocket(mode) {
+      const open = mode === 'open';
+      // WebSocket.OPEN === 1；非 open ⇒ ws.js 的 sendWs 走有界补发队列。
+      return {
+        readyState: open ? 1 : 0,
+        send: (raw) => { sentFrames.push(raw); },
+        close: () => {},
+      };
+    }
+
+    // ── 入站派发体（前后对照腿同一入口）─────────────────────────────────
+    // 修复树：走 ws.js 的 spec 缝 `_dispatchFrameForTest`（模块级派发体，零握手）。
+    // 基线树：缝不存在 ⇒ 真调 connect() 拿它**同步武装**的 onmessage（握手被静态服务器
+    // 拒绝无妨，派发体引用与 socket 生命周期无关）。两条路跑的是同一份生产派发代码。
+    let inbound = null;
+    async function armDispatcher() {
+      if (inbound) return true;
+      if (typeof ws._dispatchFrameForTest === 'function') {
+        inbound = (frame) => ws._dispatchFrameForTest(frame);
+        return true;
+      }
+      try { ws.connect(); } catch { /* 握手拒绝无妨 */ }
+      for (let i = 0; i < 40; i++) {
+        if (state.ws && typeof state.ws.onmessage === 'function') break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const fn = state.ws && state.ws.onmessage;
+      if (typeof fn !== 'function') return false;
+      inbound = (frame) => fn({ data: typeof frame === 'string' ? frame : JSON.stringify(frame) });
+      return true;
+    }
+
+    const h = {
+      async arm() { return armDispatcher(); },
+      dispatch(frame) {
+        if (!inbound) return false;
+        inbound(frame);
+        return true;
+      },
+      seed() {
+        const dom = {
+          chat: document.getElementById('chat'),
+          attPreview: document.getElementById('attachment-preview'),
+          inputBar: document.getElementById('input-bar'),
+          input: document.getElementById('input'),
+          sendBtn: document.getElementById('send-btn'),
+        };
+        if (!chatView.chatViews.primary) chatView.initChatView(dom);
+        else chatView.chatViews.primary.dom = dom;
+        const primary = chatView.chatViews.primary;
+        primary.sessionId = SID;
+        primary.mounted = true;
+        primary.pendingAttachments = [];
+        state.activeSessionId = SID;
+        state.ws = fakeSocket('open');
+        chatView.setActiveView(primary);
+        return true;
+      },
+      setWs(mode) { state.ws = fakeSocket(mode); sentFrames = []; },
+      sentFrames() { return sentFrames.slice(); },
+      otherSessionFrame() {
+        // 现场形态：别的会话的 STREAM 帧（不受 activeSessionId 过滤，走普通分发路径）。
+        if (!inbound) return false;
+        inbound({ type: 'textDelta', sessionId: OTHER, text: '来自另一个会话' });
+        return true;
+      },
+      activeView() {
+        const v = chatView.activeView;
+        return v ? { id: v.id, sessionId: v.sessionId } : null;
+      },
+      activeViewIsPrimary() { return chatView.activeView === chatView.chatViews.primary; },
+
+      // ── 引用（不碰输入框）──
+      makeQuoteRow() {
+        const host = document.getElementById('chat');
+        let row = host.querySelector('.row.user[data-msg-id="qm-1"]');
+        if (!row) {
+          row = document.createElement('div');
+          row.className = 'row user';
+          row.dataset.msgId = 'qm-1';
+          row.dataset.ts = String(Date.now());
+          const bubble = document.createElement('div');
+          bubble.className = 'bubble user';
+          bubble.textContent = '要引用的那条消息';
+          row.appendChild(bubble);
+          row.__nfQuoteDesc = { kind: 'text', text: '要引用的那条消息', messageId: 'qm-1', sessionId: SID };
+          host.appendChild(row);
+        }
+        return row;
+      },
+      quoteNow() {
+        const row = h.makeQuoteRow();
+        const ok = quote.quoteRow(row);
+        return { ok: ok === undefined ? null : ok, count: h.quoteCount() };
+      },
+      quoteCount() {
+        const v = chatView.chatViews.primary;
+        return (v.pendingAttachments || []).filter(a => a && a.type === 'ref' && a.refType === 'chat-message').length;
+      },
+      clearQuotes() {
+        const v = chatView.chatViews.primary;
+        v.pendingAttachments = [];
+        quote.renderQuoteStrip();
+      },
+      appendRef() {
+        const ok = attach.appendRefToActiveView({ type: 'ref', refType: 'canvas-file', source: { path: '/a.txt' }, content: {} });
+        return { ok, count: (chatView.chatViews.primary.pendingAttachments || []).length };
+      },
+      async injectText(text) {
+        const before = sentFrames.length;
+        let threw = null;
+        let ret = null;
+        try { ret = inputMod.injectUserMessage(text); } catch (e) { threw = String(e && e.message || e); }
+        return { ret, threw, sent: sentFrames.length - before };
+      },
+
+      // ── 牌面本地腿 + 捕获相穿透 ──
+      async chipLocalLookup(token) {
+        chip.resetResolveCacheForTest();
+        const hit = await chip.lookupLocal(token, document.getElementById('chat'));
+        return hit ? { text: hit.text, local: hit.local, sessionId: hit.sessionId } : null;
+      },
+      mountChip(stopBubble) {
+        const host = document.getElementById('stoppanel') || (() => {
+          const d = document.createElement('div');
+          d.id = 'stoppanel';
+          document.body.appendChild(d);
+          return d;
+        })();
+        host.innerHTML = '';
+        if (stopBubble) host.addEventListener('click', (e) => e.stopPropagation());
+        const span = document.createElement('span');
+        span.className = 'msg-token-chip';
+        span.dataset.msgToken = '{{msg:abcd1234-000001|引用牌}}';
+        span.textContent = '[引用牌]';
+        host.appendChild(span);
+        chip.installMsgTokenChip();
+        return true;
+      },
+      chipRect() {
+        const el = document.querySelector('#stoppanel .msg-token-chip');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      },
+      popoverOpen() { return !!document.querySelector('.msg-token-pop'); },
+      closePopover() { chip.closeMsgTokenPopover(); },
+
+      // ── 标未读三口 ──
+      unreadMark(sid) {
+        if (typeof botUnread.markSessionUnread === 'function') return botUnread.markSessionUnread(sid);
+        state.markedUnreadSessions.add(sid);
+        return botUnread.setBotSessionUnreadCount(sid, 1);
+      },
+      unreadAutoClear(sid) { return botUnread.clearBotUnread(sid, { silent: true, respectManual: true }); },
+      unreadOpen(sid) { return botUnread.clearBotUnread(sid); },
+      unmark(sid) {
+        if (typeof botUnread.unmarkSessionUnread === 'function') return botUnread.unmarkSessionUnread(sid);
+        if (state.markedUnreadSessions) state.markedUnreadSessions.delete(sid);
+        return botUnread.clearBotUnread(sid);
+      },
+      unreadState(sid) {
+        return {
+          count: botUnread.getBotSessionUnreadCount(sid),
+          manual: typeof botUnread.isManuallyMarkedUnread === 'function'
+            ? botUnread.isManuallyMarkedUnread(sid)
+            : !!(state.markedUnreadSessions && state.markedUnreadSessions.has(sid)),
+        };
+      },
+      serverCalls() { return calls.slice(); },
+      clearServerCalls() { calls.length = 0; },
+
+      // ── ③ 重连窗口内作答 ──
+      async mountAskCard(rid) {
+        chat.renderAskUser([{ question: '要继续吗？', allowOther: false, options: ['继续', '停止'] }], SID, undefined, rid, null, null);
+        await raf2();
+        return !!document.querySelector(`.option-box[data-request-id="${rid}"]`);
+      },
+      async clickAskConfirm() {
+        const box = document.querySelector('.option-box');
+        if (!box) return false;
+        const opt = box.querySelector('.option-btn');
+        if (opt) opt.click();
+        const confirm = box.querySelector('.option-confirm');
+        if (confirm && !confirm.disabled) confirm.click();
+        await raf2();
+        return true;
+      },
+      answerQueued() {
+        const box = document.querySelector('.option-box');
+        return {
+          present: !!box,
+          queued: !!(box && box.dataset && box.dataset.answerQueued === '1'),
+          note: !!(box && box.querySelector('.ask-answer-queued')),
+        };
+      },
+      wsQueue() {
+        return {
+          count: ws.pendingSendCount(),
+          items: typeof ws.pendingSendsSnapshot === 'function' ? ws.pendingSendsSnapshot() : [],
+        };
+      },
+      flushQueue() {
+        if (typeof ws._flushPendingSendsForTest === 'function') ws._flushPendingSendsForTest();
+        return ws.pendingSendCount();
+      },
+
+      // ── ④ hidden 保活 ──
+      setHidden(hidden) {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          get: () => (hidden ? 'hidden' : 'visible'),
+        });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        return document.visibilityState;
+      },
+      hbTick() {
+        const hooks = ws._hbTestHooks();
+        if (typeof hooks.tick === 'function') hooks.tick();
+        return ws.hbStats();
+      },
+      hbStats() { return ws.hbStats(); },
+      advanceClock(ms) { __clockOffset += ms; return Date.now(); },
+
+      // ── ⑤ 轴锁 ──
+      axis(dx, dy, pointerType) {
+        return axis.resolveHorizontalPriorityAxis(dx, dy, pointerType ? { pointerType } : {});
+      },
+      mountSwipeRow() {
+        const box = document.getElementById('fm-conversations');
+        box.innerHTML = '';
+        const row = document.createElement('div');
+        row.className = 'h-row fm-conv-row';
+        row.dataset.conversationId = 'conv-1';
+        const content = document.createElement('div');
+        content.className = 'h-content';
+        content.textContent = '会话行';
+        row.appendChild(content);
+        box.appendChild(row);
+        let clicks = 0;
+        row.addEventListener('click', () => { clicks++; });
+        swipe.enhanceConvRowSwipe(row, { mode: 'conversation', title: '会话行' });
+        window.__swipeRowClicks = () => clicks;
+        return true;
+      },
+      swipeRowRect() {
+        const row = document.querySelector('#fm-conversations .fm-conv-row');
+        if (!row) return null;
+        const r = row.getBoundingClientRect();
+        return { x: r.left + 60, y: r.top + r.height / 2 };
+      },
+      swipeRowClicks() { return window.__swipeRowClicks ? window.__swipeRowClicks() : -1; },
+
+      // ── ⑥ 前端报错上报 ──
+      installErrorReport() {
+        if (errReport && typeof errReport.installFrontendErrorReport === 'function') errReport.installFrontendErrorReport();
+        return !!errReport;
+      },
+      throwAsync(message) { setTimeout(() => { throw new Error(message); }, 0); return true; },
+      jsErrors() {
+        return errReport && typeof errReport.jsErrorSnapshot === 'function'
+          ? errReport.jsErrorSnapshot()
+          : { reports: [], reportCount: 0, suppressedCount: 0 };
+      },
+    };
+
+    window.__h = h;
+    h.seed();
+    window.__ready = true;
+  </script>
+</body>
+</html>
