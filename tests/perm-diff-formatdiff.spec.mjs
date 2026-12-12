@@ -453,7 +453,7 @@ async function assertNewFile(page, leg, theme) {
     expandOk ? ok(`A7[${tag}]`, '展开后全文可见（不设上限）', `clientH=${ex.clientH} scrollH=${ex.scrollH}`)
       : bad(`A7[${tag}]`, '展开必须让全文可见', `clientH=${ex.clientH} scrollH=${ex.scrollH} expanded=${ex.expanded}`);
     if (theme === 'light' && leg === 'live') await shot(page, '02-write-newfile-light-expanded.png');
-    if (theme === 'dark' && leg === 'live') await shot(page, '05-write-newfile-dark-expanded.png');
+    if (theme === 'dark' && leg === 'live') await shot(page, '04-write-newfile-dark-expanded.png');
     await page.click('.perm-cmd-toggle');
     await page.waitForTimeout(80);
     const co = await readDiff(page);
@@ -461,7 +461,7 @@ async function assertNewFile(page, leg, theme) {
     collapseOk ? ok(`A8[${tag}]`, '收起回到折叠态（6 视觉行）', `clientH=${co.clientH}`)
       : bad(`A8[${tag}]`, '收起必须回到折叠态', `clientH=${co.clientH} expanded=${co.expanded}`);
     if (theme === 'light' && leg === 'live') await shot(page, '01-write-newfile-light.png');
-    if (theme === 'dark' && leg === 'live') await shot(page, '04-write-newfile-dark.png');
+    if (theme === 'dark' && leg === 'live') await shot(page, '03-write-newfile-dark.png');
   }
 }
 
@@ -503,8 +503,8 @@ async function assertEditDiff(page, leg, theme) {
     : bad(`B5[${tag}]`, '不得渲染 @@ 行、不得横向溢出', `noHunk=${noHunk} scrollW=${st.scrollW}/${st.clientW}`);
 
   if (leg === 'live') {
-    if (theme === 'light') await shot(page, '06-edit-diff-light.png');
-    else await shot(page, '07-edit-diff-dark.png');
+    if (theme === 'light') await shot(page, '05-edit-diff-light.png');
+    else await shot(page, '06-edit-diff-dark.png');
   }
 }
 
