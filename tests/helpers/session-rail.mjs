@@ -10,17 +10,20 @@
 // After the landing the page authenticates through the session cookie —
 // same-origin fetches and the /ws handshake ride it automatically.
 
+import { mintConsoleTicket } from '../harness/isolated-browser.mjs';
+
+/**
+ * 铸票 + 落票据 cookie。铸票用 [[mintConsoleTicket]]（**单一实现**，缺陷 4 同批
+ * 2026-12-11）：本文件原先自带一份 `fetch('/api/auth/console-ticket')` 单次调用，
+ * 网关预热期必吃 503 `{"phase":"warming"}` 并直接抛 —— 于是每个走本 helper 的
+ * spec 都各自在预热窗口随机红（取证装置另抄一份重试循环 = 第三实现）。
+ * 预热是启动面的正常阶段：重试策略只在 mintConsoleTicket 里维护一次。
+ */
 export async function establishSession(base, token, page, { waitUntil = 'load' } = {}) {
   const root = base.replace(/\/$/, '');
-  const mint = await fetch(`${root}/api/auth/console-ticket`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!mint.ok) throw new Error(`console-ticket mint failed: HTTP ${mint.status}`);
-  const body = await mint.json();
-  const ticket = body?.ticket;
+  const { ticket } = await mintConsoleTicket({ baseUrl: root, token });
   if (typeof ticket !== 'string' || ticket.length < 20) {
-    throw new Error(`console-ticket mint returned no usable ticket: ${JSON.stringify(body).slice(0, 120)}`);
+    throw new Error(`console-ticket mint returned no usable ticket: ${String(ticket).slice(0, 120)}`);
   }
   await page.goto(`${root}/?ticket=${encodeURIComponent(ticket)}`, { waitUntil });
 }

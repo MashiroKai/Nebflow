@@ -61,14 +61,17 @@ const page = await browser.newPage();
 const pageErrors = [];
 page.on('pageerror', e => pageErrors.push(String(e.message || e).slice(0, 200)));
 
-/** status 镜像可切换：allowed（显式 false）/ oldShape（缺键）/ unreachable(404)。 */
+/** status 镜像可切换：allowed（显式 false）/ oldShape（缺键）/ isolated（隔离读数，
+ * 缺陷 1，2026-12-11：`--home` 实例的 `enrollIsolated:true`）/ unreachable(404)。 */
 let statusMode = 'allowed';
 await page.route('**/lab.html', (r) => r.fulfill({ contentType: 'text/html', body: LAB_HTML }));
 await page.route('**/api/neblink/status', (r) => {
   if (statusMode === 'unreachable') return r.fulfill({ status: 500, body: 'boom' });
   const body = statusMode === 'oldShape'
     ? { loggedIn: false, device: null, peers: [] }
-    : { loggedIn: false, enrollIsolated: false, device: null, peers: [] };
+    : statusMode === 'isolated'
+      ? { loggedIn: false, enrollIsolated: true, device: null, peers: [] }
+      : { loggedIn: false, enrollIsolated: false, device: null, peers: [] };
   return r.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
 });
 let authStartCalls = 0;
@@ -116,6 +119,40 @@ await sleep(200);
 {
   const t = await page.evaluate(() => ({ assigns: window.__assigns.length }));
   ok('C3 旧形状读数 ⇒ 零 assign（不误跳产线域）', t.assigns === 0, `assigns=${t.assigns}`);
+}
+
+// ── C3 隔离支（缺陷 1，作者 2026-12-11 令）：`--home` 实例读数 enrollIsolated:true
+//    ⇒ 自动腿**不跳**（否则取证 / 隔离演示 / CI 截图被官网带走）。
+//    网关半边（该读数的取值面）由 src/test/scala/nebflow/neblink/EnrollGuardIsolatedReadingSpec
+//    钉住；本条钉前端消费面：拿到了隔离读数就不能自己再弹官网。
+await sleep(4300);   // 越过 officialSite 的跳转单飞冷却，读数归因到本支
+await page.evaluate(() => { window.__assigns.length = 0; });
+statusMode = 'isolated';
+await page.evaluate(async () => {
+  const nb = await import('/js/neblink.js');
+  await nb.fetchNeblinkStatus();
+});
+await sleep(200);
+{
+  const t = await page.evaluate(() => ({ assigns: window.__assigns.length }));
+  ok('C3 隔离读数（enrollIsolated:true）⇒ 自动腿零 assign（不弹产线官网）', t.assigns === 0, `assigns=${t.assigns}`);
+}
+
+// ── C3 隔离支显式腿：隔离实例的浏览器不被**自动**弹走，但用户点「官网个人主页」
+//    （activityBar.openOfficialProfile，账号菜单项）就要去 —— 否则隔离实例在 UI 上
+//    永远没有登录入口（enrollment 闸的 explicitUserAction 语义在这里的前端镜像）。
+await page.evaluate(() => { window.__assigns.length = 0; });
+await page.evaluate(async () => {
+  const ab = await import('/js/activityBar.js');
+  ab.openOfficialProfile();
+});
+await sleep(200);
+{
+  const t = await page.evaluate(() => ({ assigns: window.__assigns }));
+  let explicitHostOk = false;
+  try { const u = new URL(t.assigns[0] || ''); explicitHostOk = u.host === 'mystand.space' && u.pathname.startsWith('/profile'); } catch { /* no assign */ }
+  ok('C3 隔离读数 + 用户显式点官网入口 ⇒ 恰一次跳转（登录入口不被隔离闸吃掉）',
+    t.assigns.length === 1 && explicitHostOk, JSON.stringify(t.assigns));
 }
 
 // ── C4 重座失败出口：status 可达且允许 ⇒ 跳成即止（零横幅零 reload）──

@@ -26,6 +26,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath, mintConsoleTicket } from './harness/isolated-browser.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -35,7 +36,11 @@ mkdirSync(OUT, { recursive: true });
 const HOST_ROOT = join(process.env.HOME || '', '.stand');
 const ISO_BASE = join(tmpdir(), 'stand-diff-ui-real');
 const FORBIDDEN = new Set([6138, 8080, 8097, 3000, 5173]);
-const CP = readFileSync(join(REPO, 'target', 'iso-fullclasspath.txt'), 'utf8').trim().split('\n').pop();
+// classpath 走 tests/harness/isolated-browser.mjs 的**单一实现**（缺陷 4，2026-12-11）：
+// 旧写法直读 target/iso-fullclasspath.txt 最后一行，绕过缓存校验 —— 缓存一旦指向已删
+// worktree（或本 worktree 尚未导出）就会拿着死路径 `java -cp`。ensureClasspath 自带
+// 「缺失/过期/死路径 ⇒ 自动重建」，取证装置不再自建第二套读取。
+const CP = (await ensureClasspath({ quiet: true })).cp;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log('[real-ui]', ...a);
@@ -68,6 +73,23 @@ const HTML_SEED = '<!doctype html><html><head><meta charset="utf-8"><title>对�
 
 let mock = null;
 let engine = null;
+
+/** 「发送」兜底点击（缺陷 2 取证结论 2026-12-11）。
+ *
+ *  取证装置先 `Enter` 发问，再补一次发送钮点击兜底。**手机档的发送钮此时本就不可见**：
+ *  发送即收 dock，`css/ask.css:371` 的 `.ask-dock.closed .ask-input > * { visibility:
+ *  hidden }` 把 `.ask-input` 的子件（含 `.ask-send`）藏起来。这不是 UI 缺陷，是契约内
+ *  状态——原写法用 `force: true` 点击仍会抛 `Element is not visible`（force 跳过可交互
+ *  性，但取命中点仍要盒子）并落一条看着像错误的日志（装置噪音，曾被误读成缺陷线索）。
+ *  改为：可见才点；不可见就明说「回车已发」。 */
+async function clickSendIfVisible(page) {
+  const btn = page.locator('.ask-send').first();
+  if (await btn.isVisible().catch(() => false)) {
+    await btn.click({ timeout: 3000 }).catch((e) => log('send err', String(e).slice(0, 120)));
+  } else {
+    log('send skipped: .ask-send 不可见（手机档发送即收 dock = 契约内，回车已发出）');
+  }
+}
 
 async function startMockLlm() {
   const port = await freePort();
@@ -325,15 +347,23 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
     W.prototype = Orig.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3; window.WebSocket = W;
   });
   const page = await ctx.newPage();
+  // 去向追踪（缺陷 1 取证面）：任何一次主框架导航都留一行 —— 隔离实例被弹官网时
+  // 第一现场就是这条日志（不追踪就只能从「模块 URL 变成 mystand.space」倒推）。
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) log('nav →', String(f.url()).slice(0, 120)); });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 160)); });
   const token = readFileSync(join(engine.home, 'auth.json'), 'utf8').trim().replace(/^"|"$/g, '');
-  const t = await (await fetch(base + '/api/auth/console-ticket', { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json();
+  // 铸票走单一实现（预热 503 重试在 mintConsoleTicket 内，本装置零重试代码）。
+  const t = await mintConsoleTicket({ baseUrl: base, token });
   await page.goto(`${base}/?ticket=${encodeURIComponent(t.ticket)}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
   await page.waitForFunction(() => document.readyState === 'complete');
   await sleep(1500);
+  // 隔离读数取证（缺陷 1 的判据面，逐轮记录）：--home 实例必须读到 enrollIsolated:true。
+  const st = await page.evaluate(() => fetch('/api/neblink/status').then((r) => (r.ok ? r.json() : { httpStatus: r.status })).catch((e) => ({ fetchError: String(e) })));
+  log('status reading', JSON.stringify({ url: page.url().replace(base, ''), loggedIn: st?.loggedIn, enrollIsolated: st?.enrollIsolated, httpStatus: st?.httpStatus }));
+  if (st?.enrollIsolated !== true) log('🔴 隔离读数异常：enrollIsolated != true ⇒ 前端有权弹产线官网（缺陷 1）');
   return { ctx, page, errors };
 }
 
@@ -424,7 +454,7 @@ async function hintShots(browser, { name, theme, base, notesAbs, sid }) {
     await ta.fill('do ask edit now');
     await sleep(250);
     await ta.press('Enter').catch((e) => log('enter err', String(e).slice(0, 120)));
-    await page.locator('.ask-send').first().click({ timeout: 3000, force: true }).catch((e) => log('send err', String(e).slice(0, 120)));
+    await clickSendIfVisible(page);
     const appeared = await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid}"]`, { state: 'attached', timeout: 60_000 }).then(() => true).catch(() => false);
     const reviewTabId = appeared ? 'askreview:' + sid : await page.evaluate(() => [...document.querySelectorAll('.canvas-tab-pane')].find((e) => String(e.dataset.tabId || '').startsWith('askreview:'))?.dataset.tabId || null).catch(() => null);
     if (!reviewTabId) throw new Error('hint: askreview tab never appeared');
@@ -502,7 +532,7 @@ async function main() {
     await sleep(250);
     await ta.press('Enter').catch((e) => log('enter err', String(e).slice(0, 120)));
     await sleep(400);
-    await page.locator('.ask-send').first().click({ timeout: 3000, force: true }).catch((e) => log('send err', String(e).slice(0, 120)));
+    await clickSendIfVisible(page);
     const reviewSel = `.canvas-tab-pane[data-tab-id="askreview:${sid}"]`;
     const appeared = await page.waitForSelector(reviewSel, { state: 'attached', timeout: 60_000 }).then(() => true).catch(() => false);
     // sid 兜底：引擎/sid 派生若与本地 sha256 口径不一致，按前缀从 DOM 取真签 id
@@ -595,7 +625,28 @@ async function main() {
     // 后代选择器抓不到它（上一轮就是这个静默空转）。
     await page.locator('.canvas-diff-exit').click({ timeout: 6000, force: true })
       .catch(async () => { await page.evaluate(() => document.querySelector('.canvas-diff-exit')?.click()).catch(() => {}); });
-    const exited = await page.waitForFunction(() => !document.querySelector('.canvas-tab-pane[data-diff-mode="1"]'), null, { timeout: 10000 }).then(() => true).catch(() => false);
+    let exited = await page.waitForFunction(() => !document.querySelector('.canvas-tab-pane[data-diff-mode="1"]'), null, { timeout: 6000 }).then(() => true).catch(() => false);
+    if (!exited) {
+      // 退 diff 兜底（手机档实测 2026-12-11）：`force: true` 只是**跳过可交互性检查**，
+      // 事件仍按坐标派发 —— 中心被别的浮件盖住时命中落不到 exit 钮上，于是「点了没退」
+      // 且不抛错（静默空转）。这里（a）记下中心命中的真元素（盖住者是谁，可判可证），
+      // （b）改派**元素合成 click**（无 hit-test，等于用户点到钮本身的语义）。
+      const diag = await page.evaluate(() => {
+        const b = document.querySelector('.canvas-diff-exit');
+        if (!b) return { present: false };
+        const r = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        const cls = (el) => (el ? String(el.className || '').slice(0, 60) : null);
+        return {
+          present: true, rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+          covering: cls(hit), selfHit: hit === b || b.contains(hit),
+        };
+      }).catch((e) => ({ diagErr: String(e).slice(0, 120) }));
+      log('exit diag', JSON.stringify(diag));
+      await page.evaluate(() => document.querySelector('.canvas-diff-exit')?.click()).catch(() => {});
+      exited = await page.waitForFunction(() => !document.querySelector('.canvas-tab-pane[data-diff-mode="1"]'), null, { timeout: 6000 }).then(() => true).catch(() => false);
+      if (exited) log('exit via element click (坐标点击被盖)');
+    }
     if (!exited) throw new Error('diff mode did not exit (dark viewer-md shot would be a dup frame)');
     await sleep(900);
     layerShots.push(await shot(page, `${name}-viewer-md-dark.png`, await canvasCredential(page, 'file:'), null));

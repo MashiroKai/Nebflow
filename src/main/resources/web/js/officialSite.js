@@ -35,11 +35,18 @@ export const _officialSiteTestHooks = {
 
 /**
  * 未登录 → 官网个人主页（同窗导航）。判据不过 / 冷却中 ⇒ `false`（调用方自行兜底）。
+ *
+ * `opts.explicit === true` = **用户主动点了「官网个人主页」**（活动栏账号菜单）：
+ * 跳过隔离闸判据（隔离实例的浏览器也不该被自动弹走，但用户自己点就要去），
+ * 单飞冷却照旧。自动腿（`neblink.js` 未登录读数、`exitToOfficialProfile`）一律
+ * 不传 —— 自动腿只在**数据根非隔离**时跳（`enrollIsolated === false`）。
  * @param {{enrollIsolated?: boolean}} data `/api/neblink/status` 读数
+ * @param {{explicit?: boolean}} [opts]
  * @returns {boolean} 是否发起了跳转
  */
-export function jumpOfficialProfile(data) {
-  if (!officialProfileAllowed(data)) return false;
+export function jumpOfficialProfile(data, opts) {
+  const explicit = !!(opts && opts.explicit === true);
+  if (!explicit && !officialProfileAllowed(data)) return false;
   const now = Date.now();
   if (now - lastJumpAt < JUMP_COOLDOWN_MS) return false;
   lastJumpAt = now;

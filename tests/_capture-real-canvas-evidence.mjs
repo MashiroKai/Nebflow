@@ -37,11 +37,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureClasspath } from './harness/isolated-browser.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
 const OUT = resolve(process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : join(REPO, 'evidence', 'diff-canvas-native-real'));
-const CP = readFileSync(join(REPO, 'target', 'iso-fullclasspath.txt'), 'utf8').trim();
+// classpath 走单一实现（缺陷 4，2026-12-11）：旧写法直读缓存首/末行、绕过过期与
+// 死路径校验（缓存指向已删 worktree 时 `java -cp` 拿死路径照跑）。
+const CP = (await ensureClasspath({ quiet: true })).cp;
 const HOST_ROOT = join(process.env.HOME, '.stand');
 const ISO_BASE = join(tmpdir(), 'stand-real-canvas');
 const FORBIDDEN = new Set([6138, 8080, 8097, 3000, 5173]);
