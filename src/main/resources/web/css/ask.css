@@ -1018,16 +1018,19 @@ body.mobile-layer .note-dock .ds-resize-handle {
 /* 输入行为包批（2026-11-02 作者令）：input → textarea（rows=1）——Shift+Enter
  * 换行键位契约与主会话逐一对齐；单行视觉不变，超行自动长高（JS 封顶 120px）。
  * 记事本批（2026-11-05）：`.note-body textarea` 是本规则的**成员**——字档/字族/
- * 色/caret/placeholder/无边框/无内距/无 resize 全部同一份声明（记事本只在自己的
- * 几何规则里补「占满 + 可滚」，见上方 .note-dock .note-body 段）。 */
+ * 色/caret/placeholder/无边框/无 resize 全部同一份声明（记事本只在自己的
+ * 几何规则里补「占满 + 可滚」，见上方 .note-dock .note-body 段）。
+ * 内距不属于这条几何规则：按压发灰批（2026-12-12 09:43 令「变成有点圆角…统一标准」）
+ * 把安全内距收进 css/inputSurface.css「可输入区域的安全内距」段（圆角的裁字前提，
+ * 标准文件单源），本文件不再写 `padding: 0` —— 否则就是第二份数值。 */
 .ask-input textarea,
 .note-body textarea {
   flex: 1; min-width: 0;
-  resize: none; overflow: hidden; display: block; padding: 0; margin: 0;
+  resize: none; overflow: hidden; display: block; margin: 0;
   font: 400 var(--nf-field-fs) -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, sans-serif;
   line-height: var(--nf-field-line); color: var(--color-text); caret-color: var(--color-primary);
 }
-/* 无边框/透明底/无内距：输入面唯一标准批（2026-11-06）起由
+/* 无边框/透明底：输入面唯一标准批（2026-11-06）起由
    css/inputSurface.css 的 `.nf-field--bare` 成员表供给（这两条选择器就在表里）
    —— 本文件不再写第二份造型值（check-input-surface.mjs I2 判据）。 */
 /* 占位（placeholder 形态）：canvas-hint-text 批 —— 色走 dim 令牌、透明度显式

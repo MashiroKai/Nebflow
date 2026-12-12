@@ -128,6 +128,29 @@ for (const theme of ['dark', 'light']) {
   // ③ 页面全景（上下文：暗色 Canvas 面板里的 ask 输入条）
   report.shots[report.shots.length - 1].page = await shot('03-context', { x: 0, y: 0, width: 1500, height: 950 });
 
+  // ── 主会话输入框（作者 09:43 令的参照物：「就像那个主输入框那样」）─────────
+  // 同一判据的第二个落点：聚焦常态干净、按住时**只有可输入区域**发灰（圆角柔和）、
+  // 底栏工具区 / 发送键 / 附件键不动，松手恢复。
+  const mainSel = '#input';
+  await page.click(mainSel);
+  await page.keyboard.type('ibbb', { delay: 15 });
+  await sleep(200);
+  const mgeo = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    const shell = document.querySelector('#input-bar');
+    const r = el.getBoundingClientRect(), s = shell.getBoundingClientRect();
+    return { ta: { x: r.x, y: r.y, w: r.width, h: r.height }, shell: { x: s.x, y: s.y, w: s.width, h: s.height } };
+  }, mainSel);
+  const next = () => { report.shots.push({ theme, main: mgeo }); return report.shots[report.shots.length - 1]; };
+  next().mainFocus = await shot('04-main-focus', cropAround(mgeo.shell, 12));
+  await page.mouse.move(mgeo.ta.x + mgeo.ta.w * 0.5, mgeo.ta.y + mgeo.ta.h * 0.5);
+  await page.mouse.down();
+  await sleep(260);
+  next().mainPressed = await shot('05-main-pressed', cropAround(mgeo.shell, 12));
+  await page.mouse.up();
+  await sleep(260);
+  next().mainReleased = await shot('06-main-released', cropAround(mgeo.shell, 12));
+
   await ctx.close();
 }
 await browser.close();

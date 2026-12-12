@@ -37,9 +37,11 @@
 //     而裸件内距恒为 0 ⇒ 那个"捡来的"圆角会按圆弧把字形与 IME 下划线裁掉
 //     （实测 ask 13px / 记事本 11px 字形像素被裁）；② 裸件成员的圆角必须显式 `0`
 //     （零几何件不持有圆角，圆角与材质归宿主外壳）；③ 按下反馈（按住态那一层灰，
-//     `--nf-field-press-wash`）只许写 `background-image` 与 `-webkit-tap-highlight-color`
-//     —— 按住态再写 outline*/box-shadow/border-radius 就会变成作者否掉的「常驻灰框」
-//     或「改影 = 抄第二份宿主材质」。运行时同一判据的像素版 =
+//     `--nf-field-press-tint`，落点在可输入区域本身、形状取 `--nf-field-press-radius`，
+//     按住态只许 background-color / border-radius / -webkit-tap-highlight-color）——
+//     画在外壳上会连底栏一起发灰（作者 09:43 令否掉的正是那个范围）；再补
+//     outline*/box-shadow 就变成 01:48 否掉的「框」或抄第二份宿主材质；直角则违背
+//     「变成有点圆角…统一一下标准」。运行时同一判据的像素版 =
 //     `tests/input-radius-focus-clip.spec.mjs` S1/S2（②）与 S3/S4（③）。
 //
 // 输入面（input face）的机械定义 —— 不靠人记账：
@@ -345,29 +347,94 @@ const ZERO_RADIUS = /^(var\(--nf-field-bare-radius\)|0|0px)$/;
   }
 }
 
-// I7③ 按下反馈只许画一层灰（作者令 2026-12-12 01:48，逐字：「不是，我不要那个圆的、
-// 聚焦的灰色框」）——按住态（选择器含 :active 且写了 background-image:
-// var(--nf-field-press-wash)）只允许这两个长写；一旦补 outline*/box-shadow/
-// border-radius，就回到「点击后留一圈灰框」或「改影=抄第二份宿主材质」的老路。
-// 静息态不受影响：本层只加一个像素层，不改底色/边框/圆角/影。
-const PRESS_ALLOWED = new Set(['background-image', '-webkit-tap-highlight-color']);
+// I7③ 按下反馈 = 可输入区域自身的一层柔和灰底（作者令 2026-12-12 01:48「我不要那个
+// 圆的、聚焦的灰色框」+ 09:43/09:48「我要的发挥是可输入区域的发挥，就像那个主输入框
+// 那样」「就是绿框这个位置」+「全局把这个框优化一下，变成有点圆角…让所有这种反馈都统一
+// 到一个行为，要有自动化检查」）。
+// 四条机械判据（缺一条 = 红）：
+//   ① 落点必须是**可输入区域本身**，不是外壳 —— 外壳选择器（.ask-input / #input-bar /
+//      .note-body / .fm-input-bar / .nf-findbar / .ta-reply-input / .ta-qd-answer-input /
+//      .tfl-hit-replyrow）出现在按下规则里 ⇒ 底栏/发送区会跟着发灰（09:43 令否掉的正是
+//      那个范围）；
+//   ② 形状必须取单源圆角令牌 --nf-field-press-radius（禁直角、禁字面量）；
+//   ③ 颜色必须取单源平色令牌 --nf-field-press-tint（禁渐变以外的第二套色、禁裸色值）；
+//   ④ 按住态禁 outline*/box-shadow（那是"框"或第二份材质），只允许 background-color /
+//      border-radius / -webkit-tap-highlight-color 三个长写；
+//   ⑤ 两个令牌必须真的在 stand-tokens.css 里定义，且 --nf-field-press-radius 沿 var()
+//      链解出的最终值是**非零**圆角（"要有点圆角"是可执行判据，不是形容词）。
+const PRESS_TOKENS = ['--nf-field-press-tint', '--nf-field-press-radius'];
+const PRESS_ALLOWED = new Set(['background-color', 'border-radius', '-webkit-tap-highlight-color']);
+const PRESS_SHELLS = ['.ask-input', '#input-bar', '.note-body', '.fm-input-bar', '.nf-findbar',
+  '.ta-reply-input', '.ta-qd-answer-input', '.tfl-hit-replyrow'];
+const PRESS_ADMIN = /^\.(ask-input|note-body|fm-input-bar|nf-findbar|ta-reply-input|ta-qd-answer-input|tfl-hit-replyrow)$/;
 {
+  const tokensText = readFileSync(TOKENS, 'utf8');
+  const tokenVal = (name) => {
+    const m = new RegExp(`${name}\\s*:\\s*([^;]+);`).exec(tokensText);
+    return m ? m[1].trim() : null;
+  };
+  for (const t of PRESS_TOKENS) {
+    if (!tokenVal(t)) {
+      addViolation('I7', TOKENS, 0, ':root',
+        `缺按下反馈令牌 ${t}（可输入区域按压灰底的单源：颜色与圆角各一枚）`, t);
+    }
+  }
+  // 沿 var() 链解出 --nf-field-press-radius 的最终数值，必须是非零圆角
+  const seen = new Set();
+  const resolvePx = (raw) => {
+    let v = String(raw || '').trim();
+    for (let hop = 0; hop < 8; hop++) {
+      const ref = /^var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)$/.exec(v);
+      if (!ref) break;
+      if (seen.has(ref[1])) break;
+      seen.add(ref[1]);
+      const next = tokenVal(ref[1]);
+      if (next == null) break;
+      v = next.trim();
+    }
+    const m = /^(-?[\d.]+)(px)?$/.exec(v);
+    if (!m) return null;
+    return parseFloat(m[1]);
+  };
+  const pressRadiusPx = resolvePx(tokenVal('--nf-field-press-radius'));
+  if (pressRadiusPx !== null && pressRadiusPx < 4) {
+    addViolation('I7', TOKENS, 0, '--nf-field-press-radius',
+      `按下反馈圆角只有 ${pressRadiusPx}px —— 作者令「变成有点圆角」，必须取输入面标准圆角档（≥4px）`, 'border-radius');
+  }
+
   let pressFound = false;
   for (const rule of walkRules(readFileSync(STANDARD_FILE, 'utf8'))) {
     if (!/:active\b/.test(rule.selector)) continue;
     const decls = parseDecls(rule.body);
-    if (!decls.some((d) => d.prop === 'background-image' && /--nf-field-press-wash/.test(d.value))) continue;
+    if (!decls.some((d) => d.prop === 'background-color' && /--nf-field-press-tint/.test(d.value))) continue;
     pressFound = true;
+    const sel = rule.selector.trim().replace(/\s+/g, ' ');
+    // ① 落点不是外壳
+    for (const part of rule.selector.split(',')) {
+      const head = part.trim().split(':active')[0].trim();
+      const last = head.split(/[\s>+~]+/).filter(Boolean).pop() || '';
+      const lastCls = last.replace(/^[a-z]+/, '');
+      if (PRESS_SHELLS.includes(last) || PRESS_ADMIN.test(lastCls)) {
+        addViolation('I7', STANDARD_FILE, rule.line, sel,
+          `按下反馈落在外壳上（${last}）—— 必须是可输入区域本身，否则底栏/发送区跟着发灰（作者 09:43 令）`, 'background-color');
+      }
+    }
+    // ②③ 形状/颜色取单源令牌；④ 只有三个长写
+    const radius = decls.find((d) => d.prop === 'border-radius');
+    if (!radius || !/var\(--nf-field-press-radius/.test(radius.value)) {
+      addViolation('I7', STANDARD_FILE, rule.line, sel,
+        `按下反馈圆角必须取 var(--nf-field-press-radius)（当前：${radius ? radius.value : '未声明'}）—— 直角或字面量都不行`, 'border-radius');
+    }
     for (const d of decls) {
       if (PRESS_ALLOWED.has(d.prop)) continue;
-      addViolation('I7', STANDARD_FILE, rule.line, rule.selector,
-        `按下反馈只许画一层灰（多写了 ${d.prop}: ${d.value}）—— 按住态禁 outline*/box-shadow/border-radius`, d.prop);
+      addViolation('I7', STANDARD_FILE, rule.line, sel,
+        `按下反馈多写了 ${d.prop}: ${d.value} —— 按住态只允许 background-color / border-radius / -webkit-tap-highlight-color（禁 outline*/box-shadow = 框/第二份材质）`, d.prop);
     }
   }
   if (!pressFound) {
     addViolation('I7', STANDARD_FILE, 0, ':active',
-      '标准文件里缺按下反馈规则（选择器含 :active 且 background-image: var(--nf-field-press-wash)）—— 点击可输入区域时那一档灰色反馈没了',
-      'background-image');
+      '标准文件里缺按下反馈规则（选择器含 :active 且 background-color: var(--nf-field-press-tint)）—— 点击可输入区域时那一档灰色反馈没了',
+      'background-color');
   }
 }
 

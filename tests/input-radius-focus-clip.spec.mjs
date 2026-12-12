@@ -22,13 +22,14 @@
 //   S2 圆角零裁字   ：同区域「现状」vs「把该件圆角强制归 0」两帧，文字行盒内
 //                    **零像素差**（圆角若裁字，两帧必有差 —— 改前实测：ask 13px /
 //                    记事本 11px 的差）
-//   S3 按下反馈     ：按住（`:active`，真 mouse.down）时可输入区域的外壳上出现
-//                    **一档灰色内影层**（外壳 background-image 由静息变渐变、
-//                    文字行盒外有像素差异）、**行盒内零强差异**（反馈画在底色之上、
-//                    内容之下，压不到字）。零 outline、零 box-shadow、零圆角变化
+//   S3 按下反馈     ：按住（`:active`，真 mouse.down）时**可输入区域自身**出现柔和灰底
+//                    （单源灰底令牌、计算值由静息变半透明灰）、形状 = 统一柔圆角档
+//                    （12px，非直角）、安全内距 ≥ 圆角；并且**发灰范围仅限可输入区域**
+//                    —— 外壳其余部分（底栏工具区 / 发送 / 附件 / 状态胶囊）零像素变化，
+//                    文字行盒内零强差异（不遮字、不裁字）
 //   S4 松手干净     ：mouse.up 后外壳 outline 非实线（无任何常驻聚焦框/环 —— 作者
-//                    否掉的正是那圈"圆的、聚焦的灰色框"）、灰层回到静息值（无残留）、
-//                    文字行盒内与按下前逐像素相同
+//                    否掉的正是那圈"圆的、聚焦的灰色框"）、灰底与按压圆角撤回静息值、
+//                    可输入区域内外与按下前逐像素相同
 //   S5 零形变       ：静息 / 聚焦两态 border-radius 计算值逐字相同
 //                    （呼应 check:no-hover-radius-morph：hover/focus 不许改圆角）
 //   S6 零 pageerror
@@ -159,6 +160,7 @@ const READ = (sel) => {
   return {
     radius: c.borderRadius, padding: c.padding, overflow: c.overflow, border: c.borderWidth,
     outlineStyle: c.outlineStyle, outlineWidth: parseFloat(c.outlineWidth) || 0, outlineOffset: parseFloat(c.outlineOffset) || 0,
+    bgColor: c.backgroundColor, boxShadow: c.boxShadow,
     fs: parseFloat(c.fontSize),
     textBox: { x: r.x + bL + padL, y: r.y + bT + padT, w: ink, h: lineH },
     rect: { x: r.x, y: r.y, w: r.width, h: r.height },
@@ -194,7 +196,7 @@ const diff = (page, a, b, region) => page.evaluate(async ({ a, b, region }) => {
   };
   const A = await load(a), B = await load(b);
   const inR = (x, y) => region && x >= region.x && y >= region.y && x < region.x + region.w && y < region.y + region.h;
-  let inside = 0, outside = 0, strong = 0;
+  let inside = 0, outside = 0, strong = 0, strongOutside = 0;
   for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) {
     const i = (y * A.w + x) * 4;
     const c = [0, 1, 2].map((k) => Math.abs(A.d.data[i + k] - B.d.data[i + k]));
@@ -208,7 +210,8 @@ const diff = (page, a, b, region) => page.evaluate(async ({ a, b, region }) => {
     // 17/通道 —— 两者都稳稳落在 48 之下；而任何一次「字被盖住」都是 ≥100/通道。
     // （曾用三通道和 >60：浅色主题的 69 会被误判成"遮字"，实测 1566 个假阳性，
     //   全部是 255→232 的背景像素。）
-    if (c[0] >= 48 || c[1] >= 48 || c[2] >= 48) { if (inR(x, y)) strong++; }
+    const isStrong = c[0] >= 48 || c[1] >= 48 || c[2] >= 48;
+    if (isStrong) { if (inR(x, y)) strong++; else strongOutside++; }
   }
   const hist = new Map();
   for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) {
@@ -221,7 +224,7 @@ const diff = (page, a, b, region) => page.evaluate(async ({ a, b, region }) => {
   for (const n of hist.values()) if (n > bestN) bestN = n;
   let total = 0;
   for (const n of hist.values()) total += n;
-  return { inside, outside, strong, ink: total - bestN, size: { w: A.w, h: A.h } };
+  return { inside, outside, strong, strongOutside, ink: total - bestN, area: region ? region.w * region.h : A.w * A.h, size: { w: A.w, h: A.h } };
 }, { a, b, region });
 
 const radiusOf = (v) => parseFloat(String(v)) || 0;
@@ -291,11 +294,13 @@ async function runFace(page, face, tag) {
   ok(tag, `S2 ${face.label}：圆角不裁字（文字行盒内两帧零差异）`, d2.inside === 0,
     `clipped_px=${d2.inside}`);
 
-  // ── S3 按下有灰色反馈（`:active` 期间才有；计算值 + 像素双读）──────────
-  // 作者令（2026-12-12 01:48 改判）：「我说的是点击输入框，也就是在可输入区域的
-  // 时候，有一个灰色的反馈，那个阴影才是那一个」 ⇒ 反馈必须是**按住才出现的内影**，
-  // 且松手后不留任何框/环。
-  const focusPaint = await page.evaluate(shellRead, respTarget);
+  // ── S3 按下反馈：只在可输入区域本身，柔和圆角、零裁字、外壳其余部分不动 ────
+  // 作者令（2026-12-12 09:43 / 09:48）：「我要的发挥是可输入区域的发挥，就像那个主
+  // 输入框那样」「就是绿框这个位置」+「全局把这个框优化一下，变成有点圆角…让所有这种
+  // 反馈都统一到一个行为」 ⇒ 三条可执行判据：① 灰底落在**可输入区域**（不是外壳，
+  // 底栏/发送/附件区零像素变化）；② 形状 = 统一柔圆角档（非直角）且安全内距 ≥ 圆角；
+  // ③ 文字行盒内零强差异（不遮字、不裁字）。
+  const focusInput = await page.evaluate(READ, face.inner);
   const box = await page.evaluate((sel) => {
     const r = document.querySelector(sel).getBoundingClientRect();
     return { x: r.x + r.width * 0.5, y: r.y + r.height * 0.5 };
@@ -303,34 +308,69 @@ async function runFace(page, face, tag) {
   await page.mouse.move(box.x, box.y);
   await page.mouse.down();
   await sleep(220);
-  const pressedShell = await page.evaluate(shellRead, respTarget);
+  const pressedInput = await page.evaluate(READ, face.inner);
   // 按下真的落在被测件上（否则后面几条是在量别人 —— 面板互相遮挡时给明确红，不静默）
   const pressedIsActive = await page.evaluate((sel) => !!document.querySelector(sel)?.matches(':active'), face.inner);
   const pressFrame = await frame(page, crop);
+  // 「可输入区域」= 该件边框盒 + 2px 抗锯齿余量（区域外一个像素都不许变 = 底栏/按钮/
+  // 外壳其余部分没被波及）
+  const zonePad = 2;
+  const pressRegion = {
+    x: Math.round((pressedInput.rect.x - crop.x - zonePad) * 2),
+    y: Math.round((pressedInput.rect.y - crop.y - zonePad) * 2),
+    w: Math.round((pressedInput.rect.w + zonePad * 2) * 2),
+    h: Math.round((pressedInput.rect.h + zonePad * 2) * 2),
+  };
   const d3 = await diff(page, focusFrameForPress, pressFrame, textRegion);
+  const d3zone = await diff(page, focusFrameForPress, pressFrame, pressRegion);
+  const alphaOf = (v) => {
+    const m = /\/\s*([\d.]+)\s*\)/.exec(String(v)) || /rgba\([^)]*,\s*([\d.]+)\s*\)/.exec(String(v));
+    if (m) return parseFloat(m[1]);
+    return /rgba?\(|color\(/.test(String(v)) ? 1 : 0;
+  };
+  const pressRadius = radiusOf(pressedInput.radius);
+  // computed padding 是「上下 左右」序（6px 12px = 上下 6 / 左右 12）—— 别读反
+  const padParts = String(pressedInput.padding || '').split(/\s+/);
+  const padT = parseFloat(padParts[0]) || 0;
+  const padL = parseFloat(padParts[1] || padParts[0]) || 0;
   ok(tag, `S3 ${face.label}：按下真的落在被测件上（:active 命中）`, pressedIsActive, `box=(${box.x.toFixed(0)},${box.y.toFixed(0)})`);
-  ok(tag, `S3 ${face.label}：按住时有灰色内影反馈（按下态铺了内影层，静息没有）`,
-    pressedShell.backgroundImage !== focusPaint.backgroundImage && /gradient/.test(pressedShell.backgroundImage),
-    `press=${String(pressedShell.backgroundImage).slice(0, 62)}`);
-  ok(tag, `S3 ${face.label}：按下反馈确实画出来了（文字行盒外有差异）`, d3.outside > 50,
-    `press_px=${d3.outside}`);
-  ok(tag, `S3 ${face.label}：按下反馈不遮字（文字行盒内零强差异：字没被盖住/切掉）`, d3.strong === 0,
+  ok(tag, `S3 ${face.label}：按住时可输入区域自身铺了柔和灰底（单源灰底令牌，静息没有）`,
+    alphaOf(pressedInput.bgColor) > 0.02 && pressedInput.bgColor !== idle.bgColor,
+    `press=${String(pressedInput.bgColor).slice(0, 46)} idle=${String(idle.bgColor).slice(0, 34)}`);
+  ok(tag, `S3 ${face.label}：按压反馈区是统一柔圆角档（非直角，= 输入面标准圆角 12px）`,
+    Math.abs(pressRadius - 12) < 0.6, `press_radius=${pressedInput.radius}`);
+  ok(tag, `S3 ${face.label}：安全内距 ≥ 圆角（圆角弧进不到字上）`,
+    padL >= pressRadius && padT >= pressRadius * 0.4,
+    `padding=${pressedInput.padding} radius=${pressedInput.radius}`);
+  // 「范围 = 仅可输入区域」的判法：区域外**零覆盖级变化**（strongOutside=0 ⇒ 底栏按钮 /
+  // 发送 / 附件 / 外壳边缘既没发灰也没位移），且弱差异不超过区域外面积的 10%
+  // （存在合法的柔和透光：与可输入区域**贴着**的半透明玻璃胶囊（如记事本状态条）会经
+  // backdrop-filter 采到那 8% 灰 —— 那是同一次反馈的透光，不是"底栏发灰"）。
+  ok(tag, `S3 ${face.label}：发灰范围 = 仅可输入区域（区域外零覆盖级变化，底栏/发送/附件不参与）`,
+    d3zone.strongOutside === 0 && d3zone.outside <= Math.max(200, d3zone.area * 0.10),
+    `outside_px=${d3zone.outside} strong_outside=${d3zone.strongOutside} area=${d3zone.area} zone=${JSON.stringify(pressRegion)}`);
+  ok(tag, `S3 ${face.label}：按压反馈确实画出来了（可输入区域内出现差异）`, d3zone.inside > 50,
+    `press_px=${d3zone.inside}`);
+  ok(tag, `S3 ${face.label}：按下反馈不遮字、不裁字（文字行盒内零强差异）`, d3.strong === 0,
     `strong=${d3.strong} weak=${d3.inside}`);
 
-  // ── S4 松手后干净：不留框/环、反馈层撤回、文字不动 ──────────────────────
+  // ── S4 松手后干净：不留框/环、灰底与圆角撤回、全画面逐像素回到按下前 ──────
   await page.mouse.up();
   await sleep(260);
   const afterUp = await page.evaluate(shellRead, respTarget);
+  const afterInput = await page.evaluate(READ, face.inner);
   const afterFrame = await frame(page, crop);
   const d4 = await diff(page, focusFrameForPress, afterFrame, textRegion);
+  const d4zone = await diff(page, focusFrameForPress, afterFrame, pressRegion);
   ok(tag, `S4 ${face.label}：松手后外壳无任何常驻聚焦框/环（outline=none）`,
     afterUp.outlineStyle === 'none' || afterUp.outlineWidth === 0,
     `outline=${afterUp.outlineStyle} ${afterUp.outlineWidth}px`);
-  ok(tag, `S4 ${face.label}：松手后灰层撤回静息值（无残留反馈）`,
-    afterUp.backgroundImage === focusPaint.backgroundImage && afterUp.boxShadow === focusPaint.boxShadow,
-    `after=${String(afterUp.backgroundImage).slice(0, 40)}`);
-  ok(tag, `S4 ${face.label}：松手后与按下前逐像素同（除光标闪烁外零变化）`, d4.strong === 0,
-    `strong=${d4.strong} weak=${d4.inside}`);
+  ok(tag, `S4 ${face.label}：松手后灰底与按压圆角撤回静息值（无残留反馈）`,
+    afterInput.bgColor === (focusInput.bgColor || idle.bgColor) && afterInput.radius === idle.radius,
+    `after=${String(afterInput.bgColor).slice(0, 34)} radius=${afterInput.radius}`);
+  ok(tag, `S4 ${face.label}：松手后与按下前逐像素同（可输入区域内外都回到零变化）`,
+    d4.strong === 0 && d4zone.strongOutside === 0 && d4zone.outside <= Math.max(200, d4zone.area * 0.10),
+    `strong=${d4.strong} outside=${d4zone.outside} strong_outside=${d4zone.strongOutside}`);
 
   // ── S5 零形变（静息 vs 聚焦圆角逐字相同）──────────────────────────────
   ok(tag, `S5 ${face.label}：hover/focus 不改圆角`, idle.radius === focused.radius,
@@ -341,7 +381,7 @@ async function runFace(page, face, tag) {
   writeFileSync(join(shotDir, `${face.id}-focus.png`), Buffer.from(focusedFrame, 'base64'));
   writeFileSync(join(shotDir, `${face.id}-press.png`), Buffer.from(pressFrame, 'base64'));
   writeFileSync(join(shotDir, `${face.id}-released.png`), Buffer.from(afterFrame, 'base64'));
-  return { face: face.id, idle, focused, shellIdle, shellFocused, crop, textRegion, clipped: d2.inside, pressPx: d3.outside, pressCover: d3.inside, releasedDelta: d4.inside };
+  return { face: face.id, idle, focused, shellIdle, shellFocused, crop, textRegion, pressRegion, clipped: d2.inside, pressPx: d3zone.inside, pressOutside: d3zone.outside, releasedDelta: d4.inside };
 }
 
 // ── 主流程 ──────────────────────────────────────────────────────────────
