@@ -4249,7 +4249,23 @@ body.mobile-layer #notification-banner .notif-item {
    The frame owns the decision (`_nfCardWide`), the shell only reflects it:
    `.is-wide` is the single switch, so a card that fits natively renders
    exactly as before. Height is a fixed strip so the right-edge fade can stop
-   above it instead of bleeding over the label. */
+   above it instead of bleeding over the label.
+
+   B 段 ① (2026-12-12) 桌面零侵入：the strip and the fade exist ONLY under
+   `body.mobile-layer`. The phone frame is 359px wide and a card can genuinely be
+   wider than that; the desktop shell has the width, so a card holding a wide
+   element-level scroller rendered perfectly well before the batch — the 26px
+   strip + 24px fade it started showing is pure intrusion (permcard, CanvasDiff,
+   20261201_220442). Gating keeps the desktop render pixel-identical to the
+   pre-batch baseline; the frame-side measurement and the `_nfCardWide` payload
+   are unchanged (the shell is the only place that decides where an affordance
+   may appear).
+
+   The gate is written as a `:not(.mobile-layer)` TURN-OFF rather than by
+   prefixing the rules above: those rules are already reviewed source
+   (scripts/check-floating-discovery.mjs treats a NEW `position:absolute`
+   selector as unreviewed), and an override that only declares `display` cannot
+   trip that gate. Same pixels, no second copy of the geometry. */
 .html-card-wide-hint {
   display: none;
 }
@@ -4277,6 +4293,17 @@ body.mobile-layer #notification-banner .notif-item {
   font-size: var(--ds-fs-hint);
   line-height: 1;
   white-space: nowrap;
+}
+/* 桌面档关断按「设备语义」判定，不只看手机页面层：触屏横屏（844×390）既没有
+   `body.mobile-layer` 又确实在用整卡横滑，提示条必须留；只有细指针 + 有 hover
+   的鼠标环境才一律不出现（1280×900 桌面零侵入）。 */
+@media (hover: hover) and (pointer: fine) {
+  body:not(.mobile-layer) .html-card-wrap.is-wide::after {
+    display: none;
+  }
+  body:not(.mobile-layer) .html-card-wrap.is-wide .html-card-wide-hint {
+    display: none;
+  }
 }
 
 /* Unresolved local-file references reported by the Card tool (2026-09-11).
