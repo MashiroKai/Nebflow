@@ -386,6 +386,47 @@ html[data-theme="dark"] .nf-fwd-overlay {
   text-overflow: ellipsis;
 }
 
+/* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）───────────────
+   ① 已选条数（确认卡内，仅消息集合 > 1 时出现）；
+   ② 模式切换行（逐条 / 合并）—— 批 2 的切换位：合并档在本批 `data-phase="2"`
+      且点击后由 `planForward` 明说「下一批开放」，不是灰着不动的假键。
+   零新色值：沿用本文件既有的 `--fwd-*` 私有变量（已由主题块供给）。 */
+.nf-fwd-confirm-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fwd-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nf-fwd-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nf-fwd-mode-btn {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--fwd-border);
+  background: transparent;
+  color: var(--fwd-text-muted);
+  cursor: pointer;
+}
+
+.nf-fwd-mode-btn.on {
+  background: var(--fwd-surface-sub);
+  border-color: var(--fwd-accent, var(--fwd-text));
+  color: var(--fwd-text);
+}
+
+.nf-fwd-mode-btn:focus-visible {
+  outline: 2px solid var(--fwd-accent, var(--fwd-text));
+  outline-offset: -2px;
+}
+
 .nf-fwd-confirm-preview {
   padding: 10px 12px;
   border-radius: 8px;

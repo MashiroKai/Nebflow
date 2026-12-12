@@ -40,6 +40,8 @@
 
 import { t } from './i18n.js';
 import { showPopupMenu } from './contextMenu.js';
+import { attachMessageLongPress } from './messageLongPress.js';
+import { enterPrimaryMultiSelect } from './messageSelect.js';
 // 循环门禁修复批（2026-11-04）：本模块只要**模型**（makeReference = 行描述符 →
 // Reference 对象），故从叶子 refModel.js 取，不再静态 import reference.js 的渲染面
 // ——后者会连带把 popArtifacts 拉进本模块的静态闭包，与
@@ -639,6 +641,9 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
       },
     });
   }
+  // 多选转发（forward-generalize 批 1 · 裁定 2/3）：主会话/Bot 窗与社媒窗同一入口名、
+  // 同一共享骨架。与上面的「引用」是两件事（引用往输入框挂牌，多选转发是转给别处）。
+  items.push({ label: t('messages.multiSelect'), onClick: () => enterPrimaryMultiSelect() });
   if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;
@@ -661,37 +666,13 @@ export function attachQuoteMenu(rowEl, d) {
     const expanded = Array.from(rowEl.querySelectorAll('.pop-stack-area')).some(stack => stack.popExpanded?.());
     rowEl.querySelectorAll(':scope > .duration-badge > .msg-quote-btn, :scope > .duration-badge > .msg-group-dl, :scope > .duration-badge > .pop-download-reason').forEach(btn => { btn.hidden = expanded; });
   });
-  // Only act on an existing selection: leave native text selection gestures alone.
-  let touchTimer = 0;
-  let suppressTouchClick = false;
-  let touchX = 0;
-  let touchY = 0;
-  const cancelTouch = () => { if (touchTimer) clearTimeout(touchTimer); touchTimer = 0; };
-  rowEl.addEventListener('touchstart', (e) => {
-    cancelTouch();
-    if (e.touches.length !== 1) return;
-    const s = window.getSelection();
-    if (!s || s.isCollapsed || !s.rangeCount || !rowEl.contains(s.getRangeAt(0).startContainer) || !rowEl.contains(s.getRangeAt(0).endContainer)) return;
-    touchX = e.touches[0].clientX;
-    touchY = e.touches[0].clientY;
-    touchTimer = setTimeout(() => { touchTimer = 0; suppressTouchClick = openQuoteMenuForRow(rowEl, touchX, touchY); }, 600);
-  }, { passive: true });
-  rowEl.addEventListener('touchmove', (e) => {
-    const touch = e.touches[0];
-    if (!touch || Math.hypot(touch.clientX - touchX, touch.clientY - touchY) > 10) cancelTouch();
-  }, { passive: true });
-  rowEl.addEventListener('touchend', (e) => {
-    cancelTouch();
-    if (suppressTouchClick) { e.preventDefault(); suppressTouchClick = false; }
-  }, { passive: false });
-  rowEl.addEventListener('touchcancel', () => { cancelTouch(); suppressTouchClick = false; }, { passive: true });
-  rowEl.addEventListener('contextmenu', (e) => {
-    // 手机端长按退役批（2026-10-31 作者令）：触屏长按不再弹引用/复制菜单——
-    // Android/iOS 长按会原生补发 contextmenu，这里按**事件时**判手机层直接放行
-    // （视口跨档重排也零误伤）；桌面视口逐字不动（含 preventDefault 抑制原生菜单）。
-    if (document.body.classList.contains('mobile-layer')) return;
-    e.preventDefault();
-    openQuoteMenuForRow(rowEl, e.clientX, e.clientY, e.target);
+  // 消息菜单入口：桌面右键与**手机长按**共用 `messageLongPress.js` 这一份实现
+  // （裁定 2 翻案 2026-10-31 长按退役令；双平台触发腿、让路规则、系统菜单抑制
+  // 全在同模块，本行只给「菜单里有什么」）。此前这里有两处私人实现：① 只在
+  // 「已有非折叠选区」时才计时的手势，② 手机层直接放行 `contextmenu` —— 后者
+  // 正是「手机上没有菜单」的根因，本批删除。
+  attachMessageLongPress(rowEl, {
+    onOpen: (x, y, target) => openQuoteMenuForRow(rowEl, x, y, target),
   });
 }
 

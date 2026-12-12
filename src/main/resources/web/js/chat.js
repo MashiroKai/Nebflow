@@ -45,6 +45,7 @@ import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from '
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
+import { createMessageSelect, registerPrimaryMessageSelect } from './messageSelect.js';
 // 图标眼单源（设计语言批 2026-10-21）：AskUser 密钥题的「显示」眼与设置页
 // provider 密码域（sidebar.js）同一份 SVG——providersUi.js 单向提供，无环。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
@@ -134,17 +135,70 @@ function toolLineResultText(label, summary) {
   return (base ? base + ' — ' : '') + sum;
 }
 
+// ---------- 消息多选转发（主会话 / Bot 窗 · forward-generalize 批 1）----------
+// 共享骨架 = `js/messageSelect.js`（勾选圆 / 计数 / 动作条 / 退出收口与社媒窗**同一份**
+// 实现）；本模块只提供「行 → 转发源」的映射与挂载点。
+// 🔴 与「多选引用」无关：那条腿是 `startQuote()` 往输入框挂引用牌（`refs`），
+//    本腿是把勾选的消息转给**另一个会话**（C-2 目标选择器）。
+// 计数与动作条只出现在动作条内（主会话没有多选窗头槽位）—— 单一落点，禁双显。
+/** 行 → 转发源（与社媒窗的 `forwardSourceOfBubble` 同形；主会话源 kind 恒 = bot）。 */
+function chatForwardSourceOfRow(row) {
+  if (!row) return null;
+  const d = /** @type {any} */ (row).__nfQuoteDesc || null;
+  const messageId = row.dataset.msgId || (d && d.messageId) || '';
+  if (!messageId) return null;
+  const text = d ? String(d.text || '') : '';
+  const attachments = d && Array.isArray(d.attachments) ? d.attachments : [];
+  // 无正文且无附件的行（工作线/系统行）不参与多选：没有可转的内容。
+  if (!text.trim() && attachments.length === 0) return null;
+  return {
+    kind: 'bot',
+    sessionId: (d && d.sessionId) || state.activeSessionId || '',
+    messageId,
+    senderName: (d && d.senderName) || '',
+    direction: d && d.role === 'user' ? 'out' : 'in',
+    createdAtMs: (d && d.ts) || 0,
+    body: text,
+    attachments,
+  };
+}
+
+/** @type {ReturnType<typeof createMessageSelect>|null} */
+let chatSelect = null;
+
+/** 取得（并按需装配）主会话多选实例。`#chat` 会被会话切换重建 ⇒ 容器用 getter 取。 */
+function ensureChatSelect() {
+  if (chatSelect) return chatSelect;
+  const inputArea = document.getElementById('input-area');
+  const host = (inputArea && inputArea.parentElement) || document.getElementById('main') || document.body;
+  chatSelect = createMessageSelect({
+    getFlow: () => document.getElementById('chat'),
+    rowSelector: '#chat > .row',
+    barHost: host,
+    barAnchor: inputArea,
+    getSource: chatForwardSourceOfRow,
+    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources })); },
+  });
+  registerPrimaryMessageSelect(chatSelect);
+  return chatSelect;
+}
+
 /** THE single row-append path for this module. #491 (author 2026-10-05
  *  「Pop的文件和媒体，要按时间顺序显示，不要总是在文字的最下方」): appends are
  *  pure doc-order — whatever a render path builds lands where the conversation
  *  put it, and nothing re-anchors afterwards. (The UI-D turn-end re-anchor
  *  this helper used to re-run on every append is gone; time order = message
  *  order is now the structure, not a post-pass.) Funnelling through one helper
- *  still means no render path can grow a second append semantic. */
+ *  still means no render path can grow a second append semantic.
+ *  多选态在场时新行同拍带勾选面（与社媒窗 `bubbleEl` 同一条 `attachRow`）。 */
 function appendChatRow(chat, row) {
   const line = chat.id === 'chat' ? chat.querySelector(':scope > .nf-workline') : null;
   if (line) chat.insertBefore(row, line);
   else chat.append(row);
+  if (chat.id === 'chat') {
+    const sel = ensureChatSelect();
+    if (sel.isActive()) sel.attachRow(row);
+  }
 }
 
 // Permission-card escalation targets → shield label keys (permshield F1): the

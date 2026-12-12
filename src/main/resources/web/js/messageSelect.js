@@ -22,6 +22,7 @@
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 
+/** @returns {any} 与 `messages.js` / `chat.js` 的同名装配助手同型（免逐处窄化推导）。 */
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -51,10 +52,10 @@ export function enterPrimaryMultiSelect() {
  * @param {object} cfg
  * @param {() => Element|null} cfg.getFlow 可选行的容器（每次取，容器可能被重建）
  * @param {string} cfg.rowSelector 行选择器（如 `.fm-msg` / `#chat > .row`）
- * @param {Element} cfg.barHost 动作条的挂载点
- * @param {Element} [cfg.barAnchor] 有值时插在它前面（否则追加到 barHost 末尾）
- * @param {Element} [cfg.countHost] 计数件的宿主（窗口头部）；缺省 ⇒ 计数落在动作条内
- * @param {(rowEl: Element) => object|null} cfg.getSource 行 → 转发源；null = 该行不可选
+ * @param {HTMLElement} cfg.barHost 动作条的挂载点
+ * @param {HTMLElement} [cfg.barAnchor] 有值时插在它前面（否则追加到 barHost 末尾）
+ * @param {HTMLElement} [cfg.countHost] 计数件的宿主（窗口头部）；缺省 ⇒ 计数落在动作条内
+ * @param {(rowEl: HTMLElement) => object|null} cfg.getSource 行 → 转发源；null = 该行不可选
  * @param {(sources: Array<object>) => void} cfg.onForward 转发动作（C-2 选择器）
  * @param {() => void} [cfg.onExit] 退出多选时的宿主收口（如关掉面板）
  * @param {(select: object) => void} [cfg.onChange] 选中集变化后的宿主钩子
@@ -91,8 +92,10 @@ export function createMessageSelect(cfg) {
     if (typeof onChange === 'function') onChange(controller);
   };
 
+  /** @param {any} row */
   const rowCheckOf = (row) => row.querySelector(':scope > .fm-msg-check');
 
+  /** @param {any} row */
   const syncRow = (row) => {
     const id = String(row.dataset.messageId || row.dataset.msgId || '');
     const on = selected.has(id);
@@ -102,6 +105,7 @@ export function createMessageSelect(cfg) {
     if (btn) btn.setAttribute('aria-checked', on ? 'true' : 'false');
   };
 
+  /** @param {any} row */
   const toggle = (row) => {
     const id = String(row.dataset.messageId || row.dataset.msgId || '');
     if (!id) return;
@@ -112,7 +116,7 @@ export function createMessageSelect(cfg) {
 
   /**
    * 为目标行装勾选面（幂等：同一行重复调用不产生第二枚圆）。
-   * @param {Element} row
+   * @param {any} row
    */
   const attachRow = (row) => {
     if (!active || !row || row.querySelector(':scope > .fm-msg-check')) return;
@@ -139,7 +143,7 @@ export function createMessageSelect(cfg) {
   const rowsNow = () => {
     const flow = typeof getFlow === 'function' ? getFlow() : null;
     if (!flow) return [];
-    return Array.from(flow.querySelectorAll(rowSelector));
+    return /** @type {any[]} */ (Array.from(flow.querySelectorAll(rowSelector)));
   };
 
   /** 选中集 → 转发源列表（**DOM 序 = 会话序 = 发送序**；禁点击序）。 */
@@ -207,7 +211,7 @@ export function createMessageSelect(cfg) {
       const flow = typeof getFlow === 'function' ? getFlow() : null;
       if (flow) {
         flow.classList.remove('fm-select-mode');
-        for (const row of flow.querySelectorAll(rowSelector)) {
+        for (const row of /** @type {any[]} */ (Array.from(flow.querySelectorAll(rowSelector)))) {
           row.classList.remove('fm-selecting', 'fm-selected');
           row.dataset.selected = '0';
           rowCheckOf(row)?.remove();

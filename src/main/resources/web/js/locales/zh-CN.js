@@ -595,29 +595,17 @@ export default {
   'chat.delegateRefDigestOff': '说明生成已关闭——本次不调用小模型',
   'messages.multiSelect': '多选转发',
   'messages.selectedCount': '已选 {n} 条',
+  'messages.selectItem': '选择消息',
   'messages.forward': '转发',
   'messages.selectExit': '退出',
-  // ── visup-b 批（作者 2026-09-19 04:22：D5 底部动作条等分 / D7 转发窗口）新增键 ──
-  // 🔴 同一条硬禁仍在：禁删除/撤回键（含「删除」「撤回」字样），一行都不写。
-  // 合并转发 = **二期**（无服务端协议 ⇒ 键里带 `Phase2`，落 disabled + title）。
-  'messages.forwardEach': '逐条转发',
-  'messages.forwardMerge': '合并转发',
-  'messages.forwardMergePhase2': '合并转发（二期落地）',
-  'messages.forwardToTitle': '转发到',
-  'messages.forwardTargetDirect': '单聊',
-  'messages.forwardTargetGroup': '群聊',
-  'messages.forwardNotePlaceholder': '给朋友留言',
-  'messages.forwardNoPick': '未选择目标会话',
-  'messages.forwardSend': '发送',
-  'messages.forwardCancel': '取消',
-  'messages.forwardChipRemove': '移除 {name}',
+  // ── forward-generalize 批 1（作者 2026-12-12 裁定 3）：D7 转发窗口退役 ──────────
+  // 随 D7 面板整条退役的 16 个键（逐条转发 / 合并转发 / 转发到 / 单聊 / 群聊 /
+  // 留言占位 / 未选择 / 发送 / 取消 / 移除 chip / 无可转目标 / 无可转消息 / 已转发 N
+  // 条 / 跳过 N 条 / N 条失败）已删除 —— **不留死键**（文本原文在 Git 历史里）。
+  // 现役转发文案全部归 `forwardPicker.*`（模式、计数、错误）。同一条硬禁仍在：
+  // 禁删除/撤回键（含「删除」「撤回」字样），一行都不写。
   'messages.copied': '已复制',
   'messages.copyFailed': '复制失败',
-  'messages.forwardNoTarget': '没有其他会话可以转发',
-  'messages.forwardNoneSelected': '没有可转发的消息',
-  'messages.forwardedCount': '已转发 {n} 条',
-  'messages.forwardSkipped': '已转发 {n} 条，跳过 {k} 条不可转发',
-  'messages.forwardPartial': '已转发 {n} 条，{f} 条失败',
   // B+C 批 · 方案 B（不可恢复标记的**文案**半边）：{n} = 无法恢复的附件数。
   'messages.queueAttachUnrecoverable': '{n} 个附件因页面刷新无法恢复，请重新添加',
   'input.historyAttachLost': '历史记录里有 {n} 个附件的内容已不在本机，请重新添加',
@@ -2512,6 +2500,16 @@ export default {
   'forwardPicker.kindDevice': '设备',
   'forwardPicker.attachmentImage': '[图片]',
   'forwardPicker.attachmentFile': '[文件] {name}',
+  // forward-generalize 批 1：多消息载荷 / 模式切换位（合并转发 = 批 2 落地）
+  'forwardPicker.modeEach': '逐条',
+  'forwardPicker.modeMerge': '合并',
+  'forwardPicker.modeMergePhase2': '合并转发（下一批开放）',
+  'forwardPicker.multiCount': '转发 {n} 条消息',
+  'forwardPicker.sentSuccessMulti': '已转发 {n} 条消息给 {name}',
+  'forwardPicker.errorEmptyPayload': '没有可转发的消息',
+  'forwardPicker.errorMissingTarget': '目标会话不可用',
+  'forwardPicker.errorMergePending': '合并转发将在下一批开放',
+  'forwardPicker.errorGeneric': '转发失败',
   'ref.fromFriend': '来自 {name}',
   'ref.selectElement': '选择元素',
   'ref.exitSelect': '退出选择',

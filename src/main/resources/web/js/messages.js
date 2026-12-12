@@ -4,6 +4,8 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
+import { createMessageSelect } from './messageSelect.js';
+import { attachMessageLongPress } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
@@ -229,12 +231,14 @@ const forwardedIds = new Set(); // session-persistent 「已转发」 chips (§3
 let msgSeq = 0;
 // ── msgmenu 一期（作者 2026-09-18 19:2x 四答 = 唯一规格）· 客户端两个新态 ──────
 //  `pendingQuoteRef`：引用态（输入框面）当前待发送的引用对象（null = 无引用态）。
-//   `selectionMode` + `selectedIds`：多选态 + 已选 messageId（**字符串**归一，
-//   与 `keyedDiff` 的节点身份键同口径）。两个态都在 `closeChat()` 归零
-//   （「关窗重开选中归零」= 验收判据之一）。🔴 零删除/零撤回语义（本批硬禁）。
+//  多选态：**本批起由共享骨架承载**（`messageSelect.js`）—— 窗口不再自持
+//  `selectionMode` + `selectedIds` 两个私有变量，`msgSelect` 只是本窗口到共享
+//  组件的句柄（关窗置 null ⇒ 「关窗重开选中归零」仍是结构事实）。
+//  🔴 零删除/零撤回语义（msgmenu 批硬禁）；多选转发与「多选引用」是两回事
+//  （见 `messageSelect.js` 头注）。
 let pendingQuoteRef = null;
-let selectionMode = false;
-const selectedIds = new Set();
+/** @type {null | ReturnType<typeof createMessageSelect>} */
+let msgSelect = null;
 
 // ── 群组一期（friendgroups 客户端腿）：群会话状态 ─────────────────────
 // 群行与单聊行共用 conversations[]（合并后同键排序，主卡 C-3：排序键不变），
@@ -3109,41 +3113,34 @@ function renderChatModal(conv) {
   //    逐条转发走既有目标选择器，合并转发 = 二期（disabled + 标注）。
   // 🔴 引用态条的 DOM 序必须**晚于** `.fm-input-bar`（D2 的落位 = 输入框下方）：
   //    旧形态挂在输入条**上方**（DOM 序 header→flow→strip→input-bar）。
-  const selectBar = el('div', 'fm-select-bar');
-  selectBar.hidden = true;
-  const selectForward = el('button', 'fm-select-act fm-select-forward', t('messages.forward'));
-  selectForward.type = 'button';
-  selectForward.disabled = true;
-  const selectForwardEach = el('button', 'fm-select-act fm-select-forward-each', t('messages.forwardEach'));
-  selectForwardEach.type = 'button';
-  selectForwardEach.disabled = true;
-  // 合并转发 = **二期**（无服务端协议 ⇒ 形态在册、落 disabled + 标注；禁「点了没反应」）。
-  const selectForwardMerge = el('button', 'fm-select-act fm-select-forward-merge', t('messages.forwardMerge'));
-  selectForwardMerge.type = 'button';
-  selectForwardMerge.disabled = true;
-  selectForwardMerge.title = t('messages.forwardMergePhase2');
-  selectForwardMerge.dataset.phase = '2';
-  const selectExit = el('button', 'fm-select-exit', t('messages.selectExit'));
-  selectExit.type = 'button';
-  selectBar.append(selectForward, selectForwardEach, selectForwardMerge, selectExit);
-  modal.appendChild(selectBar);
-  selectForward.addEventListener('click', () => openForwardWindow(conv, selectForward));
-  selectForwardEach.addEventListener('click', () => openTargetPicker(conv, selectForwardEach));
-  selectExit.addEventListener('click', () => exitSelection());
-  // 「点外退出」：窗内空白处（不在气泡/工具条/**转发窗口**上的）点击 ⇒ 退多选。
+  // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
+  // ① 引用态条（**D2：挂输入条下方**）—— 组件本体仍是既有输入框引用块渲染器
+  //    （`renderRefBlock(mode:'input', closeStyle:'disc')` ⇒ ❌ = 主窗口同类件，修正①）；
+  // ② 多选工具条（**D5：等分动作 / 计数落窗头**）—— 本批起工具条与勾选圆由
+  //    共享骨架 `messageSelect.js` 承载（forward-generalize 批 1 · 裁定 3），本窗口
+  //    只提供「勾选行 → 转发源」的映射与挂载点。动作 = **转发**（C-2 选择器，
+  //    多消息载荷）+ **退出**：旧 D7 转发窗口整条退役，模式选择（逐条 / 合并）
+  //    上移到 C-2 确认卡（批 2 的切换位就在那里，见 `forwardPickerCore.planForward`）。
+  // 🔴 引用态条的 DOM 序必须**晚于** `.fm-input-bar`（D2 的落位 = 输入框下方）：
+  //    旧形态挂在输入条**上方**（DOM 序 header→flow→strip→input-bar）。
+  msgSelect = createMessageSelect({
+    getFlow: () => (modalEls ? modalEls.flow : null),
+    rowSelector: '.fm-msg',
+    barHost: modal,
+    countHost: selectCount,
+    getSource: (row) => {
+      const id = String(row.dataset.messageId || '');
+      const m = chatMsgs.find((x) => String(x.id) === id);
+      return m ? forwardSourceOfBubble(row, conv, m) : null;
+    },
+    onForward: (sources) => { void openForwardPicker({ sources }); },
+  });
+  // 「点外退出」：窗内空白处（不在气泡 / 工具条上的）点击 ⇒ 退多选。
   // 覆盖层点击仍是既有「关窗」语义（`overlay.addEventListener` 的 `e.target === overlay` 分支）。
-  // 🔴 visup-b：转发窗口（D7）挂在覆层上、**不在本 `modal` 子树内**，但真实点击可能
-  // 落回本窗（面板关时）⇒ 判据里显式排除 `.fm-fwd-modal` 子树，否则面板内的任意点击
-  // 都会被当成「点外」而退多选（＝把刚打开的面板连根收掉）。
   modal.addEventListener('click', (e) => {
-    if (!selectionMode) return;
+    if (!selectionActive()) return;
     const t0 = e.target;
-    if (t0 instanceof Element && (t0.closest('.fm-msg') || t0.closest('.fm-select-bar') || t0.closest('.fm-fwd-modal'))) return;
-    // D7：转发面板在场时，窗内空白的一击**先收面板**（多选态保留 ⇒ 可原地重开，
-    // 不用重新勾选）；面板不在场时仍是既有「点外退出多选」。覆层自身的点击仍是
-    // 既有「点外关窗」（`overlay` 分支 ⇒ `closeChat()` ⇒ `exitSelection()` ⇒
-    // `closeForwardWindow()`）⇒ 面板在任何关窗路径下都会被同拍收掉，零残留。
-    if (fwdState) { closeForwardWindow(); return; }
+    if (t0 instanceof Element && (t0.closest('.fm-msg') || t0.closest('.fm-select-bar'))) return;
     exitSelection();
   });
 
@@ -3207,7 +3204,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectCount, select: msgSelect, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
   mountFmChatView(conv, {
     chat: flow,
     input,
@@ -3230,8 +3227,8 @@ function renderChatModal(conv) {
   fmUserScrolled = false;
   fmPruneAt = 0;
   // msgmenu 一期：两个新态同拍归零（关窗重开 ⇒ 选中归零、无跨窗引用态）。
-  selectionMode = false;
-  selectedIds.clear();
+  // 多选句柄随窗作废：下一个窗口在装配期重建自己的共享骨架实例。
+  msgSelect = null;
   pendingQuoteRef = null;
   // U-b：旧窗口的乐观项登记随之作废（其节点已脱离文档）——登记表与 chatMsgs
   // 同拍，绝不跨窗残留。
@@ -3487,7 +3484,7 @@ function escClose(e) {
     // ② 多选态 ⇒ 先退多选（作者口径「Esc 退出选择态」），窗不关；
     // ③ 其余 = 既有语义（关窗）。
     if (isPopupMenuOpen()) return;
-    if (selectionMode) { e.stopPropagation(); exitSelection(); return; }
+    if (selectionActive()) { e.stopPropagation(); exitSelection(); return; }
     e.stopPropagation();
     closeChat(); // also detaches this listener (D4)
   }
@@ -5321,50 +5318,20 @@ export function bubbleEl(m, conv) {
       { label: t('messages.multiSelect'), onClick: () => enterSelection() },
     ]);
   };
-  let lpTimer = 0;
-  let lpX = 0;
-  let lpY = 0;
-  let suppressCtxUntil = 0;
-  const cancelLp = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
-  wrap.addEventListener('touchstart', (e) => {
-    cancelLp();
-    // 移动端长按让位给系统原生选字与 callout，避免 600ms 菜单与 iOS 选区冲突
-    // （ios-selection-freeze-20261211；与主会话 msgQuote.js 口径一致）
-    if (document.body.classList.contains('mobile-layer')) return;
-    if (!e.touches || e.touches.length !== 1) return;
-    const t0 = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
-    if (t0 && t0.closest('button, a, input, textarea, [role="button"], .fm-quote-block[data-quote-jump="ready"]')) return;
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed) return;
-    lpX = e.touches[0].clientX;
-    lpY = e.touches[0].clientY;
-    lpTimer = setTimeout(() => {
-      lpTimer = 0;
-      const selNow = window.getSelection();
-      if (selNow && !selNow.isCollapsed) return;
-      suppressCtxUntil = Date.now() + 500;
-      openBubbleMenu(lpX, lpY);
-    }, 600);
-  }, { passive: true });
-  wrap.addEventListener('touchmove', (e) => {
-    const t0 = e.touches && e.touches[0];
-    if (!t0 || Math.hypot(t0.clientX - lpX, t0.clientY - lpY) > 10) cancelLp();
-  }, { passive: true });
-  wrap.addEventListener('touchend', () => cancelLp(), { passive: true });
-  wrap.addEventListener('touchcancel', () => cancelLp(), { passive: true });
-  wrap.addEventListener('contextmenu', (e) => {
-    // 移动端放行原生 contextmenu/callout，仅桌面右键弹自建菜单
-    if (document.body.classList.contains('mobile-layer')) return;
-    e.preventDefault();
-    if (Date.now() < suppressCtxUntil) return;
-    openBubbleMenu(e.clientX, e.clientY);
+  // 消息菜单：**同一份**入口给桌面右键与手机长按（裁定 2）。双平台两条触发腿、
+  // 让路规则（选区优先 / 交互子树 / 位移阈值 / 系统菜单抑制）全部收在
+  // `messageLongPress.js` —— 本行只给「菜单里有什么」。
+  // 手机层此前对 `contextmenu` 一律放行（2026-10-31 长按退役令），本批按裁定 2
+  // 翻案：手机端重新提供长按入口，且不再与原生 callout 双弹（判据在同模块）。
+  attachMessageLongPress(wrap, {
+    onOpen: (x, y) => { openBubbleMenu(x, y); return true; },
   });
 
   // footer / 徽标 / 动作行：字段在装配前已交 messageRow（fmFooterSpec + fmRowActions），
   // 装配基座 = chatItem.messageFooter，归属裁定 = chatItem.resolveLineFooterPlan —— 三处
   // 都不在本函数里重复实现（消息行统一批 2026-12-12）。
-  // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachCheck`）。
-  if (selectionMode) attachCheck(wrap);
+  // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachRow`）。
+  if (selectionActive()) attachCheck(wrap);
   // 行 footer 落位（组 footer 在场 ⇒ 时间/动作并入；否则 meta 唯一）：已由
   // messageRow 的 applyFooterAttribution 完成（唯一实现），本处不再落第二次。
   // B-P2 送达态三档（发送中 → 已发送 → 已送达，严禁假已读）：
@@ -5503,7 +5470,7 @@ function keyedDiff(flow, msgs, conv) {
         recomposeRow(node, friendRowSpec(m, conv, () => node));
         if (m.body !== undefined) node.dataset.body = m.body || '';
         // 多选态勾选面随重组一并复位（attachCheck 挂在行内）。
-        if (selectionMode) attachCheck(node);
+        if (selectionActive()) attachCheck(node);
       }
       // msgmenu 一期：复用节点的引用挂点与可用性一并收敛（不变量「新 UI 态必须挂
       // dataset 并在此处收敛」——见 `keyedDiff` 头注）。
@@ -6096,14 +6063,17 @@ function forwardBubble(wrap, conv) {
   modalToast(ok ? t('messages.forwardToast') : t('messages.forwardNoSession'));
 }
 
-function openForwardPickerForBubble(wrap, conv, m) {
-  if (!conv) return;
+/** 行 → 转发源（**唯一构造点**）：单条转发与多选转发喂同一个形状。
+ *  设备会话的 `conversationId` 用 `deviceId` 面（`nfmsg://device/...` 的既有口径），
+ *  好友/群用会话 id；附件原样带上（裁定 1「全消息」：附件不再被跳过）。 */
+function forwardSourceOfBubble(wrap, conv, m) {
+  if (!conv) return null;
   const kind = conv.kind === 'group' ? 'group' : (conv.kind === 'device' ? 'device' : 'friend');
   const convId = kind === 'device'
     ? String((conv.device && conv.device.deviceId) || String(conv.conversationId || '').replace(/^device:/, ''))
     : String(conv.conversationId || '');
   const createdAtMs = Number(wrap.dataset.createdAt || (m && m.createdAtMs) || 0) || null;
-  void openForwardPicker({
+  return {
     kind,
     conversationId: convId,
     conversationName: convTitleLabel(conv),
@@ -6116,7 +6086,13 @@ function openForwardPickerForBubble(wrap, conv, m) {
     date: refDate(createdAtMs),
     body: wrap.dataset.body || (m && m.body) || '',
     attachments: (m && Array.isArray(m.attachments)) ? m.attachments : [],
-  });
+  };
+}
+
+function openForwardPickerForBubble(wrap, conv, m) {
+  const source = forwardSourceOfBubble(wrap, conv, m);
+  if (!source) return;
+  void openForwardPicker(source);
 }
 
 registerForwardDataSource({
@@ -6602,303 +6578,36 @@ function renderQuoteStrip() {
   createIconsIn(strip);
 }
 
-// ── 多选转发（落点 = **其他会话**：好友 / 群）─────────────────────────────
-/** 逐条可转发性（**读码判据**，报告 §可转发性表逐条给 file:line）：
- *  · 空正文 ⇒ 跳过（服务端占位/无正文）；
- *  · 带附件 ⇒ 跳过（附件字节**不可**随转发复制，且禁新协议 ⇒ 转发它等于丢内容）；
- *  · 设备会话来源 ⇒ 跳过（本批落点只含好友/群，设备腿语义不跨面）；
- *  · 乐观项（`fm-tmp-*`，尚未落行）⇒ 跳过（避免把未确认内容转出去）。 */
-function forwardabilityOf(m, conv) {
-  const body = String((m && m.body) || '');
-  if (!body) return { ok: false, why: 'empty' };
-  if (Array.isArray(m.attachments) && m.attachments.length > 0) return { ok: false, why: 'attachment' };
-  if (conv && conv.kind === 'device') return { ok: false, why: 'device' };
-  if (String(m.id).startsWith('fm-tmp-')) return { ok: false, why: 'unsent' };
-  return { ok: true, why: '' };
+// ── 多选转发（宿主适配层：骨架 = `js/messageSelect.js`，判据 = `forwardPickerCore.js`）──
+// 本窗口**不再自持**多选状态机：勾选圆 / 计数 / 动作条 / 退出收口全在共享骨架里
+// （`messageSelect.js`，forward-generalize 批 1 裁定 3）。这里只留三件宿主职责：
+//   ① 行 → 转发源的映射（`forwardSourceOfBubble`，与单条转发同一条构造）；
+//   ② 骨架生命周期（`enterSelection` / `exitSelection` / `attachCheck` 三个调用点
+//      保持原签名，收敛到同一个句柄 `msgSelect`）；
+//   ③ 动作条「转发」= C-2 选择器（多消息载荷）。
+// 🔴 旧 D7 转发窗口（`fm-fwd-modal`：附言输入 / 目标 chip 回显 / 单选目标列表）整条
+//    退役（裁定 3）：附言、目标选择、发送确认全部由 C-2 确认卡承载 —— 本窗口的转发
+//    UI 代码归零，目标判据归零（目标清册由 `buildForwardTargets` 单点给，不再有
+//    `kind !== 'device'` 过滤）。
+
+/** 多选态是否在场（原 `selectionMode` 私有变量的唯一读取面）。 */
+function selectionActive() {
+  return !!(msgSelect && msgSelect.isActive());
 }
 
-/** 勾选面（真实可点控件，`role=checkbox`；挂 dataset + class 双面）。 */
-function attachCheck(node) {
-  const id = String(node.dataset.messageId || '');
-  node.classList.add('fm-selecting');
-  const on = selectedIds.has(id);
-  node.dataset.selected = on ? '1' : '0';
-  node.classList.toggle('fm-selected', on);
-  if (node.querySelector(':scope > .fm-msg-check')) return;
-  const btn = el('button', 'fm-msg-check');
-  btn.type = 'button';
-  btn.setAttribute('role', 'checkbox');
-  btn.setAttribute('aria-checked', on ? 'true' : 'false');
-  btn.dataset.messageId = id;
-  btn.title = t('messages.multiSelect');
-  btn.setAttribute('aria-label', t('messages.multiSelect'));
-  btn.innerHTML = '<i data-lucide="check"></i>';
-  btn.addEventListener('click', (e) => { e.stopPropagation(); toggleSelected(node); });
-  node.appendChild(btn);
-}
-
-function toggleSelected(node) {
-  const id = String(node.dataset.messageId || '');
-  if (!id) return;
-  if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
-  const on = selectedIds.has(id);
-  node.dataset.selected = on ? '1' : '0';
-  node.classList.toggle('fm-selected', on);
-  const btn = node.querySelector(':scope > .fm-msg-check');
-  if (btn) btn.setAttribute('aria-checked', on ? 'true' : 'false');
-  syncSelectBar();
-}
-
-function syncSelectBar() {
-  if (!modalEls || !modalEls.selectBar) return;
-  const n = selectedIds.size;
-  // D5：计数的**唯一落点** = 窗头（底部条不再显示计数）。
-  if (modalEls.selectCount) {
-    modalEls.selectCount.textContent = t('messages.selectedCount', { n });
-    modalEls.selectCount.hidden = !selectionMode;
-  }
-  // 转发族两键随选中数门控（合并转发 = 二期，恒 disabled）。
-  if (modalEls.selectForward) modalEls.selectForward.disabled = n === 0;
-  if (modalEls.selectForwardEach) modalEls.selectForwardEach.disabled = n === 0;
-}
-
-/** 进多选态（入口 = 右键「多选转发」）。 */
+/** 进多选态（入口 = 消息菜单「多选转发」）。 */
 function enterSelection() {
-  if (!modalEls) return;
-  selectionMode = true;
-  selectedIds.clear();
-  modalEls.selectBar.hidden = false;
-  // D4：多选期消息行放开为**通栏**（判据类，样式在 friends.css 的 fm-select-mode 段）
-  // ⇒ 勾选圆落在同一条左列（进/出向圆心 x 逐值相等）。
-  modalEls.flow.classList.add('fm-select-mode');
-  for (const node of modalEls.flow.querySelectorAll('.fm-msg')) attachCheck(node);
-  syncSelectBar();
-  createIconsIn(modalEls.selectBar);
+  if (msgSelect) msgSelect.enter();
 }
 
-/** 出多选态（Esc / 点外 / 工具条退出 / 转发后 / 关窗 **共用**同一条收口）。 */
+/** 出多选态（Esc / 点外 / 动作条退出 / 转发后 / 关窗 **共用**同一条收口）。 */
 function exitSelection() {
-  selectionMode = false;
-  selectedIds.clear();
-  if (!modalEls) return;
-  modalEls.selectBar.hidden = true;
-  modalEls.flow.classList.remove('fm-select-mode');
-  closeForwardWindow();
-  for (const node of modalEls.flow.querySelectorAll('.fm-msg')) {
-    node.classList.remove('fm-selecting', 'fm-selected');
-    node.dataset.selected = '0';
-    node.querySelector(':scope > .fm-msg-check')?.remove();
-  }
-  syncSelectBar();
+  if (msgSelect) msgSelect.exit();
 }
 
-/** 选目标界面（**其他会话**：好友 / 群）。
- *  数据源 = 既有 `conversations`（本文件 `:70` / `refreshConversations`）——🔴 零新数据源、
- *  零新协议；UI = **既有菜单组件** `showPopupMenu`（`contextMenu.js:38-65`，第二消费者先例
- *  = `contacts.js:455-476`）⇒ role=menu/menuitem、越界夹取、Esc/点外关闭、零新色值全现成。 */
-function openTargetPicker(conv, anchor) {
-  const others = conversations.filter(c =>
-    c.conversationId && c.conversationId !== conv.conversationId && c.kind !== 'device');
-  if (!others.length) { modalToast(t('messages.forwardNoTarget')); return; }
-  const items = others.slice(0, 12).map(c => ({
-    // 会话名 = 既有单点 `convTitleLabel`（群名 / 好友备注>显示名 / 设备名）——禁第二套取名法。
-    label: convTitleLabel(c),
-    onClick: () => { void forwardSelectedTo(c); },
-  }));
-  const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-  showPopupMenu(r ? r.left : Math.round(window.innerWidth / 2), r ? r.top : Math.round(window.innerHeight / 2), items);
-}
-
-/** 逐条转发到目标会话（**每条选中消息 = 一条新消息、保持原顺序**）。
- *  🔴 不引入服务端新协议（无声明的「合并成一张卡片」形态）；发送走**既有**两条 REST 腿
- *  （好友 `api.sendFriendMessage` / 群 `api.sendGroupMessage`，与 `sendCurrent` 同两个函数）。
- *  `note`（可选 · D7 附言）：非空时**先**以一条独立消息发给目标会话（附言 = 转发方的话，
- *  不篡改被转消息正文 —— 与既有「转发不附言」路径逐字兼容：缺省 `undefined` ⇒ 零行为变化）。 */
-async function forwardSelectedTo(target, note) {
-  const conv = currentConv();
-  if (!conv || !target) return;
-  // 顺序 = 窗口序（`chatMsgs`，ASC）= 对话原顺序；**禁**用 Set 插入序（点击序）当发送序。
-  const picked = chatMsgs.filter(m => selectedIds.has(String(m.id)));
-  const rows = [];
-  let skipped = 0;
-  for (const m of picked) {
-    const f = forwardabilityOf(m, conv);
-    if (!f.ok) { skipped += 1; continue; }
-    rows.push(String(m.body));
-  }
-  exitSelection();
-  if (!rows.length) { modalToast(t('messages.forwardNoneSelected')); return; }
-  let failed = 0;
-  const body = String(note == null ? '' : note).trim();
-  const outbound = body ? [body, ...rows] : rows;
-  for (const b of outbound) {
-    try {
-      if (target.kind === 'group') await api.sendGroupMessage(target.conversationId, b, undefined, newClientMsgId());
-      else await api.sendFriendMessage(target.friend.userId, b, undefined, newClientMsgId());
-    } catch (err) { failed += 1; console.error('[messages] forward failed:', err); }
-  }
-  const sent = outbound.length - failed;
-  if (failed > 0) modalToast(t('messages.forwardPartial', { n: sent, f: failed }));
-  else if (skipped > 0) modalToast(t('messages.forwardSkipped', { n: sent, k: skipped }));
-  else modalToast(t('messages.forwardedCount', { n: sent }));
-  void refreshConversations({ friends: 'reuse' });
-}
-
-// ── 转发窗口（**D7 · 本批新增面**）───────────────────────────────────────────
-// 形态（设计稿 §3③ 照案）：① 附言（下沉面 2 行）② 已选 chip 回显（可单个移除）
-// ③ 好友/会话多选列表（勾选圆 22px，与多选态同一族）④ 目标会话行 + 动作行。
-// 🔴 铁律 1：**无 overlay 遮罩**（面板直接浮在聊天窗上方，零背景暗化/模糊），
-//    面板本体毛玻璃 = 既有 `.cfg-modal`（零新材质）。
-// 🔴 **二期边界（照案标注）**：多目标（多选转发到其他会话）为既定二期 ⇒ 本批
-//    列表虽为多选形态，**行为 = 单一目标**（点一行换目标），多目标只需把目标行扩成
-//    多值（布局不变）。该边界挂在 `data-forward-multi="phase2"` + `data-phase` 上，
-//    可机械核（禁把二期当已实现呈现）。
-let fwdState = null;
-
-/** 关闭转发窗口（出多选 / 转发完成 / 再点转发键 共用同一条收口）。 */
-function closeForwardWindow() {
-  if (fwdState) {
-    // 两件资源、同拍收口：① Esc 捕获监听（幂等撤除）；② 面板节点（`remove()` 幂等）。
-    if (fwdState.onEsc) document.removeEventListener('keydown', fwdState.onEsc, true);
-    if (fwdState.el && typeof fwdState.el.remove === 'function') fwdState.el.remove();
-  }
-  fwdState = null;
-}
-
-/** 目标会话是否可在本批充当落点（**与 `openTargetPicker` 同一条判据**）。 */
-function forwardTargetsOf(conv) {
-  return conversations.filter(c =>
-    c.conversationId && c.conversationId !== conv.conversationId && c.kind !== 'device');
-}
-
-function openForwardWindow(conv, anchor) {
-  if (!modalEls || !modalEls.overlay) return;
-  if (fwdState) { closeForwardWindow(); return; }        // 再点 = 关（幂等切换）
-  if (selectedIds.size === 0) { modalToast(t('messages.forwardNoneSelected')); return; }
-  const others = forwardTargetsOf(conv);
-  if (!others.length) { modalToast(t('messages.forwardNoTarget')); return; }
-
-  const panel = el('div', 'cfg-modal fm-fwd-modal');
-  panel.dataset.forwardMulti = 'phase2';                  // 多目标 = 二期（机械可核）
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', t('messages.forward'));
-
-  // 窗头（复用既有窗头语言 ⇒ 修正③ 的标题/间距对齐**由构造继承**）
-  const head = el('div', 'fm-modal-header');
-  head.appendChild(el('div', 'fm-modal-name', t('messages.forward')));
-  panel.appendChild(head);
-
-  const bodyEl = el('div', 'fm-fwd-body');
-  const note = document.createElement('textarea');
-  note.className = 'fm-fwd-note';
-  note.rows = 2;
-  note.placeholder = t('messages.forwardNotePlaceholder');
-  note.setAttribute('aria-label', t('messages.forwardNotePlaceholder'));
-  bodyEl.appendChild(note);
-
-  const chips = el('div', 'fm-fwd-chips');
-  bodyEl.appendChild(chips);
-
-  const list = el('div', 'fm-fwd-list');
-  const targetRow = el('div', 'fm-fwd-target');
-  const targetLabel = el('span', 'fm-fwd-target-label', t('messages.forwardToTitle'));
-  const targetName = el('span', 'fm-fwd-target-name', t('messages.forwardNoPick'));
-  targetRow.append(targetLabel, targetName);
-  panel.appendChild(bodyEl);
-
-  // 列表行 = 真实 `<button>`（键盘可达）；勾选圆 = 22px 同族（选中 = sapphire 实心 + 白勾）。
-  let picked = null;
-  const syncPick = () => {
-    for (const row of list.querySelectorAll('.fm-fwd-row')) {
-      const on = !!picked && row.dataset.conversationId === picked.conversationId;
-      row.classList.toggle('on', on);
-      row.setAttribute('aria-pressed', String(on));
-      const check = row.querySelector('.fm-fwd-check');
-      if (check) check.setAttribute('aria-checked', String(on));
-    }
-    chips.innerHTML = '';
-    if (picked) {
-      const chip = el('span', 'fm-fwd-chip');
-      chip.appendChild(avatarEl(picked.kind === 'group' ? { name: convTitleLabel(picked) } : picked.friend, 28));
-      chip.appendChild(el('span', '', convTitleLabel(picked)));
-      const x = el('button', 'fm-fwd-chip-x');
-      x.type = 'button';
-      x.innerHTML = '<i data-lucide="x"></i>';
-      x.title = t('messages.forwardChipRemove', { name: convTitleLabel(picked) });
-      x.setAttribute('aria-label', x.title);
-      x.addEventListener('click', (e) => { e.stopPropagation(); picked = null; syncPick(); });
-      chip.appendChild(x);
-      chips.appendChild(chip);
-      createIconsIn(chips);
-    }
-    const kindLabel = picked
-      ? (picked.kind === 'group' ? t('messages.forwardTargetGroup') : t('messages.forwardTargetDirect'))
-      : '';
-    targetName.textContent = picked ? `${convTitleLabel(picked)}${kindLabel ? ' · ' + kindLabel : ''}` : t('messages.forwardNoPick');
-    if (okBtn) okBtn.disabled = !picked;
-  };
-
-  for (const c of others) {
-    const row = el('button', 'fm-fwd-row');
-    row.type = 'button';
-    row.dataset.conversationId = c.conversationId;
-    row.dataset.kind = c.kind;
-    row.setAttribute('aria-pressed', 'false');
-    const check = el('span', 'fm-fwd-check');
-    check.setAttribute('role', 'checkbox');
-    check.setAttribute('aria-checked', 'false');
-    check.innerHTML = '<i data-lucide="check"></i>';
-    row.appendChild(check);
-    row.appendChild(avatarEl(c.kind === 'group' ? { name: convTitleLabel(c) } : c.friend, 36));
-    const mid = el('span', 'fm-fwd-row-mid');
-    mid.appendChild(el('span', 'fm-fwd-row-name', convTitleLabel(c)));
-    mid.appendChild(el('span', 'fm-fwd-row-sub', c.kind === 'group'
-      ? t('messages.forwardTargetGroup')
-      : t('messages.forwardTargetDirect')));
-    row.appendChild(mid);
-    row.addEventListener('click', () => { picked = (picked && picked.conversationId === c.conversationId) ? null : c; syncPick(); });
-    list.appendChild(row);
-  }
-  bodyEl.appendChild(list);
-  bodyEl.appendChild(targetRow);
-
-  const foot = el('div', 'fm-fwd-footer');
-  const cancel = el('button', 'fm-fwd-cancel', t('messages.forwardCancel'));
-  cancel.type = 'button';
-  cancel.addEventListener('click', () => closeForwardWindow());
-  const okBtn = el('button', 'cfg-btn cfg-btn-primary fm-send-btn fm-fwd-ok', t('messages.forwardSend'));
-  okBtn.type = 'button';
-  okBtn.disabled = true;
-  okBtn.addEventListener('click', () => {
-    const target = picked;
-    if (!target) return;
-    const text = note.value;
-    closeForwardWindow();
-    void forwardSelectedTo(target, text);
-  });
-  foot.append(cancel, okBtn);
-  panel.appendChild(foot);
-
-  modalEls.overlay.appendChild(panel);
-  createIconsIn(panel);
-  // 🔴 面板的关闭路径**全部**汇聚到 `closeForwardWindow()`：窗内空白一击（`modal` 的
-  // 点外分支，见上）/ 退多选（`exitSelection`）/ 关窗（`closeChat` → `exitSelection`）/
-  // Esc / 取消键 / 发送后。**不注册** outside-click 监听（点外关闭由既有宿主承接）
-  // ⇒ 结构性零泄漏；**唯一**新增监听 = 下面这一枚 Esc 捕获监听（面板在场才在册，
-  // 收口时随面板同拍撤除，见 `closeForwardWindow`）。
-  // 🔴 为什么是**捕获**相：Esc 的层序必须由**最顶层**决定，而与焦点落在哪无关
-  // （用户点了 chip 的 ✕ 后焦点所在节点已被移除 ⇒ 事件目标退化为 `body`，若靠
-  // 面板自身的冒泡监听就吃不到这一下 Esc，反而会被 document 上的既有 `escClose`
-  // 吃掉而直接退多选）。捕获相在 document 上先手 ⇒ 「面板在场 ⇒ 第一下 Esc 只关面板」。
-  const onEsc = (e) => {
-    if (!fwdState || e.key !== 'Escape') return;
-    e.stopPropagation();
-    closeForwardWindow();
-  };
-  document.addEventListener('keydown', onEsc, true);
-  fwdState = { el: panel, onEsc };
-  syncPick();
-  note.focus();
+/** 给单行挂勾选面（新渲染 / 重组复用腿与 `enter()` 的全扫同一条实现）。 */
+function attachCheck(node) {
+  if (msgSelect) msgSelect.attachRow(node);
 }
 
 /** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。 */

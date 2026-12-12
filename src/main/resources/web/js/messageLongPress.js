@@ -71,13 +71,11 @@ export function isMobileInteractionLayer() {
  * `showPopupMenu` 调用（复制 / 转发 / 转发给 Agent / 引用 / 多选）。
  *
  * @param {Element} rowEl
- * @param {object} opts
- * @param {(x: number, y: number, target: EventTarget|null) => boolean} opts.onOpen
- *        return false ⇒ 该行此刻没有可弹的项（计时/事件都不产生副作用）。
- * @param {string} [opts.blockSelector]
+ * @param {{ onOpen?: (x: number, y: number, target: EventTarget|null) => boolean, blockSelector?: string }} [opts]
+ *        `onOpen` return false ⇒ 该行此刻没有可弹的项（计时/事件都不产生副作用）。
  * @returns {() => void} detach
  */
-export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = {}) {
+export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @type {any} */ ({})) {
   if (!rowEl || typeof rowEl.addEventListener !== 'function' || typeof onOpen !== 'function') {
     return () => {};
   }

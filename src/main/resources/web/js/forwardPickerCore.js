@@ -483,9 +483,9 @@ function buildForwardRefForSource(source, makeReferenceFn) {
 /**
  * Bot leg: ONE outbound message carrying N `ref`s (the existing ref mechanism —
  * batch 2 keeps Bot forwarding un-merged on purpose, see the OpenSpec design).
- * @param {object} opts
- * @param {Array<object>} opts.sources
- * @param {object} opts.target
+ * @param {object} [opts]
+ * @param {Array<object>} [opts.sources]
+ * @param {object} [opts.target]
  * @param {string} [opts.note]
  * @param {string} [opts.defaultPrompt]
  * @param {Function} [opts.makeReferenceFn]
@@ -493,7 +493,7 @@ function buildForwardRefForSource(source, makeReferenceFn) {
  */
 export function buildBotForwardPayload({
   sources = [],
-  target,
+  target = null,
   note = '',
   defaultPrompt = 'Please check this forwarded message',
   makeReferenceFn = null,
@@ -519,14 +519,14 @@ export function buildBotForwardPayload({
 /**
  * Social leg (friend / group / device): the optional note becomes its own leading
  * message, then one outbound message per source in the given order.
- * @param {object} opts
- * @param {Array<object>} opts.sources
- * @param {object} opts.target
+ * @param {object} [opts]
+ * @param {Array<object>} [opts.sources]
+ * @param {object} [opts.target]
  * @param {string} [opts.note]
  * @param {object} [opts.labels]
  * @returns {{ targetKind: string, messages: Array<{ text: string, summary: string, attachmentIds: Array<string>, isNote: boolean }>, skipped: Array<{ messageId: string, why: string }> }}
  */
-export function buildSocialForwardPlan({ sources = [], target, note = '', labels = {} } = {}) {
+export function buildSocialForwardPlan({ sources = [], target = null, note = '', labels = {} } = {}) {
   const messages = [];
   const trimmedNote = normalizeText(note);
   if (trimmedNote) messages.push({ text: trimmedNote, summary: trimmedNote, attachmentIds: [], isNote: true });
@@ -565,9 +565,9 @@ export function buildSocialForwardPlan({ sources = [], target, note = '', labels
  * reports itself unavailable instead of silently degrading — the OpenSpec design
  * (`openspec/changes/forward-merge-card/design.md`) names this exact branch as the
  * replacement point when the merge-card protocol lands.
- * @param {object} opts
- * @param {Array<object>} opts.sources
- * @param {object} opts.target
+ * @param {object} [opts]
+ * @param {Array<object>} [opts.sources]
+ * @param {object} [opts.target]
  * @param {string} [opts.note]
  * @param {string} [opts.mode]
  * @param {object} [opts.labels]
@@ -577,7 +577,7 @@ export function buildSocialForwardPlan({ sources = [], target, note = '', labels
  */
 export function planForward({
   sources = [],
-  target,
+  target = null,
   note = '',
   mode = FORWARD_MODE_EACH,
   labels = {},
