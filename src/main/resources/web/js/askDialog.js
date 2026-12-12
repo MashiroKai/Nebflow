@@ -32,7 +32,7 @@ import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
 import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
-import { createIconsIn } from './utils.js';
+import { createIconsIn, extractOutputInner } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
@@ -92,6 +92,26 @@ export function svgNode(tag, attrs, children) {
 }
 
 /**
+ * report 块可见面（等级泄露修复批 2026-12-11，作者裁定②「temp / ask 补注入」）。
+ *
+ * ask 提示词现已携带 report 块纪律（`AskContextAssembler.promptFor` /
+ * `AskGitVizPrompt.build` 逐字引用 `Defaults.OutputBlockRule` 同源单点），显示面
+ * 必须同等级收敛，否则 ask 气泡会裸露 `<report>` 标签：
+ *   · 平衡块 ⇒ **只显块内正文**（标签零暴露，与主会话面同一可见性裁定）；
+ *   · 无块 ⇒ 源文本原样（ask 面「零块」是合法形态——绝不吞文、绝不回退成空）；
+ *   · 流式中间态（已出现标签但尚未配平）⇒ 先不吐裸标签（配平后照常落地）。
+ * 提取器 = `utils.extractOutputInner`（与 outputTag 的控制台/历史腿**同一实现**，
+ * 本文件不写第二套解析）。纯函数、绝不抛。
+ */
+function reportFaceText(text, streaming) {
+  const src = String(text == null ? '' : text);
+  const inner = extractOutputInner(src);
+  if (inner !== null) return inner;
+  if (streaming && /<\/?report>/.test(src)) return '';
+  return src;
+}
+
+/**
  * markdown 正文落点 —— **本模块唯一的 HTML 落点**（业务 DOM 一律走 h()/textContent）。
  *
  * 渲染源 = `renderMarkdownWithMath`（全站唯一的 markdown→HTML 渲染腿，含净化），
@@ -107,9 +127,12 @@ export function svgNode(tag, attrs, children) {
  * @param {boolean} [streaming] true ⇒ 流式档（关缓存）
  */
 function setMarkdownHtml(node, text, streaming) {
+  // 唯一可见面收敛点：所有 ask 正文（终态落列 / 流式增量 / 就地换文）都经此处，
+  // 故 report 块面在此一次落地，不存在第二条渲染腿（见 reportFaceText）。
+  const src = reportFaceText(text, streaming);
   const html = streaming
-    ? window.renderMarkdown(text, { cache: false })
-    : window.renderMarkdown(text);
+    ? window.renderMarkdown(src, { cache: false })
+    : window.renderMarkdown(src);
   const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
   // 落 DOM 前先摘「会被页面相对解析」的 img src（ask-image-ticket 批）：importNode
   // /replaceChildren 一步就会让浏览器对相对路径发一轮注定 404 的请求（WebKit

@@ -134,6 +134,14 @@ class SleepPollStartupRuleSpec extends FunSuite:
   // 「retired ... rather than allowing a full-text leak」）⇒ 四个注入面
   // （brief / 节点脚注 / subagent 包装 / 根提示词正文）**恒注入**，不再有两态
   // 参数；闸键写在配置里也不能影响任何一个面。
+  //
+  // 等级泄露修复批（2026-12-11，作者裁定①移交修复 + 原令「后台智能体不需要有这个
+  // 提示词」+ 裁定②「temp / ask 补注入」+ 裁定③「delegate 过程全部显示」）：
+  // 注入面**按可见性重新分级**——后台三面（delegate brief / 节点脚注 / subagent 包装）
+  // 全部**回收**（后台产出是交接，全程不过滤；指示词压在后台面 = 提示词泄露），
+  // 纪律只留在用户可见会话（root order-375 / temp order-374 / ask 装配腿）。
+  // 三段断言由此**翻转**为「不含纪律行」，另加「含新注入面的反面」：纪律不在后台面
+  // 不等于纪律消失（常量本身仍钉在下方第一条）。
 
   test("report 块纪律行（OutputBlockRule）：<report> 成对标签 + 空块允许 + 交接不过滤") {
     val line = Defaults.OutputBlockRule
@@ -147,58 +155,81 @@ class SleepPollStartupRuleSpec extends FunSuite:
     assert(line.nonEmpty && line.length < 900, s"compact: ${line.length} chars")
   }
 
-  test("report 块纪律行：delegate brief 插件行之后、任务正文之前注入（恒注入，无闸态）") {
+  test("report 块纪律行：delegate brief 不再注入（后台智能体无此提示词，作者原令）") {
     val brief = DelegateTool.assembleBrief(
       workspaceLine = "[workspace] /tmp/ws",
       bindingLine = None,
       task = "Do the thing.",
       injectedBlock = ""
     )
-    val plugAt = brief.indexOf("[plugin discovery]")
-    val outAt = brief.indexOf("Report discipline")
-    val taskAt = brief.indexOf("Do the thing.")
     assert(
-      plugAt >= 0 && outAt > plugAt && outAt < taskAt,
-      s"report rule sits after the discovery line, before the task: $brief"
+      !brief.contains(Defaults.OutputBlockRule),
+      s"the delegate brief is a background face — the report rule must not leak into it: $brief"
     )
+    assert(!brief.contains("Report discipline"), s"no residual header in the brief: $brief")
+    // 回收没有伤到相邻段落：插件能力行与任务正文仍在原位、顺序不变。
+    val plugAt = brief.indexOf("[plugin discovery]")
+    val taskAt = brief.indexOf("Do the thing.")
+    assert(plugAt >= 0 && taskAt > plugAt, s"brief layout around the removed block intact: $brief")
+    assert(brief.contains(Defaults.DeliveryLandingLine), "delivery landing line stays in the brief")
+    assert(brief.contains(Defaults.NoSleepPollRule), "iron rule stays in the brief")
   }
 
-  test("report 块纪律行：退役的闸键写在配置里也压不住 brief（无全文泄漏回退面）") {
+  test("report 块纪律行：退役的闸键写在配置里也压不住（无全文泄漏回退面）") {
     val prev = PathUtil.dataRoot
     val home = os.temp.dir(prefix = "nb-retired-gate-")
     PathUtil.setDataRoot(home)
     try
       val cfg = PathUtil.configJsonReadPath(home)
       os.write(cfg, """{"outputBlock":{"enabled":false}}""", createFolders = true)
-      val brief = DelegateTool.assembleBrief("[workspace] /tmp/ws", None, "Do the thing.", "")
-      assert(brief.contains(Defaults.OutputBlockRule), s"the retired key must not suppress the rule: $brief")
+      // 等级泄露修复批：brief 已无该纪律行 ⇒ 判据落在仍有它的用户可见会话面
+      // （root 独立段，恒注入），闸键照旧压不住。
+      val rootBlocks = nebflow.agent.PromptSections.buildConditionalBlocks(
+        nebflow.agent.PromptSections.PromptContext(isRootAgent = true)
+      )
+      assert(
+        rootBlocks.contains(Defaults.OutputBlockRule),
+        s"the retired key must not suppress the root section: $rootBlocks"
+      )
     finally
       PathUtil.setDataRoot(prev)
       os.remove.all(home)
   }
 
-  test("report 块纪律行：节点脚注同源注入（endsWith 身份断言零波及）") {
+  test("report 块纪律行：节点脚注不再注入（后台节点终稿交接到父会话，非用户可见面）") {
     val plain = NodeEngine.protocolFootnoteFor(None)
-    assert(plain.contains(Defaults.OutputBlockRule), "node footnote must carry the report rule")
     assert(
-      plain.indexOf(Defaults.OutputBlockRule) > plain.indexOf(Defaults.PluginDiscoveryLine),
-      "report rule sits after the discovery line"
+      !plain.contains(Defaults.OutputBlockRule),
+      s"the node footnote is a background face — the report rule must not leak into it: $plain"
     )
+    assert(!plain.contains("Report discipline"), s"no residual header in the footnote: $plain")
     assert(plain.endsWith(NodeEngine.ProtocolFootnote), "identity pin intact (NodeChainAttributionSpec anchor)")
-    // verifier 附录腿同构（纪律行与附录并存）
+    // 位形不变：铁律 → 插件查询行 → 交付落点行 → 基线（只少了纪律行）。
+    assert(
+      plain.indexOf(Defaults.PluginDiscoveryLine) > plain.indexOf(Defaults.NoSleepPollRule),
+      "iron rule still precedes the discovery line"
+    )
+    assert(
+      plain.indexOf(Defaults.DeliveryLandingLine) > plain.indexOf(Defaults.PluginDiscoveryLine),
+      "delivery landing line still follows the discovery line"
+    )
+    // verifier 附录腿同构（回收不波及角色分支）
     val verifier = NodeEngine.protocolFootnoteFor(Some("verifier"))
-    assert(verifier.contains(Defaults.OutputBlockRule), "verifier footnote carries it too")
+    assert(!verifier.contains(Defaults.OutputBlockRule), "verifier footnote carries no report rule either")
     assert(
       verifier.endsWith(NodeEngine.ProtocolFootnote + "\n" + NodeEngine.VerifierVerdictFootnote),
       "verifier appendix unchanged"
     )
   }
 
-  test("report 块纪律行：subagent/workflow 步包装同源注入（铁律之后、原文之前）") {
+  test("report 块纪律行：subagent/workflow 步包装不再注入（后台面零泄露）") {
     val wrapped = BlockingSubagent.promptWithRule("Find all callers of X.")
-    assert(wrapped.contains(Defaults.OutputBlockRule), "wrapped prompt carries the report rule")
-    assert(wrapped.indexOf(Defaults.OutputBlockRule) > wrapped.indexOf(rule), "after the iron rule")
+    assert(!wrapped.contains(Defaults.OutputBlockRule), s"subagent first message carries no report rule: $wrapped")
+    assert(wrapped.startsWith(rule), "iron rule is still the prefix")
     assert(wrapped.endsWith("Find all callers of X."), "original prompt intact")
+    val worker = BlockingSubagent.promptWithWorkerRule("Do work.")
+    assert(!worker.contains(Defaults.OutputBlockRule), "worker wrapper carries no report rule either")
+    assert(worker.endsWith("Do work."))
   }
 
   test("report 块纪律行：root Nebula 提示词正文同文（Voice 节接线面，恒注入）") {

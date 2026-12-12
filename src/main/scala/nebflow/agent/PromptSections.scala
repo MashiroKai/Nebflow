@@ -27,6 +27,8 @@ import nebflow.shared.PathUtil
  *   100-199  — fixed foundational sections (env info)
  *   350      — 文档溯源规范（唯一权威面，always）
  *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isRootAgent）
+ *   374      — report 块纪律·temp 临时会话（条件 isTempSession && !isRootAgent；
+ *              同源单点文本 = [[nebflow.shared.Defaults.OutputBlockRule]]）
  *   375      — report 块纪律（Nebula 根会话 only，条件 isRootAgent；同源单点
  *              文本 = [[nebflow.shared.Defaults.OutputBlockRule]]）
  *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isRootAgent；同源
@@ -447,8 +449,12 @@ object PromptSections:
     // 与 `## Voice` 节 bullet 的并存是刻意的：Voice 节管风格（类微信、画像驱动），
     // 本段管行为契约（必须包裹）；同文本两处出现不构成冲突（与 order-370 路由
     // 纪律段和 system.md 内「Recon: Read only」的显式优先级并存先例同形）。
-    // 分发器 / 节点会话（isRootAgent=false）收不到本段——它们的面已由
-    // DelegateTool brief / ProtocolFootnote / BlockingSubagent 首条消息承载。
+    // 后台智能体（分发器 / 节点 / delegate / subagent）收不到本段，也用不着：report
+    // 块纪律只服务**用户可见会话**（bot / temp / ask）——本批（等级泄露修复批
+    // 2026-12-11，作者裁定①「移交修复」②「temp / ask 补注入」）已把后台三处注入
+    // （DelegateTool brief / ProtocolFootnote / BlockingSubagent 首条消息）**整体
+    // 回收**：后台产出纯文本，过程腿全文显示（见 order-374 与
+    // [[nebflow.agent.ChildReport]]）。
     //
     // output 块总闸·提示词面（prompt-face 补批 2026-11-01，同一作者令「把
     // output 块相关的内容先关闭」）：**report 块可见性批 2026-11-20 整体退役**
@@ -458,6 +464,29 @@ object PromptSections:
     PromptSection(
       375,
       condition = ctx => ctx.isRootAgent,
+      body = nebflow.shared.Defaults.OutputBlockRule
+    ),
+
+    // --- report 块纪律·temp 临时会话段（等级泄露修复批 2026-12-11，作者裁定②
+    // 「temp / ask 补注入」）：条件 isTempSession && !isRootAgent ⇒ 唯一注入面 =
+    // 轻量临时会话（`sessionKind = "temp"`）。段体**逐字引用**
+    // [[nebflow.shared.Defaults.OutputBlockRule]]（同源单点，勿复制改写——与
+    // order-375 同一常量，不存在第二份文本）。
+    //
+    // 钉因（本批要修的等级泄露对面的那一半）：纪律本是「用户可见会话」的纪律，
+    // 可见性却只有 root 面被保证——temp 是用户与 root 之外的 agent 直接对话的
+    // 窗口（显示面 = 主会话 chat，`isConversationalSession` 一族按 `temp` 认领），
+    // 模型侧无此段 ⇒ 产出裸文本；补注入后模型侧与显示面同等级，且前端
+    // 主会话腿（chat.js/persistence.js 的 `chat.id === 'chat'` 分支 +
+    // `applyOutputFace`）本就把平衡块收敛成块内正文，temp 面因此**零标签裸露**。
+    // ask 面同样补注入，但装配缝不在这里（ask 提示词单一构造点 =
+    // `AskContextAssembler.promptFor` / `AskGitVizPrompt.build`，ask 会话不是
+    // bot/temp 会话、不走本段），故本段只覆盖 temp。
+    // 段序 374 = 紧邻 order-375 之前：同族相邻，root 面与之互斥（条件已排除
+    // isRootAgent），任一会话至多命中一段、绝不重复注入同一常量文本。
+    PromptSection(
+      374,
+      condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
       body = nebflow.shared.Defaults.OutputBlockRule
     ),
 

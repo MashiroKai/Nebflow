@@ -203,6 +203,11 @@ object AskContextAssembler:
    * ask-prompt-scope 批 2026-11-19 按作者令「它除了问答，简单的修改文档/文件，
    * 复杂的任务要默认交给主会话」把硬约束 2 展开为**能力边界**——可对照的「简单」
    * 四条判据 / 超出即默认转交 / 转交自包含四件 / 作者当场明令的例外）。
+   * 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：ask 面此前**无**
+   * report 块纪律（显示面对其惰性）——现按「用户可见会话」同等级注入，段体**逐字
+   * 引用** [[nebflow.shared.Defaults.OutputBlockRule]]（同源单点，勿复制改写；与
+   * PromptSections order-374/375 同一常量，全仓只有这一份文本）。显示面零标签
+   * 裸露由 `askDialog.js` 的唯一 HTML 落点保证（平衡块 ⇒ 只显块内正文）。
    * {file_name}/{file_path} 占位在此渲染；终稿评审（§9-6 开放项）落地时只改本函数。
    */
   def promptFor(fileName: String, absPath: String, contextBlock: String): String =
@@ -231,7 +236,9 @@ send_message_to_main_chat 向主会话发送结构化请求；转交是可选的
 【口吻】与主会话一致：简体中文、直接、给结论再给依据；长答案先一句话结论。
 
 【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
-    persona + "\n\n" + contextBlock + pdfAddendumFor(fileName)
+    // 等级泄露修复批（2026-12-11）：report 块纪律段**逐字**取自同源单点常量——
+    // 提示词层不复制文本，常量是唯一权威（见 PromptCatalog.Shared.OutputBlockRule）。
+    persona + "\n\n" + nebflow.shared.Defaults.OutputBlockRule + "\n\n" + contextBlock + pdfAddendumFor(fileName)
   end promptFor
 
   /**

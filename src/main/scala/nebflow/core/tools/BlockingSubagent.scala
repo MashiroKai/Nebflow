@@ -403,9 +403,18 @@ object BlockingSubagent:
   private def rootOf(ctx: ToolContext): String =
     ctx.rootSessionId.orElse(ctx.sessionId).getOrElse("")
 
+  /**
+   * 首条用户消息包装：等待纪律铁律（[[Defaults.NoSleepPollRule]]）→ 原文。
+   *
+   * report 块纪律行（[[Defaults.OutputBlockRule]]）**已回收**（等级泄露修复批
+   * 2026-12-11，作者原令「后台智能体不需要有这个提示词」）：subagent 是后台智能体，
+   * 它的产出是交接（agent-to-agent 全程不过滤），可见性由用户可见会话（root / temp /
+   * ask）各自承担——指示词压进每个 subagent 首条消息属提示词泄露（与 delegate brief
+   * / 节点脚注同批三处一并回收）。
+   */
   private[tools] def promptWithRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n$prompt"
+    s"${Defaults.NoSleepPollRule}\n\n$prompt"
 
   private[tools] def promptWithWorkerRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
+    s"${Defaults.NoSleepPollRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
 end BlockingSubagent

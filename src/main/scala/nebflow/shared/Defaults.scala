@@ -150,13 +150,16 @@ object Defaults:
    * 框外（推理、工具叙述、机器面细节）默认一概摘除不显示，用户点开角标才见
    * 全文（且标签语法原样现形）；未包裹的历史内容照常全显（降级语义）。
    *
-   * 注入面（同源单点，勿散落复制）：delegate brief（`DelegateTool.assembleBrief`）、
-   * 节点 ProtocolFootnote 前缀（`NodeEngineContract.protocolFootnoteFor`）、
-   * subagent/workflow 步首条消息（`BlockingSubagent.promptWithRule`）；root 侧
-   * 同文在两处——`BuiltinAgents.NebulaPromptTemplate` 的 Voice 节 bullet（风格面）
-   * 与 `PromptSections` order-375 独立段（systemStable 行为契约面，条件
-   * isRootAgent；output 块注入链核验批 2026-10-31：单 bullet 显著性不足被实证，
-   * 独立段为引擎编译注入的存在性保证）。
+   * 注入面（同源单点，勿散落复制）：**只服务用户可见会话**——root 侧两处
+   * （`BuiltinAgents.NebulaPromptTemplate` 的 Voice 节 bullet 风格面 +
+   * `PromptSections` order-375 独立段，条件 isRootAgent；output 块注入链核验批
+   * 2026-10-31：单 bullet 显著性不足被实证，独立段为引擎编译注入的存在性保证）、
+   * temp 临时会话（`PromptSections` order-374，条件 isTempSession）、ask 面
+   * （`AskContextAssembler.promptFor` / `AskGitVizPrompt.build`——ask 提示词的单一
+   * 构造点）。**后台智能体不注入**（等级泄露修复批 2026-12-11，作者原令「后台智能体
+   * 不需要有这个提示词」）：delegate brief / 节点 ProtocolFootnote / subagent 首条
+   * 消息三处已回收——后台产出是交接（agent-to-agent 全程不过滤），指示词压在后台
+   * 面上属提示词泄露；它们的产出由 `ChildReport.body` 的全文 fallback 全文显示。
    * 风格面：块内写法类微信（短句、结论先行、零客套）；有用户画像
    * （`~/.stand/User.md` 交流方式段，经 ContextRefresher 注入）按画像调整，
    * 无画像默认中文简洁直白。

@@ -173,7 +173,6 @@ object DelegateTool extends Tool:
    * （[[BriefReportLine]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
    * worktree/tmp 落点批 2026-11-19）→ 等待纪律铁律（[[Defaults.NoSleepPollRule]]）→
    * 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，stand-plugins 批）→
-   * output 块纪律行（[[Defaults.OutputBlockRule]]，作者令 2026-10-31）→
    * 空行 → 任务全文（→ 插件注入块）。
    * 铁律置于任务正文之前：单 turn 会话的第一屏即见（747cd36a 形态的启动面
    * 防线——与其在长轮询后靠 LoopGuard 兜底，不如开局立规）。
@@ -182,6 +181,13 @@ object DelegateTool extends Tool:
    * （设计稿 proposal 逐字：the kill switch is retired rather than allowing a
    * full-text leak）——纪律行**恒注入**，不再有闸态分支（原来那个
    * `includeOutputRule=false` 口子在生产侧从无调用点，只服务离线两态 spec）。
+   *
+   * 等级泄露修复批（2026-12-11，作者裁定①移交修复 + 原令「后台智能体不需要有这个
+   * 提示词」）：report 块纪律行的 brief 注入**整体回收**——纪律只服务用户可见会话
+   * （root 面 PromptSections order-375 / temp order-374 / ask 装配腿），delegate 是
+   * 后台智能体，它的产出是**交接**（agent-to-agent 全程不过滤），指示词进 brief 属
+   * 提示词泄露。回收后 delegate 产出纯文本 ⇒ 过程腿全文显示（见
+   * [[nebflow.agent.ChildReport.body]] 的全文 fallback）。
    */
   private[tools] def assembleBrief(
     workspaceLine: String,
@@ -198,7 +204,6 @@ object DelegateTool extends Tool:
     attachmentSection: String = "",
     reportLine: String = BriefReportLine
   ): String =
-    val outputRuleBlock = s"\n${Defaults.OutputBlockRule}"
     val attachmentBlock = if attachmentSection.isEmpty then "" else s"\n\n$attachmentSection"
     s"""$workspaceLine${bindingLine.map(l => s"\n$l").getOrElse("")}
 ${ResetHazardLine}
@@ -209,7 +214,7 @@ ${Defaults.DeliveryLandingLine}
 
 ${Defaults.NoSleepPollRule}
 
-${Defaults.PluginDiscoveryLine}${outputRuleBlock}${dispatcherDiscipline.map(l => s"\n\n$l").getOrElse("")}
+${Defaults.PluginDiscoveryLine}${dispatcherDiscipline.map(l => s"\n\n$l").getOrElse("")}
 
 $task${if injectedBlock.isEmpty then "" else s"\n\n$injectedBlock"}$attachmentBlock"""
 
