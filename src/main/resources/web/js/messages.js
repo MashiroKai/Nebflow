@@ -8,7 +8,7 @@ import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
-import { resolveBotIdentity } from './components/botIdentityPill.js';
+import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread } from './botUnread.js';
 import {
@@ -5087,11 +5087,11 @@ function senderBotOf(m) {
   return { id, name };
 }
 
-/** 行首作者槽（数据面）：代发 ⇒ 唯一 bot 身份胶囊；入站好友/成员 ⇒ 既有头像 + 群发送者名。
- *  槽的**结构**（直接子节点、顺序）由 messageRow 落，这里只回答「谁」。 */
+/** 行首作者槽（数据面）：入站好友/成员 ⇒ 既有头像 + 群发送者名。
+ *  槽的**结构**（直接子节点、顺序）由 messageRow 落，这里只回答「谁」。
+ *  🔴 代发 bot 身份**不在本槽**（作者令 2026-12-12 09:41：头像与 BOT 名字放 footer 原
+ *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。 */
 function fmAuthorSpec(m, conv, out) {
-  const bot = senderBotOf(m);
-  if (bot) return { bot: { id: bot.id, name: bot.name }, className: 'fm-msg-bot-author' };
   if (out) return null;
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
@@ -5153,13 +5153,27 @@ function fmRowActions(getWrap, conv, m) {
 /** 行 footer 字段（数据面）：徽标 + 纯时钟时间 + 动作组。
  *  日期行上移批（2026-11-06）口径不变：footer 时间 = **纯时钟** `formatHm`，日期层只在
  *  跨天居中行 `.fm-day-sep`；`data-ts` / `data-ts-text` / bindTimeToggle 三契约由基座落。
- *  代发身份（批5）：有 `senderBot` ⇒ 行首身份牌承担「谁发的」，footer 不再重复通用徽章；
- *  键缺席 ⇒ **降级**为通用「Agent 代发」徽章（旧行为逐字保留）。 */
+ *  代发身份（作者令 2026-12-12 09:41）：有 `senderBot` ⇒ **footer 内原「Agent 代发」位**
+ *  换成 Bot 头像 + Bot 名字（单点组件 createBotIdentityPill 的 compact 档，实时解析 +
+ *  订阅 + 主题令牌全在组件里）；键缺席（旧服务端）⇒ **降级**为通用「Agent 代发」徽章
+ *  （旧行为逐字保留）。身份件是**数据节点**（同上附件卡口径），落位/分隔符由基座给。 */
 function fmFooterSpec(m, conv, timeMs, actions, bot) {
   const badges = [];
   // 批 D（作者裁定 2026-09-14）：徽标**两端渲染**、无抑制逻辑（out 只决定左右/对齐）。
   // 群版文案 = 同一枚通用徽章（作者 2026-09-16 决策卡 F1），全站一个键。
-  if (!bot && isAgentSent(m)) badges.push({ className: 'fm-msg-agent-badge', text: t(AGENT_BADGE_TEXT_KEY) });
+  if (bot) {
+    badges.push({
+      node: createBotIdentityPill({
+        botId: bot.id,
+        fallbackName: bot.name,
+        size: 14,
+        variant: 'compact',
+        className: 'fm-msg-agent-bot',
+      }),
+    });
+  } else if (isAgentSent(m)) {
+    badges.push({ className: 'fm-msg-agent-badge', text: t(AGENT_BADGE_TEXT_KEY) });
+  }
   if (hasForwarded(fwdKeyOf(conv, m.id))) badges.push({ className: 'fm-msg-forwarded-badge', text: t('messages.forwarded') });
   return {
     badges,
@@ -5193,6 +5207,8 @@ function friendRowSpec(m, conv, getWrap) {
     ts: timeMs,
     side: out ? 'user' : 'ai',
     author: fmAuthorSpec(m, conv, out),
+    // 代发身份（数据面）：装配器据此落 `agent-row` 标记；身份的**呈现**在 footer 徽章里。
+    senderBot: bot,
     quote: parts.quoteNodes,
     text: parts.textNode ? { node: parts.textNode } : null,
     files: plan.cards,

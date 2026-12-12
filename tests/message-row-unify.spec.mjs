@@ -18,14 +18,17 @@
 //      （tag / 子序 / dataset / 文本）。窗口词汇不是手抄白名单：直接由生产词表
 //      `ROW_VOCAB[variant]` 派生 ⇒ 词表改一处，断言自动跟着改。
 //   P2 行级差异只有方向类 —— 两行根元素的类集合差 = {out/in} 或 {user/ai} 之一。
-//   P3 author 槽是唯一结构差异 —— 好友窗代发行行首有身份牌，bot 窗无；移除后 P1 成立。
+//   P3 author 槽是唯一结构差异 —— 好友窗入站行有「对方是谁」头像+名，bot 窗无；移除后 P1 成立。
 //   P4 附件夹具两窗同形 —— 都产出 `data-nf-attach-area="1"` 卡区、同卡数、恰好一枚 footer。
 //   P5 引用摆放位是**登记差异** —— bot 窗 = 泡上方复合盒，好友窗 = 泡内首子节点；
 //      两行内都恰好一个引用节点（摆放位属既有视觉契约，不是隐藏的第二份实现）。
 //   P6 复用腿重组不丢 footer（批2 截图③ 真实根因钉）—— 附件行经 recomposeRow 变纯文本后
 //      仍恰好一枚 footer；重跑一次仍为一枚（禁叠加）。
-//   P7 `senderBot` 在场 ⇒ 行首 bot 身份牌（真 createBotIdentityPill），footer **无**通用徽章。
-//   P8 `senderBot` 缺席 + agent 代发 ⇒ 无身份牌，footer **有**通用「Agent 代发」徽章（降级）。
+//   P7 `senderBot` 在场 ⇒ 身份件在 **footer 原「Agent 代发」位**（首件）= Bot 头像 + Bot 名字
+//      （真 createBotIdentityPill），行首**无**身份牌，footer **无**通用徽章。
+//   P8 `senderBot` 缺席 + agent 代发 ⇒ 同一位显示通用「Agent 代发」徽章（降级），无身份件。
+//   P11 footer 无空洞 —— 图标真渲染（零未转换 `[data-lucide]`）+ footer 相邻件间距均一
+//      （作者 2026-12-12 09:41「footer 一大段空白」的回归钉）。
 //   P9 非代发普通行 ⇒ 无身份牌、无 agent 徽章（禁泛化）。
 //
 // Run: node tests/message-row-unify.spec.mjs            （退出码 0 = 全绿）
@@ -153,7 +156,8 @@ try {
       },
       dataset: { body: '同一夹具正文', createdAt: '1731900000000' },
     });
-    const botAuthor = { bot: { id: 'bot-fx', name: '助手甲' }, className: 'fm-msg-bot-author' };
+    // 好友窗入站 author 槽（「对方是谁」）：代发身份**不在**此槽（作者令 09:41 移入 footer）。
+    const peerAuthor = { name: '好友甲', senderId: 'friend-1' };
 
     out.vocab = {
       bot: [...(function () { const s = new Set(); const v = VOCAB.bot; const add = (x) => String(x || '').split(/\s+/).filter(Boolean).forEach((y) => s.add(y)); add(v.rowClass('user')); add(v.bubble('user')); if (v.footerExtra) s.add(v.footerExtra); if (v.footerTimeClass) s.add(v.footerTimeClass); if (v.footerDividerClass) s.add(v.footerDividerClass); if (v.attArea) s.add(v.attArea); return s; })()],
@@ -162,7 +166,7 @@ try {
 
     // P1/P2/P3 文本夹具
     out.textBot = dump(rowMod.messageRow(spec('bot', null)));
-    out.textFriend = dump(rowMod.messageRow(spec('friend', botAuthor)));
+    out.textFriend = dump(rowMod.messageRow(spec('friend', peerAuthor)));
 
     // P4 附件夹具
     const fs = (variant, author) => ({
@@ -171,11 +175,11 @@ try {
       files: [card()],
     });
     out.fileBot = dump(rowMod.messageRow(fs('bot', null)));
-    out.fileFriend = dump(rowMod.messageRow(fs('friend', botAuthor)));
+    out.fileFriend = dump(rowMod.messageRow(fs('friend', peerAuthor)));
 
     // P5 引用夹具（摆放位登记差异）
     out.quoteBot = dump(rowMod.messageRow({ ...spec('bot', null), quote: [quote()] }));
-    out.quoteFriend = dump(rowMod.messageRow({ ...spec('friend', botAuthor), quote: [quote()] }));
+    out.quoteFriend = dump(rowMod.messageRow({ ...spec('friend', peerAuthor), quote: [quote()] }));
 
     // P6 复用腿：附件行 → 纯文本（③ 根因）
     const row = rowMod.messageRow(fs('friend', null));
@@ -193,14 +197,48 @@ try {
     // P7/P8/P9 真渲染器（好友窗）：senderBot 两态 + 降级
     const conv = { id: 'c-direct', kind: 'direct', friend: { userId: 'friend-1', name: '好友甲' } };
     const base = { senderId: 'me', ours: true, createdAt: Date.now(), body: '代发正文' };
+    const utils = await import('/js/utils.js');
+    // 度量宿主：几何读数必须在**已布局**的节点上取（脱离文档的节点 getBoundingClientRect 全 0
+    // —— 这条曾让「footer 空洞」在自检里假绿）。
+    const measureHost = document.createElement('div');
+    measureHost.id = 'parity-host';
+    measureHost.setAttribute('style', 'position:fixed;left:0;top:0;width:460px;visibility:hidden;pointer-events:none');
+    document.body.appendChild(measureHost);
     const d = (m) => {
       const r = msg.bubbleEl({ ...base, ...m }, conv);
+      measureHost.appendChild(r);
+      // 真应用在 keyedDiff 之后调 createIconsIn(flow)（messages.js:5487）⇒ 取证/断言前
+      // 必须同样初始化图标，否则 `<i data-lucide>` 留 0×0 空盒（footer 看着像空洞）。
+      utils.createIconsIn(r);
+      const foot = r.querySelector(':scope > .duration-badge');
+      const footKids = foot ? [...foot.children] : [];
+      const pill = foot ? foot.querySelector('.bot-identity-pill') : null;
+      const av = pill ? pill.querySelector('.bot-identity-pill-av') : null;
+      const avBox = av ? av.getBoundingClientRect() : null;
+      const kidBoxes = footKids.map((n) => { const b = n.getBoundingClientRect(); return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), w: +b.width.toFixed(1) }; });
+      const gaps = [];
+      for (let i = 1; i < kidBoxes.length; i++) gaps.push(+(kidBoxes[i].l - kidBoxes[i - 1].r).toFixed(1));
       return {
         rowClass: r.className,
-        pillCount: r.querySelectorAll(':scope > .bot-identity-pill').length,
-        pillText: (r.querySelector(':scope > .bot-identity-pill') || {}).textContent || '',
+        authorPillCount: r.querySelectorAll(':scope > .bot-identity-pill').length,
+        footPillCount: foot ? foot.querySelectorAll('.bot-identity-pill').length : -1,
+        footPillText: pill ? (pill.textContent || '').trim() : '',
+        footPillFirst: !!(pill && footKids[0] === pill),
+        avatarBox: avBox ? { w: +avBox.width.toFixed(1), h: +avBox.height.toFixed(1) } : null,
         badge: (r.querySelector('.fm-msg-agent-badge') || {}).textContent || '',
+        badgeFirst: !!(footKids[0] && footKids[0].classList.contains('fm-msg-agent-badge')),
         footerCount: r.querySelectorAll(':scope > .duration-badge').length,
+        // 未转换的图标 = 仍是 `<i data-lucide>`（lucide 转换后的 svg 也带 data-lucide 属性，
+        // 所以判据只能是标签名，不能只数属性）。
+        footIconLeft: foot ? [...foot.querySelectorAll('i[data-lucide]')].length : -1,
+        // footer 内每个键位都必须有**实心**图标（空盒 = 作者看到的"空白"）。
+        footEmptyKeys: foot ? [...foot.querySelectorAll('button')].filter((b) => {
+          const kid = b.querySelector('svg, img, i');
+          if (!kid) return true;
+          const kb = kid.getBoundingClientRect();
+          return kb.width <= 0 && kb.height <= 0;
+        }).length : -1,
+        footGaps: gaps,
         dump: dump(r),
       };
     };
@@ -244,14 +282,15 @@ try {
     (bRowCls.has('user') || bRowCls.has('ai')) && (fRowCls.has('out') || fRowCls.has('in')),
     `bot=${[...bRowCls].join(',')} friend=${[...fRowCls].join(',')}`);
 
-  // ── P3 author 槽是唯一结构差异 ───────────────────────────────────────────
-  ok('P3 好友窗代发行行首 = bot 身份牌；bot 窗普通行无 author 槽',
-    data.textFriend.k[0] && /bot-identity-pill/.test(data.textFriend.k[0].c)
-      && !data.textBot.k.some((n) => /bot-identity-pill/.test(n.c)),
+  // ── P3 author 槽是唯一结构差异（只回答「对方是谁」）────────────────────────
+  ok('P3 好友窗入站行行首 = 对方头像/名槽；bot 窗普通行无 author 槽',
+    data.textFriend.k[0] && /fm-msg-sender/.test(data.textFriend.k[0].c)
+      && !data.textBot.k.some((n) => /fm-msg-sender|bot-identity-pill/.test(n.c)),
     `friend首节点=${data.textFriend.k[0] && data.textFriend.k[0].c}`);
-  ok('P3b 身份牌是行**直接子节点**且带 botId（槽位由装配器落，不是调用方拼壳）',
-    data.textFriend.ds && data.textFriend.k.some((n) => n.ds && n.ds.botId === 'bot-fx'),
-    JSON.stringify(data.textFriend.k.filter((n) => n.ds && n.ds.botId).map((n) => n.ds)));
+  ok('P3b author 槽不再承载代发身份（无 bot-identity-pill 直挂行首）',
+    !data.textFriend.k.some((n) => /bot-identity-pill/.test(n.c))
+      && !data.textBot.k.some((n) => /bot-identity-pill/.test(n.c)),
+    JSON.stringify(data.textFriend.k.map((n) => n.c)));
 
   // ── P4 附件夹具两窗同形 ───────────────────────────────────────────────────
   const areaOf = (n) => n.k.find((c) => c.ds && c.ds.nfAttachArea === '1');
@@ -285,21 +324,36 @@ try {
   ok('P6c 重组后卡区已退场（旧形态不残留）', data.recompose.attLeft1 === 0,
     `attLeft=${data.recompose.attLeft1}`);
 
-  // ── P7/P8/P9 senderBot 两态 + 降级 ───────────────────────────────────────
-  ok('P7 senderBot 在场 ⇒ 行首 bot 身份牌（真 createBotIdentityPill）',
-    data.agentWithBot.pillCount === 1 && data.agentWithBot.pillText.includes('助手甲')
-      && /agent-row/.test(data.agentWithBot.rowClass),
-    `pill=${data.agentWithBot.pillCount} text=${data.agentWithBot.pillText} row=${data.agentWithBot.rowClass}`);
-  ok('P7b senderBot 在场 ⇒ footer 无通用「Agent 代发」徽章（身份由身份牌承担）',
-    data.agentWithBot.badge === '', `badge=${JSON.stringify(data.agentWithBot.badge)}`);
-  ok('P7c senderBot 在场 ⇒ footer 仍恰一枚', data.agentWithBot.footerCount === 1,
-    `footer=${data.agentWithBot.footerCount}`);
-  ok('P8 senderBot 缺席 + agent 代发 ⇒ 降级为通用「Agent 代发」徽章',
-    data.agentNoBot.pillCount === 0 && data.agentNoBot.badge.length > 0,
-    `pill=${data.agentNoBot.pillCount} badge=${JSON.stringify(data.agentNoBot.badge)}`);
-  ok('P9 非代发普通行 ⇒ 无身份牌也无 agent 徽章',
-    data.plain.pillCount === 0 && data.plain.badge === '',
-    `pill=${data.plain.pillCount} badge=${JSON.stringify(data.plain.badge)}`);
+  // ── P7/P8/P9 senderBot 两态 + 降级（身份件 = footer 原「Agent 代发」位）─────
+  ok('P7 senderBot 在场 ⇒ footer 首件 = Bot 身份件（头像 + 名字，真 createBotIdentityPill）',
+    data.agentWithBot.footPillCount === 1 && data.agentWithBot.footPillFirst
+      && data.agentWithBot.footPillText.includes('助手甲'),
+    `pill=${data.agentWithBot.footPillCount} first=${data.agentWithBot.footPillFirst} text=${JSON.stringify(data.agentWithBot.footPillText)}`);
+  ok('P7b 身份件含真头像节点且可见（>0 尺寸）', !!data.agentWithBot.avatarBox
+    && data.agentWithBot.avatarBox.w > 0 && data.agentWithBot.avatarBox.h > 0,
+  `avatar=${JSON.stringify(data.agentWithBot.avatarBox)}`);
+  ok('P7c 行首**不再**挂身份牌（作者令 09:41：放 footer 就好）',
+    data.agentWithBot.authorPillCount === 0 && /agent-row/.test(data.agentWithBot.rowClass),
+    `authorPill=${data.agentWithBot.authorPillCount} row=${data.agentWithBot.rowClass}`);
+  ok('P7d senderBot 在场 ⇒ footer 无通用「Agent 代发」徽章；footer 仍恰一枚',
+    data.agentWithBot.badge === '' && data.agentWithBot.footerCount === 1,
+    `badge=${JSON.stringify(data.agentWithBot.badge)} footer=${data.agentWithBot.footerCount}`);
+  ok('P8 senderBot 缺席 + agent 代发 ⇒ **同一位**降级为通用「Agent 代发」徽章',
+    data.agentNoBot.footPillCount === 0 && data.agentNoBot.badge.length > 0
+      && data.agentNoBot.badgeFirst,
+    `pill=${data.agentNoBot.footPillCount} badge=${JSON.stringify(data.agentNoBot.badge)} first=${data.agentNoBot.badgeFirst}`);
+  ok('P9 非代发普通行 ⇒ 无身份件也无 agent 徽章',
+    data.plain.footPillCount === 0 && data.plain.badge === '',
+    `pill=${data.plain.footPillCount} badge=${JSON.stringify(data.plain.badge)}`);
+  ok('P11 footer 无空洞：图标全部真渲染（零未转换 <i data-lucide>）+ 零空键位',
+    data.agentWithBot.footIconLeft === 0 && data.agentNoBot.footIconLeft === 0
+      && data.agentWithBot.footEmptyKeys === 0 && data.agentNoBot.footEmptyKeys === 0,
+    `i-left=${data.agentWithBot.footIconLeft}/${data.agentNoBot.footIconLeft} emptyKeys=${data.agentWithBot.footEmptyKeys}/${data.agentNoBot.footEmptyKeys}`);
+  const maxGap = (g) => (g && g.length ? Math.max(...g) : 0);
+  ok('P11b footer 相邻件间距均一（6px 档，最大 ≤ 14px；禁「一大段空白」）',
+    maxGap(data.agentWithBot.footGaps) > 0 && maxGap(data.agentWithBot.footGaps) <= 14
+      && maxGap(data.agentNoBot.footGaps) > 0 && maxGap(data.agentNoBot.footGaps) <= 14,
+    `withBot=${JSON.stringify(data.agentWithBot.footGaps)} noBot=${JSON.stringify(data.agentNoBot.footGaps)}`);
 
   // ── P10 真渲染器两窗冒烟（两条腿都在跑同一装配器）──────────────────────────
   ok('P10 真渲染器：bot 窗 live 行与好友窗行都是 .row 词表行（同源装配）',

@@ -20,10 +20,15 @@
 //      思考行、系统提示行**不迁**。
 //
 // 行内**只保留一份**的七个单点（本模块 = 唯一家）：
-//   ① 行壳（class / dataset 词汇表按 variant）② 作者槽（好友/成员头像+名 / 代发 bot 身份牌）
+//   ① 行壳（class / dataset 词汇表按 variant）② 作者槽（**只**放「对方是谁」：好友/成员头像+名）
 //   ③ 引用块（bot 窗 = 气泡上方复合盒；好友窗 = 泡内首子节点）④ 气泡（chatItem.messageBubbleNode）
 //   ⑤ 附件区（chatItem.attachmentArea，容器名由 variant 词表给）⑥ footer 归属裁定
 //   （chatItem.resolveLineFooterPlan + 组 footer 合流）⑦ 叠卡展开态监听（NF_POP_EXPANDED 单点）。
+//
+// 🔴 代发身份位（作者令 2026-12-12 09:41「就把头像和 BOT 的名字放到 footer 那里显示就好了」）：
+//   Bot 头像 + Bot 名字是 **footer 徽章位的数据节点**（由窗口按 createBotIdentityPill 造好后
+//   经 `footer.badges[{node}]` 交进来，落位/分隔符由 chatItem.messageFooter 给），**不再**挂
+//   行首作者槽 —— 行首槽的语义收敛为「对方是谁」，本模块 `authorNodes` 只认节点 / 头像+名。
 //
 // 依赖方向（防环，硬约束）：本模块只 import chatItem / chatUi / bubbleSide /
 // components/botIdentityPill / events —— **绝不** import popArtifacts（popArtifacts 反向上
@@ -33,7 +38,6 @@
 import { messageBubbleNode, attachmentArea, messageFooter, resolveLineFooterPlan } from '../chatItem.js';
 import { mainBubbleClass, fmBubbleRowClass } from '../chatUi.js';
 import { bubbleClass, bubbleSideOfOutgoing } from '../bubbleSide.js';
-import { createBotIdentityPill } from '../components/botIdentityPill.js';
 import { EVENTS } from '../events.js';
 
 // ── 词表（variant ⇒ 窗口词汇；**只换词不换结构**）─────────────────────────────
@@ -117,29 +121,15 @@ function nodeOf(item) {
 }
 
 /**
- * 作者槽节点（单点）。
- *   · `null` ⇒ 无槽（bot 窗普通行）；
+ * 作者槽节点（单点）—— **只回答「对方是谁」**（代发 bot 身份位在 footer，见文件头铁律）。
+ *   · `null` ⇒ 无槽（bot 窗普通行 / 本机所发）；
  *   · 节点 ⇒ 原样入槽（好友/群面既有头像节点，见 messages.buildInboundMessageAvatar）；
- *   · `{ bot: { id, name } }` / `{ botId, fallbackName }` ⇒ **全站唯一** bot 身份牌
- *     （createBotIdentityPill：实时从 bot store 解析头像与名字，禁另造胶囊）；
  *   · `{ avatar: 节点, name, senderId }` ⇒ 头像 + 发送者名（群窗既有双件形态）。
  * @returns {Node[]} 直接挂在行上的节点序列（不新增包裹层 —— 既有几何契约按直接子节点）。
  */
 function authorNodes(author) {
-  if (!author) return [];
+  if (!author || author.nodeType === 0) return [];
   if (author.nodeType === 1) return [author];
-  const botSrc = author.bot && (author.bot.id || author.bot.botId) ? author.bot : null;
-  if (botSrc || author.botId) {
-    const id = (botSrc && (botSrc.id || botSrc.botId)) || author.botId || '';
-    const name = (botSrc && botSrc.name) || author.fallbackName || '';
-    return [createBotIdentityPill({
-      botId: id,
-      fallbackName: name,
-      className: author.className || 'fm-msg-bot-author',
-      size: author.size || 18,
-      titlePrefix: author.titlePrefix || '',
-    })];
-  }
   const out = [];
   if (author.avatar && author.avatar.nodeType === 1) out.push(author.avatar);
   if (author.name) {
@@ -254,8 +244,7 @@ function buildMeta(variantKey, V, spec, f) {
  *   ts?: number,                              // 时间戳（footer 时间档 + data-ts 锚）
  *   side: 'user'|'ai',                        // 方向（user = 本机所发）
  *   variant?: 'bot'|'bot-media'|'friend',     // 词表选择（窗口词汇，不是结构覆盖位）
- *   author?: null|Node|{bot?:{id?:string,name?:string},botId?:string,fallbackName?:string,
- *                        avatar?:Node,name?:string,senderId?:string,className?:string,size?:number},
+ *   author?: null|Node|{avatar?:Node,name?:string,senderId?:string}, // 只回答「对方是谁」
  *   quote?: Node[],                           // 引用块节点（按序；摆放位由 variant 词表定）
  *   text?: {html?:string}|{node?:Node}|null,  // 气泡正文（null ⇒ 无泡：媒体独占行）
  *   files?: Array<Node|{el:Node}|{node:Node}>,// 附件区卡节点（内容由调用方卡组件产出）
@@ -267,6 +256,8 @@ function buildMeta(variantKey, V, spec, f) {
  *     timeText?: string, timeFormat?: 'clock'|'day', alwaysTime?: boolean,
  *     duration?: {phrase?:string,model?:string},
  *   },
+ *   senderBot?: {id:string,name?:string}|null, // 代发身份（数据位）：仅落 `agent-row` 标记，
+ *                                             // 呈现（头像+名字）在 footer 徽章里
  *   dataset?: Record<string, string>,         // 行 dataset（QA 断言面，纯数据）
  * }} spec
  * @returns {HTMLElement} 行根（气泡节点带 `data-nf-bubble="1"` 供后续流式/重填定位）
@@ -317,7 +308,8 @@ function fillRow(row, spec) {
   const authors = authorNodes(spec && spec.author);
   for (const a of authors) row.appendChild(a);
   if (variantKey === 'friend' && spec && spec.author && spec.author.avatar) row.classList.add('fm-msg-has-avatar');
-  if (spec && spec.author && (spec.author.bot || spec.author.botId)) row.classList.add('agent-row');
+  // 代发标记（QA/dataset 钩子）：由**数据位** `senderBot` 决定，与身份件放哪一槽无关。
+  if (spec && spec.senderBot) row.classList.add('agent-row');
 
   // ④ 气泡 + ③ 引用块（摆放位由词表定）
   const bubbleCls = V.bubble(side);
