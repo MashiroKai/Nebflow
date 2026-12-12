@@ -13,7 +13,7 @@ import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread } from './botUnread.js';
 import {
   sessionStatusSnapshot, statusWord, bubbleStateClass,
-  STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
+  STATUS_IDLE, STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
   STATUS_COMPACTING, STATUS_WORKING, STATUS_BGAGENTS,
 } from './composerCapsules.js';
 import {
@@ -1350,6 +1350,78 @@ const BOT_STATUS_KIND_CLASS = {
   [STATUS_BGAGENTS]: 'is-bg-running',
 };
 
+/* 方案 D 角标字形（作者 2026-12-12 定稿）：工作中/整理中画环（CSS 画，无文本），
+   后台写数字，其余写字形；空闲不出角标。 */
+const BOT_STATUS_CORNER_GLYPH = {
+  [STATUS_WAITING]: '!',
+  [STATUS_FROZEN]: '✕',
+  [STATUS_FROZEN_ERROR]: '!',
+  [STATUS_OFFLINE]: '–',
+};
+
+/** 角标字形文本：后台态取数量（>9 记 `9+`），环态与空闲返回空串（由 CSS 画/隐藏）。 */
+function botStatusCornerText(snap) {
+  if (!snap) return '';
+  if (snap.state === STATUS_BGAGENTS) {
+    const n = snap.count || 0;
+    return n > 9 ? '9+' : String(n);
+  }
+  return BOT_STATUS_CORNER_GLYPH[snap.state] || '';
+}
+
+/**
+ * 角标节点同步（单点实现，建行与就地更新同用）：40px 头像右下无边框圆角标。
+ * 状态词不丢：`.bot-status-text` 视觉隐藏但仍是**真文本**（读屏与回归断言读它），
+ * `data-status-state` / `data-bubble-state` 属性名与语义保持不变。
+ * 色值面：底色/环/状态词全部吃行上的 `--conv-state-color`（css/botMode.css 单源）。
+ */
+function applyBotStatusCorner(badge, st) {
+  if (!badge || !st) return;
+  badge.className = `bot-conv-status ${st.bubbleCls} ${st.stateCls}`;
+  badge.dataset.statusState = st.snap.state;
+  badge.dataset.bubbleState = st.bubbleCls;
+  badge.title = st.title;
+  const wantGlyph = botStatusCornerText(st.snap);
+  const glyphEl = badge.querySelector('.bot-status-glyph');
+  if (wantGlyph) {
+    if (!glyphEl) badge.insertBefore(el('span', 'bot-status-glyph', wantGlyph), badge.firstChild);
+    else if (glyphEl.textContent !== wantGlyph) glyphEl.textContent = wantGlyph;
+  } else if (glyphEl) {
+    glyphEl.remove();
+  }
+  let textEl = badge.querySelector('.bot-status-text');
+  if (!textEl) {
+    textEl = el('span', 'bot-status-text');
+    badge.appendChild(textEl);
+  }
+  if (textEl.textContent !== st.label) textEl.textContent = st.label;
+}
+
+/**
+ * 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 其后「 · 」分隔）：方案 D 的
+ * 可读状态读数。颜色吃行上的 `--conv-state-color`；空闲不显示状态词。
+ */
+function syncBotStateWord(subRow, st) {
+  if (!subRow || !st) return;
+  const idle = st.snap.state === STATUS_IDLE;
+  let wordEl = subRow.querySelector('.bot-conv-state-word');
+  let sepEl = subRow.querySelector('.bot-conv-state-sep');
+  if (idle) {
+    if (wordEl) wordEl.remove();
+    if (sepEl) sepEl.remove();
+    return;
+  }
+  if (!wordEl) {
+    wordEl = el('span', 'bot-conv-state-word');
+    subRow.insertBefore(wordEl, subRow.firstChild);
+  }
+  if (wordEl.textContent !== st.label) wordEl.textContent = st.label;
+  if (!sepEl) {
+    sepEl = el('span', 'bot-conv-state-sep', '·');
+    wordEl.after(sepEl);
+  }
+}
+
 function botStatusPresentation(sid) {
   const snap = sessionStatusSnapshot(sid, {
     activeBarEl: sid === state.activeSessionId ? document.getElementById('input-bar') : null,
@@ -1386,10 +1458,12 @@ function botSessionRow(s, opts = {}) {
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
 
+  // 方案 D（作者 2026-12-12）：Bot 与临时会话统一 40px 头像 —— 与好友行
+  // `.fm-avatar-40` / 令牌 `--conv-row-avatar-size` 齐平；状态读数改挂头像右下角标。
   const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
-  const av = el('div', 'fm-avatar fm-avatar-32 bot-avatar-wrap');
+  const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarNode(botMatch, 32));
+    av.appendChild(renderBotAvatarNode(botMatch, 40));
     if (botMatch) {
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
@@ -1399,18 +1473,15 @@ function botSessionRow(s, opts = {}) {
       });
     }
   } else {
+    av.classList.add('bot-avatar-temp');
     av.innerHTML = '<i data-lucide="message-square"></i>';
   }
-  avatarCol.appendChild(av);
-
   const st = botStatusPresentation(s.id);
-  const statusChip = el('span', `bot-conv-status ${st.bubbleCls} ${st.stateCls}`);
-  statusChip.dataset.statusState = st.snap.state;
-  statusChip.dataset.bubbleState = st.bubbleCls;
-  statusChip.appendChild(el('span', 'bot-status-dot'));
-  statusChip.appendChild(el('span', 'bot-status-text', st.label));
-  statusChip.title = st.title;
-  avatarCol.appendChild(statusChip);
+  const statusBadge = el('span', 'bot-conv-status');
+  applyBotStatusCorner(statusBadge, st);
+  row.dataset.statusState = st.snap.state;
+  av.appendChild(statusBadge);
+  avatarCol.appendChild(av);
 
   const main = el('div', 'fm-row-meta bot-conv-main');
   const top = el('div', 'fm-conv-top bot-conv-top');
@@ -1430,6 +1501,7 @@ function botSessionRow(s, opts = {}) {
   const subEl = el('div', 'fm-conv-summary bot-conv-sub');
   renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
   subRow.appendChild(subEl);
+  syncBotStateWord(subRow, st);
   bottom.appendChild(subRow);
   const unread = getBotSessionUnreadCount(s.id);
   if (unread > 0) {
@@ -1626,15 +1698,9 @@ function updateBotSessionRowInPlace(row, s) {
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
   const st = botStatusPresentation(s.id);
-  const statusChip = row.querySelector('.bot-conv-status');
-  if (statusChip) {
-    statusChip.className = `bot-conv-status ${st.bubbleCls} ${st.stateCls}`;
-    statusChip.dataset.statusState = st.snap.state;
-    statusChip.dataset.bubbleState = st.bubbleCls;
-    statusChip.title = st.title;
-    const statusTextEl = statusChip.querySelector('.bot-status-text');
-    if (statusTextEl && statusTextEl.textContent !== st.label) statusTextEl.textContent = st.label;
-  }
+  row.dataset.statusState = st.snap.state;
+  applyBotStatusCorner(row.querySelector('.bot-conv-status'), st);
+  syncBotStateWord(row.querySelector('.bot-conv-sub-row'), st);
 
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const nameEl = row.querySelector('.bot-conv-name');

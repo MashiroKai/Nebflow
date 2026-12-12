@@ -2884,75 +2884,183 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   display: none !important;
 }
 
-/* ── Bot / Temp Status Pill Below Avatar in Message List ────────────────── */
+/* ── Bot / Temp 会话状态：方案 D（40px 头像 + 无边框角标 + 呼吸环 + 状态词） ──
+   作者 2026-12-12 定稿（对照稿 D:/stand-data/tmp/state-mock/v4-final.html 的 V3 档、
+   无边框、动画开）。结构三处读数：头像右下角标、等待/冻结/错误的呼吸环、摘要行
+   状态词——都吃同一个 `--conv-state-color`。
+
+   色值单源：每个状态只写一次 `--conv-state-base`（V3 iOS 语义色）；浅色档统一
+   `color-mix` 压深（暗墨 #0b1626，idle/offline 用 #55606e 82%），白底文字对比不足
+   AA 4.5:1 的档位再压到 58%（waiting/frozen 实测见 2026-12-12 批报告）。角标底色、
+   环、状态词三处一律 `var(--conv-state-color)`，本文件不再出现第二份状态色值。 */
+.bot-conv-row[data-status-state="waiting"] { --conv-state-base: #FF9F0A; }
+.bot-conv-row[data-status-state="working"] { --conv-state-base: #0A84FF; }
+.bot-conv-row[data-status-state="compacting"] { --conv-state-base: #BF5AF2; }
+.bot-conv-row[data-status-state="bgagents"] { --conv-state-base: #5E5CE6; }
+.bot-conv-row[data-status-state="frozen"] { --conv-state-base: #64D2FF; }
+.bot-conv-row[data-status-state="frozen-error"] { --conv-state-base: #FF453A; }
+.bot-conv-row[data-status-state="offline"] { --conv-state-base: #8E8E93; }
+.bot-conv-row[data-status-state="idle"] { --conv-state-base: #8E8E93; }
+
+.bot-conv-row[data-status-state] {
+  --conv-state-color: var(--conv-state-base);
+  --conv-state-mix: 66%;
+  --conv-state-ink: #0b1626;
+}
+
+.bot-conv-row[data-status-state="offline"],
+.bot-conv-row[data-status-state="idle"] {
+  --conv-state-mix: 82%;
+  --conv-state-ink: #55606e;
+}
+
+html[data-theme="light"] .bot-conv-row[data-status-state] {
+  --conv-state-color: color-mix(in srgb, var(--conv-state-base) var(--conv-state-mix), var(--conv-state-ink));
+}
+
+/* 浅色档 AA 压深档（实测见 2026-12-12 批报告：底 247,247,249 上的 12px/600 状态词）：
+   66% 不足 ⇒ 压到规格给的 58%（waiting 4.63 ✓）；frozen 58% 仍 3.93、offline 58% 仍
+   3.99 ⇒ 按同一「不足 AA 就继续压」的规格意图压到刚好过线（frozen 52% 4.57、
+   offline 40% 4.51）。idle 不显示状态词，留 82% 原档不动。 */
+html[data-theme="light"] .bot-conv-row[data-status-state="waiting"] {
+  --conv-state-mix: 58%;
+}
+
+html[data-theme="light"] .bot-conv-row[data-status-state="frozen"] {
+  --conv-state-mix: 52%;
+}
+
+html[data-theme="light"] .bot-conv-row[data-status-state="offline"] {
+  --conv-state-mix: 34%;
+}
+
+/* 角标落点：40px 头像（与好友行 `.fm-avatar-40` / `--conv-row-avatar-size` 齐平）
+   右下的无边框圆角标——不再有切断头像的描边圈，纯色圆底直接压住头像。 */
+.bot-conv-row .bot-avatar-wrap {
+  position: relative;
+  overflow: visible;
+}
+
+.bot-conv-row .bot-avatar-temp > svg {
+  width: 18px;
+  height: 18px;
+}
+
 .bot-conv-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  flex: 0 0 auto;
-  max-width: 60px;
-  padding: 1px var(--ds-space-1);
-  border-radius: var(--ds-radius-pill);
-  background: var(--bot-status-pill-bg);
-  border: 1px solid var(--bot-status-pill-border);
-  color: var(--bot-status-pill-fg);
-  font-size: var(--ds-fs-glyph);
-  font-weight: 500;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bot-conv-status.is-idle,
-.bot-conv-status.is-offline {
-  color: var(--st-text-muted);
-}
-
-.bot-conv-status.is-waiting {
-  background: color-mix(in srgb, var(--orb-dot, var(--st-primary)) 14%, var(--bot-status-pill-bg));
-  border-color: color-mix(in srgb, var(--orb-dot, var(--st-primary)) 42%, transparent);
-  color: var(--st-text);
-  font-weight: 600;
-}
-
-.bot-conv-status.is-error {
-  background: color-mix(in srgb, var(--orb-dot, var(--status-error-icon)) 12%, var(--bot-status-pill-bg));
-  border-color: color-mix(in srgb, var(--orb-dot, var(--status-error-icon)) 38%, transparent);
-}
-
-.bot-status-dot {
-  width: 5px;
-  height: 5px;
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 0;
   border-radius: 50%;
-  background: var(--orb-dot, var(--bot-status-dot-idle));
-  flex-shrink: 0;
+  background: var(--conv-state-color);
+  color: var(--conv-state-glyph, #0b1018);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .38);
 }
 
-.bot-conv-status.is-working .bot-status-dot,
-.bot-conv-status.is-bg-running .bot-status-dot,
-.bot-conv-status.is-compacting .bot-status-dot,
-.bot-conv-status.is-waiting .bot-status-dot {
-  animation: botStatusPulse 1.6s ease-in-out infinite;
+.bot-status-glyph {
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
 }
 
+/* 字形色：错误档白字、离线档近黑字（深色档口径）；浅色档统一白字 + 浅投影。 */
+.bot-conv-row[data-status-state="frozen-error"] .bot-conv-status { --conv-state-glyph: #fff; }
+.bot-conv-row[data-status-state="offline"] .bot-conv-status { --conv-state-glyph: #12161c; }
+
+html[data-theme="light"] .bot-conv-row .bot-conv-status {
+  --conv-state-glyph: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+
+/* 空闲不渲染角标（节点仍在 DOM：`data-status-state` 等读数面保留） */
+.bot-conv-row[data-status-state="idle"] .bot-conv-status {
+  display: none;
+}
+
+/* 工作中：自转缺口环（无边框、无字形）；整理中：静态半环。环色吃同一个变量。 */
+.bot-conv-row[data-status-state="working"] .bot-conv-status::before,
+.bot-conv-row[data-status-state="compacting"] .bot-conv-status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--conv-state-glyph, #0b1018) 25%, transparent);
+}
+
+.bot-conv-row[data-status-state="working"] .bot-conv-status::before {
+  border-top-color: var(--conv-state-glyph, #0b1018);
+  animation: botStatusSpin 1.6s linear infinite;
+}
+
+.bot-conv-row[data-status-state="compacting"] .bot-conv-status::before {
+  border-right-color: var(--conv-state-glyph, #0b1018);
+  border-bottom-color: var(--conv-state-glyph, #0b1018);
+}
+
+/* 呼吸环：仅等待确认 / 冻结中 / 错误三态——2px 实线、无光晕、无缩放，
+   透明度在 .9 ↔ .45 之间 3.4s 呼吸；其余状态无环（靠字形与状态词区分）。 */
+.bot-conv-row[data-status-state="waiting"] .bot-conv-status::after,
+.bot-conv-row[data-status-state="frozen"] .bot-conv-status::after,
+.bot-conv-row[data-status-state="frozen-error"] .bot-conv-status::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  border-radius: 50%;
+  border: 2px solid var(--conv-state-color);
+  opacity: .9;
+  animation: botStatusBreathe 3.4s ease-in-out infinite;
+}
+
+/* 状态词留在真文本里：视觉隐藏（clip-path 版 sr-only，同 `.bg-row-sr` 口径），
+   读屏与既有回归断言照旧按 `.bot-status-text` 取 statusWord() 文本。 */
 .bot-status-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
+}
+
+/* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 「 · 」分隔）：空闲不显示。 */
+.bot-conv-state-word {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--conv-state-color);
   white-space: nowrap;
 }
 
-@keyframes botStatusPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.42; transform: scale(0.82); }
+.bot-conv-state-sep {
+  flex: 0 0 auto;
+  color: var(--color-text-muted, #888);
+}
+
+@keyframes botStatusSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes botStatusBreathe {
+  0%, 100% { opacity: .9; }
+  50% { opacity: .45; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bot-conv-status.is-working .bot-status-dot,
-  .bot-conv-status.is-bg-running .bot-status-dot,
-  .bot-conv-status.is-compacting .bot-status-dot,
-  .bot-conv-status.is-waiting .bot-status-dot {
+  /* 与上面带 `[data-status-state="…"]` 的态规则同特异性（后者更晚 ⇒ 静止胜出） */
+  .bot-conv-row[data-status-state] .bot-conv-status::before,
+  .bot-conv-row[data-status-state] .bot-conv-status::after {
     animation: none;
   }
 }
