@@ -307,7 +307,11 @@ class PluginMountPermissionUnifySpec extends CatsEffectSuite:
           )
           assertEquals(field(card, "sessionId"), rootSid, s"卡面渲染在 root 桶：$card")
           // 理由闸 = ToolReversibility 的伪工具判定（不再是 PresenceRoutes 自造的闸名）。
-          assertEquals(nestedField(card, List("permDetail", "reason", "gate")), "ToolReversibility.always-confirm", s"$card")
+          assertEquals(
+            nestedField(card, List("permDetail", "reason", "gate")),
+            "ToolReversibility.always-confirm",
+            s"$card"
+          )
           assertEquals(
             nestedField(card, List("permDetail", "reason", "ruleId")),
             "tool.session-action-needs-confirm",
@@ -413,9 +417,11 @@ class PluginMountPermissionUnifySpec extends CatsEffectSuite:
         }
         // 迟到「允许」仍生效：后台腿补做挂载并通知会话（标准卡「迟到答复照常生效」同款）。
         _ <- answer(stack, rid, rootSid, approved = true)
-        _ <- waitUntil(30.seconds)(IO(
-          nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(sid).contains(PluginName)
-        ))
+        _ <- waitUntil(30.seconds)(
+          IO(
+            nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(sid).contains(PluginName)
+          )
+        )
         _ <- IO(println(s"[unify-$name] late approval mounted the plugin"))
         _ <- closeSession(stack, sid)
       yield ()
