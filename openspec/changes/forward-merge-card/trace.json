@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "change": "forward-merge-card",
+  "mappings": [
+    {
+      "requirement": "FMC-REQ-001",
+      "scenario": "FMC-SCN-001",
+      "implementation": [
+        "openspec/changes/forward-merge-card/proposal.md",
+        "openspec/changes/forward-merge-card/design.md",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "src/main/resources/web/js/forwardPickerCore.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The card wire is specified here but not implemented in batch 1, so no automated test asserts the request shape yet; the adjacent implemented proof is that a per-message forward still issues one REST body per message.",
+        "steps": "Forward a two-message set to a friend conversation in merge mode and capture the outbound POST /api/friends/{friendUserId}/messages body.",
+        "expected": "One body carrying kind=merge-card, a non-blank digest body, and mergeCard.items with two entries each holding body, senderName, direction, createdAt, sourceConversationId and sourceConversationName."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-001",
+      "scenario": "FMC-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "openspec/changes/forward-merge-card/specs/forward-merge-card/spec.md",
+        "openspec/changes/forward-merge-card/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Byte-identity of the no-kind shape is a property of the additive field being absent, not of any single assertion; the claim rests on reading the parse branch plus the retained pre-existing send tests.",
+        "steps": "Send a plain text message with one attachment and no kind field, then compare the request and response JSON against the pre-change shape.",
+        "expected": "Neither request nor response contains kind or mergeCard, and both are byte-identical to the pre-change payload."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-001",
+      "scenario": "FMC-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "openspec/changes/forward-merge-card/proposal.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The read path returns server rows verbatim through an accessor with no per-field mapping, so there is no assertion that a card row keeps its keys; the claim is verified by reading a fetched conversation.",
+        "steps": "Fetch a conversation that contains one card message and one plain message.",
+        "expected": "The card row carries kind and mergeCard unchanged, the plain row carries neither key, and no other key on either row changed."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-002",
+      "scenario": "FMC-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "openspec/changes/forward-merge-card/design.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "All-or-nothing validation is not implemented in batch 1, so no automated test covers the refusal; the equivalent per-field reading gate on the plain route is the model being extended.",
+        "steps": "Post three cards: one with an empty items array, one whose first item body is blank, one whose first item body is 4001 characters.",
+        "expected": "Each answers 400 with error MERGE_CARD_INVALID and the conversation gains no row."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-002",
+      "scenario": "FMC-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "openspec/changes/forward-merge-card/specs/forward-merge-card/spec.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The blank-digest rule is a deliberate tightening beyond the existing route, which only requires body or attachments; nothing asserts it yet.",
+        "steps": "Post a card with a valid non-empty items array and a blank body.",
+        "expected": "The response is 400 with error MERGE_CARD_INVALID and nothing is stored, because body is the card's fallback rendering."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-003",
+      "scenario": "FMC-SCN-006",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/js/chat/messageRow.js",
+        "src/main/resources/web/css/forwardPicker.css",
+        "src/main/resources/web/js/locales/zh-CN.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The card face is not implemented in batch 1, so the row renders only text and attachments; the row composer it will extend is the same single-point messageRow used by the covered rows.",
+        "steps": "Render a message row carrying kind=merge-card with three items at 390px in the mobile layer and at 1280px on desktop, in both themes.",
+        "expected": "The bubble shows the localized card title, a badge stating three messages, and the leading digest lines; no raw i18n key appears and no horizontal overflow occurs."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-003",
+      "scenario": "FMC-SCN-007",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/css/forwardPicker.css",
+        "design-language/references/frontend/mobile-chrome-spec.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The detail layer is not implemented in batch 1; its sizing and touch discipline are the C-2 picker's, which the mobile picker tests already exercise, but the card's own list is unasserted.",
+        "steps": "Activate a card face on the mobile layer and on desktop, then scroll the detail layer and read every entry.",
+        "expected": "Every packed entry appears in packed order with sender, direction, body, time and source conversation label; the mobile layer opens full screen with zero horizontal overflow."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-004",
+      "scenario": "FMC-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/forwardPickerCore.js",
+        "src/main/resources/web/js/forwardPicker.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/forward-picker.test.mjs",
+          "name": "buildSocialForwardPlan puts the note first, then one message per source in order"
+        }
+      ],
+      "manual": {
+        "reason": "The named test covers the note-first half of the claim only; the one-card send half is not implemented in batch 1 and has no assertion yet.",
+        "steps": "Forward a two-message set with a note to a friend conversation in merge mode and count outbound requests.",
+        "expected": "The note leaves as its own leading message, exactly one card POST follows, and the card lists both messages in selection order."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-004",
+      "scenario": "FMC-SCN-009",
+      "implementation": [
+        "src/main/resources/web/js/forwardPickerCore.js",
+        "src/main/resources/web/js/locales/zh-CN.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The merge mode currently refuses for every target with a single reason, so the two-source gate and its own reason string do not exist yet and no test can name them without changing.",
+        "steps": "Select one message and attempt a merge forward to a friend conversation.",
+        "expected": "The planner reports merge-too-few, the picker shows the localized reason, and no request leaves the client."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-005",
+      "scenario": "FMC-SCN-010",
+      "implementation": [
+        "src/main/resources/web/js/forwardPickerCore.js",
+        "src/main/resources/web/js/forwardPicker.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/forward-picker.test.mjs",
+          "name": "buildBotForwardPayload packs a message SET into one frame with N refs in order"
+        },
+        {
+          "path": "tests/forward-picker.spec.mjs",
+          "name": "desktop: Bot WS frame dispatched to bot-sess-10"
+        }
+      ]
+    },
+    {
+      "requirement": "FMC-REQ-005",
+      "scenario": "FMC-SCN-011",
+      "implementation": [
+        "src/main/resources/web/js/forwardPickerCore.js",
+        "src/main/resources/web/js/locales/en.js",
+        "openspec/changes/forward-merge-card/tasks.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The device leg is implemented as per-message forwarding and the batch-1 picker offers device targets, but the merge-mode device refusal and its reason string do not exist yet.",
+        "steps": "Select two messages, open the C-2 picker, choose a device conversation and keep merge selected.",
+        "expected": "The planner reports merge-unsupported-device, the confirm card shows the localized reason, and no request leaves the client until the user switches to per-message."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-006",
+      "scenario": "FMC-SCN-012",
+      "implementation": [
+        "src/main/resources/web/js/forwardPickerCore.js",
+        "src/main/resources/web/js/messages.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Re-forwarding a card depends on the card existing, so the depth-one flattening has no automated assertion in batch 1; it is a property of packing the digest as a source.",
+        "steps": "Forward a card message into a new merge forward set and inspect the resulting card payload.",
+        "expected": "The new card lists the previous card as exactly one entry carrying its digest and conversation label, with no nested card object anywhere in the payload."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-006",
+      "scenario": "FMC-SCN-013",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/js/msgQuote.js",
+        "src/main/resources/web/js/socialLocator.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/forward-picker.test.mjs",
+          "name": "buildSourceLocator constructs canonical nfmsg:// URI for friend/group/device and skips bot"
+        }
+      ],
+      "manual": {
+        "reason": "The named test covers the locator half (a card message is locatable like any message); the quote block carrying the digest is not asserted because no card exists in batch 1.",
+        "steps": "Quote a card message from the bubble menu and from multi-select.",
+        "expected": "The quote block carries the card's digest body and message id through the pre-existing quote mechanism, with no new quote type."
+      }
+    },
+    {
+      "requirement": "FMC-REQ-007",
+      "scenario": "FMC-SCN-014",
+      "implementation": [
+        "openspec/changes/forward-merge-card/proposal.md",
+        "openspec/changes/forward-merge-card/design.md",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The bridge text equals the message body by construction because the card stores its digest in body and the bridge sends body; no bridge test exists and this change deliberately touches no bridge code.",
+        "steps": "Deliver a card message through the Feishu bridge and compare the delivered text with the card payload's body.",
+        "expected": "The delivered text is byte-equal to the card digest body and no bridge source file differs from the pre-change version."
+      }
+    }
+  ]
+}
