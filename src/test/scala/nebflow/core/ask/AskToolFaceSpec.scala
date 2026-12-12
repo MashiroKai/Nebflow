@@ -136,7 +136,6 @@ final class AskToolFaceSpec extends munit.FunSuite:
         file = "/repo/stand",
         fileName = "stand",
         createdAt = 1L,
-        mainSessionId = "main",
         kind = AskBinding.KindGitViz
       )
     )
