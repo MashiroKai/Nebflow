@@ -2889,49 +2889,30 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
    无边框、动画开）。结构三处读数：头像右下角标、等待/冻结/错误的呼吸环、摘要行
    状态词——都吃同一个 `--conv-state-color`。
 
-   色值单源：每个状态只写一次 `--conv-state-base`（V3 iOS 语义色）；浅色档统一
-   `color-mix` 压深（暗墨 #0b1626，idle/offline 用 #55606e 82%），白底文字对比不足
-   AA 4.5:1 的档位再压到 58%（waiting/frozen 实测见 2026-12-12 批报告）。角标底色、
-   环、状态词三处一律 `var(--conv-state-color)`，本文件不再出现第二份状态色值。 */
-.bot-conv-row[data-status-state="waiting"] { --conv-state-base: #FF9F0A; }
-.bot-conv-row[data-status-state="working"] { --conv-state-base: #0A84FF; }
-.bot-conv-row[data-status-state="compacting"] { --conv-state-base: #BF5AF2; }
-.bot-conv-row[data-status-state="bgagents"] { --conv-state-base: #5E5CE6; }
-.bot-conv-row[data-status-state="frozen"] { --conv-state-base: #64D2FF; }
-.bot-conv-row[data-status-state="frozen-error"] { --conv-state-base: #FF453A; }
-.bot-conv-row[data-status-state="offline"] { --conv-state-base: #8E8E93; }
-.bot-conv-row[data-status-state="idle"] { --conv-state-base: #8E8E93; }
+   色值单源：每个状态只写一次 `--conv-state-base`（深色档 = V3 iOS 语义色）与
+   `--conv-state-base-light`（浅色档 = 同色相的高纯度浅色系统档）。浅色档不再用
+   「混暗墨压深」——压深会把色相拉灰发褐（作者 2026-12-12 打回「太深、发脏」的根因），
+   改为**保留 ~92% 饱和度、只降明度**取到可读口径：底 247,247,249 上实测 3.5–5.3:1，
+   角标白字 3.8–5.7:1（非文本图形 3:1 门槛满足）。角标底色、环、状态词三处一律吃
+   `var(--conv-state-color)`；idle 不显示角标与状态词，色值只占位。 */
+.bot-conv-row[data-status-state="waiting"] { --conv-state-base: #FF9F0A; --conv-state-base-light: #C46C08; }
+.bot-conv-row[data-status-state="working"] { --conv-state-base: #0A84FF; --conv-state-base-light: #1682F5; }
+.bot-conv-row[data-status-state="compacting"] { --conv-state-base: #BF5AF2; --conv-state-base-light: #C83BF7; }
+.bot-conv-row[data-status-state="bgagents"] { --conv-state-base: #5E5CE6; --conv-state-base-light: #5856D6; }
+.bot-conv-row[data-status-state="frozen"] { --conv-state-base: #64D2FF; --conv-state-base-light: #0790AB; }
+.bot-conv-row[data-status-state="frozen-error"] { --conv-state-base: #FF453A; --conv-state-base-light: #F63A2C; }
+.bot-conv-row[data-status-state="offline"] { --conv-state-base: #8E8E93; --conv-state-base-light: #7C7C82; }
+.bot-conv-row[data-status-state="idle"] { --conv-state-base: #8E8E93; --conv-state-base-light: #8E8E93; }
 
 .bot-conv-row[data-status-state] {
   --conv-state-color: var(--conv-state-base);
-  --conv-state-mix: 66%;
-  --conv-state-ink: #0b1626;
-}
-
-.bot-conv-row[data-status-state="offline"],
-.bot-conv-row[data-status-state="idle"] {
-  --conv-state-mix: 82%;
-  --conv-state-ink: #55606e;
+  /* 方案 C 状态词胶囊的微圆角（作者 2026-12-12 拍板值 5px）。5px 落在 4px 徽标档与
+     6px chip 档之间，属该件专用值；单源成本地变量，避免在规则里散成字面量。 */
+  --conv-state-pill-radius: 5px;
 }
 
 html[data-theme="light"] .bot-conv-row[data-status-state] {
-  --conv-state-color: color-mix(in srgb, var(--conv-state-base) var(--conv-state-mix), var(--conv-state-ink));
-}
-
-/* 浅色档 AA 压深档（实测见 2026-12-12 批报告：底 247,247,249 上的 12px/600 状态词）：
-   66% 不足 ⇒ 压到规格给的 58%（waiting 4.63 ✓）；frozen 58% 仍 3.93、offline 58% 仍
-   3.99 ⇒ 按同一「不足 AA 就继续压」的规格意图压到刚好过线（frozen 52% 4.57、
-   offline 40% 4.51）。idle 不显示状态词，留 82% 原档不动。 */
-html[data-theme="light"] .bot-conv-row[data-status-state="waiting"] {
-  --conv-state-mix: 58%;
-}
-
-html[data-theme="light"] .bot-conv-row[data-status-state="frozen"] {
-  --conv-state-mix: 52%;
-}
-
-html[data-theme="light"] .bot-conv-row[data-status-state="offline"] {
-  --conv-state-mix: 34%;
+  --conv-state-color: var(--conv-state-base-light);
 }
 
 /* 角标落点：40px 头像（与好友行 `.fm-avatar-40` / `--conv-row-avatar-size` 齐平）
@@ -2953,8 +2934,16 @@ html[data-theme="light"] .bot-conv-row[data-status-state="offline"] {
   z-index: 2;
   display: grid;
   place-items: center;
+  /* 七态严格同框：宽高/最小最大宽高/零内垫/零描边全部钉死，字形与数字都不得撑大外径
+     （作者 2026-12-12：「每一个大小都不一样」⇒ 全状态 17×17 精确等圆）。 */
+  box-sizing: border-box;
   width: 17px;
+  min-width: 17px;
+  max-width: 17px;
   height: 17px;
+  min-height: 17px;
+  max-height: 17px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--conv-state-color);
@@ -2962,18 +2951,39 @@ html[data-theme="light"] .bot-conv-row[data-status-state="offline"] {
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
+  overflow: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .38);
 }
 
+/* 字形居中（作者 2026-12-12 二次打回）：`place-items:center` 只能把**行盒**居中，
+   而文字墨迹相对行盒中心天然偏低 —— 本字体 fw800/10px 的 fontBoundingBox 为
+   ascent 11 / descent 3，而 `!` `✕` 数字的实墨 ascent 7~8 / descent 0~1，二者半差
+   恰为 +0.5px（实测前：`!`/数字墨迹 6..12、`✕` 6..11，圆 0..16 ⇒ 下方留白比上方少 2px）。
+   补偿用 margin 而非 transform：网格居中后盒子顶落到整数 3px（墨迹 5..12、上下留白
+   各 5px），比 `translateY(-.5px)` 的半像素平移更不糊。 */
 .bot-status-glyph {
+  max-width: 15px;
+  margin-bottom: 1px;
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
 }
 
-/* 字形色：错误档白字、离线档近黑字（深色档口径）；浅色档统一白字 + 浅投影。 */
+/* 双字符数字（`9+`）：缩字号 + 收字距，盒子仍是 17×17、外径不变。8px 档的
+   ascent/descent 与实墨比接近（半差 ≈ 0）⇒ 不需要上面那 1px 补偿，否则反而高出 0.5px
+   （实测：带补偿 dy=-0.50、去补偿 dy=0.00）。 */
+.bot-status-glyph.is-narrow {
+  margin-bottom: 0;
+  font-size: 8px;
+  letter-spacing: -0.4px;
+}
+
+/* 字形色：错误档白字、离线档近黑字（深色档口径）；浅色档统一白字 + 浅投影。
+   离线档的 `–`（en dash）墨迹本身贴在中腰（实墨只占 1px 高、居中偏低 1px），
+   单独再加 2px 底部留白把它抬到与外圆同心（实测前 dy=+1.00、补偿后 dy=0.00）。 */
 .bot-conv-row[data-status-state="frozen-error"] .bot-conv-status { --conv-state-glyph: #fff; }
 .bot-conv-row[data-status-state="offline"] .bot-conv-status { --conv-state-glyph: #12161c; }
+.bot-conv-row[data-status-state="offline"] .bot-status-glyph { margin-bottom: 3px; }
 
 html[data-theme="light"] .bot-conv-row .bot-conv-status {
   --conv-state-glyph: #fff;
@@ -2985,14 +2995,18 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   display: none;
 }
 
-/* 工作中：自转缺口环（无边框、无字形）；整理中：静态半环。环色吃同一个变量。 */
+/* 工作中：自转缺口环；整理中：静态半环。这是**字形**（9px 小环），不是角标的框。
+   几何按整数落位：border-box 11×11（内容 8 + 1.5 描边），(17-11)/2 = 3px ⇒ 外缘
+   3..14、圆心 8.5 与外圆几何中心重合；用 border-box 是因为 content-box 的 9+3=12
+   会把圆心顶到半像素（2.5 起），静态截图即糊边。 */
 .bot-conv-row[data-status-state="working"] .bot-conv-status::before,
 .bot-conv-row[data-status-state="compacting"] .bot-conv-status::before {
   content: "";
-  width: 9px;
-  height: 9px;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--conv-state-glyph, #0b1018) 25%, transparent);
+  border: 1.5px solid transparent;
 }
 
 .bot-conv-row[data-status-state="working"] .bot-conv-status::before {
@@ -3005,18 +3019,13 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   border-bottom-color: var(--conv-state-glyph, #0b1018);
 }
 
-/* 呼吸环：仅等待确认 / 冻结中 / 错误三态——2px 实线、无光晕、无缩放，
-   透明度在 .9 ↔ .45 之间 3.4s 呼吸；其余状态无环（靠字形与状态词区分）。 */
-.bot-conv-row[data-status-state="waiting"] .bot-conv-status::after,
-.bot-conv-row[data-status-state="frozen"] .bot-conv-status::after,
-.bot-conv-row[data-status-state="frozen-error"] .bot-conv-status::after {
-  content: "";
-  position: absolute;
-  inset: -2px;
-  z-index: 1;
-  border-radius: 50%;
-  border: 2px solid var(--conv-state-color);
-  opacity: .9;
+/* 呼吸（作者 2026-12-12 二次打回「我要无边框设计」）：环不再画成边框 —— 不论画在
+   角标外侧（上批，视觉外径 21px）还是内侧（`inset:0` 的 2px 内环），静止截图里都会
+   读成「框」。改为**角标本身保持干净实心圆不动**，只让字形内容呼吸（不透明度
+   1 ↔ .55 / 3.4s）：圆无边框、无描边、几何恒定 17px，静态与常态都是纯色圆角标。 */
+.bot-conv-row[data-status-state="waiting"] .bot-status-glyph,
+.bot-conv-row[data-status-state="frozen"] .bot-status-glyph,
+.bot-conv-row[data-status-state="frozen-error"] .bot-status-glyph {
   animation: botStatusBreathe 3.4s ease-in-out infinite;
 }
 
@@ -3035,16 +3044,32 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   pointer-events: none;
 }
 
-/* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 「 · 」分隔）：空闲不显示。 */
+/* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 其后「 · 」分隔）：空闲不显示。
+   方案 C「极淡微圆角标签」（作者 2026-12-12 14:00 拍板，取自 status-pill-preview.html
+   的 C 版实测参数）：10.5px / 400（不加粗）/ line-height 1.35 / 内边 0 6px / 微圆角
+   5px（与 design-language `--dl-r-badge:4px` 同族）/ 无描边 / 6% 同色淡底。
+   高度 14.2px < 摘要行 12px×1.4 = 16.8px ⇒ 行高不被撑起（桌面 56px / 手机 44px 与
+   胶囊无关，8 行逐行等高于 spec §2a' 断言）；底色与字色同源 `--conv-state-color`，
+   深浅两套色板不变。 */
 .bot-conv-state-word {
   flex: 0 0 auto;
-  font-weight: 600;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--conv-state-pill-radius, 5px);
+  background: color-mix(in srgb, var(--conv-state-color) 6%, transparent);
   color: var(--conv-state-color);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
+/* 分隔点与摘要正文同档（12px/1.4）：胶囊改成 10.5px 后，原来的 16px「·」会成为
+   摘要行里最高的一件（21px 行盒）且比状态词还大，视觉上反客为主。 */
 .bot-conv-state-sep {
   flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--color-text-muted, #888);
 }
 
@@ -3053,14 +3078,14 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
 }
 
 @keyframes botStatusBreathe {
-  0%, 100% { opacity: .9; }
-  50% { opacity: .45; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   /* 与上面带 `[data-status-state="…"]` 的态规则同特异性（后者更晚 ⇒ 静止胜出） */
   .bot-conv-row[data-status-state] .bot-conv-status::before,
-  .bot-conv-row[data-status-state] .bot-conv-status::after {
+  .bot-conv-row[data-status-state] .bot-status-glyph {
     animation: none;
   }
 }

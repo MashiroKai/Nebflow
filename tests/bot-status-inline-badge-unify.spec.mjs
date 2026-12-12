@@ -336,14 +336,24 @@ async function measureRows(page, sids) {
         state: badge?.dataset.statusState ?? null,
         bubble: badge?.dataset.bubbleState ?? null,
         title: badge?.title ?? '',
+        // 无边框（作者 2026-12-12 二次打回）：`::after` 不得再画任何环/描边
         ringBorder: after?.borderTopWidth ?? null,
         ringAnim: after?.animationName ?? null,
+        glyphAnim: badge?.querySelector('.bot-status-glyph') ? getComputedStyle(badge.querySelector('.bot-status-glyph')).animationName : null,
         spinW: before?.width ?? null,
         spinAnim: before?.animationName ?? null,
         bgRgba: cs ? toRgba(cs.backgroundColor) : null,
         word: row.querySelector('.bot-conv-state-word')?.textContent ?? null,
         wordFw: row.querySelector('.bot-conv-state-word')
           ? getComputedStyle(row.querySelector('.bot-conv-state-word')).fontWeight : null,
+        wordFs: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).fontSize : null,
+        wordRadius: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).borderRadius : null,
+        wordPad: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).padding : null,
+        wordBorder: row.querySelector('.bot-conv-state-word')
+          ? getComputedStyle(row.querySelector('.bot-conv-state-word')).borderTopWidth : null,
         wordFirst: row.querySelector('.bot-conv-sub-row')?.firstElementChild === row.querySelector('.bot-conv-state-word'),
         topOverflow: (() => {
           const top = row.querySelector('.bot-conv-top');
@@ -381,10 +391,14 @@ function assertPlanDRow(rc, label) {
   expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeGreaterThanOrEqual(1);
   expect(rc.anchorBottom, `${label}: anchored to the avatar bottom edge`).toBeLessThanOrEqual(3.5);
   expect(rc.topOverflow, `${label}: top row has no overflow`).toBeLessThanOrEqual(1);
-  // 状态词（摘要行首块，600 字重）
+  // 状态词胶囊（方案 C「极淡微圆角标签」，作者 2026-12-12 拍板：小字不加粗）
   expect(rc.word, `${label}: state word present`).toBeTruthy();
   expect(rc.wordFirst, `${label}: state word leads the summary row`).toBe(true);
-  expect(rc.wordFw, `${label}: state word weight`).toBe('600');
+  expect(rc.wordFw, `${label}: state word weight is 400 (not bold)`).toBe('400');
+  expect(rc.wordFs, `${label}: state word font-size`).toBe('10.5px');
+  expect(rc.wordRadius, `${label}: state word micro radius`).toBe('5px');
+  expect(rc.wordPad, `${label}: state word padding`).toBe('0px 6px');
+  expect(rc.wordBorder, `${label}: state word has no border`).toBe('0px');
 }
 
 for (const theme of ['light', 'dark']) {
@@ -407,7 +421,9 @@ for (const theme of ['light', 'dark']) {
       expect(bySid[sid].state, `${sid}: working`).toBe('working');
       expect(bySid[sid].bubble, `${sid}: bubble class kept`).toBe('s-nebula');
       expect(bySid[sid].glyph, `${sid}: working draws a ring, no glyph`).toBeNull();
-      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      // 缺口环是字形不是角标的框：border-box 11×11（(17-11)/2=3 ⇒ 整数落位、圆心与外圆同心）
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('11px');
+      expect(bySid[sid].ringBorder, `${sid}: badge has no frame`).toBe('0px');
       expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
       expect(bySid[sid].word, `${sid}: state word`).toBe('工作中');
     }
@@ -459,7 +475,9 @@ for (const theme of ['light', 'dark']) {
     for (const sid of sids) assertPlanDRow(bySid[sid], `mobile ${theme} ${sid}`);
     for (const sid of ['bot-sess-spider', 'bot-sess-pscube', 'bot-sess-long']) {
       expect(bySid[sid].state, `${sid}: working`).toBe('working');
-      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('9px');
+      // 缺口环是字形不是角标的框：border-box 11×11（(17-11)/2=3 ⇒ 整数落位、圆心与外圆同心）
+      expect(bySid[sid].spinW, `${sid}: spinning gap ring`).toBe('11px');
+      expect(bySid[sid].ringBorder, `${sid}: badge has no frame`).toBe('0px');
       expect(bySid[sid].sr, `${sid}: sr-only label`).toBe('工作中');
     }
     expect(data.friendAvatar, 'friend row avatar is 40px').toBe('40x40');
