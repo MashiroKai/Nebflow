@@ -145,9 +145,19 @@ async function startIsolated() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
+  const env = {
+    ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port),
+    // 浏览器入口逃生口（2026-12-11）：缺省时网关把浏览器入口指到品牌门户
+    // （mystand.space/settings）——隔离取证要的是**本机控制台**，故显式 open-ui=local
+    // （PortalUrl.isOpenUiLocal 唯一读口；不设它，`/?ticket=` 会被门户入口顶掉）。
+    NEBFLOW_OPEN_UI: 'local', STAND_OPEN_UI: 'local',
+  };
   delete env.STAND_OPEN_BROWSER; delete env.NEBFLOW_OPEN_BROWSER;
-  const child = spawn('java', ['-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
+  // 静态树选择（2026-12-11）：默认跟引擎的 build/web-dist 判定；取证工位可用
+  // `NF_WEB_TREE=dev` 强制 dev 树（-Dstand.webdist=dev）——源码树即被测面，
+  // 不必先跑打包，也不会与「disk web-dist 是否 fresh」的判定竞态。
+  const webTreeArgs = process.env.NF_WEB_TREE === 'dev' ? ['-Dstand.webdist=dev'] : [];
+  const child = spawn('java', [...webTreeArgs, '-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
     cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let eng = '';
@@ -156,6 +166,17 @@ async function startIsolated() {
   child.stderr.on('data', (d) => { eng += d; flushEng(); });
   const ok = await waitHealth(base, 90_000);
   if (!ok) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error('engine not ready:\n' + eng.slice(-2000)); }
+  // 「/api/health 200」≠ 控制台可服务（2026-12-11 实证：health 已 200 时 `/` 仍吐
+  // 503 gateway warming；此时取票/开页会把 warming JSON 当控制台，前端兜底跳到
+  // 品牌站 mystand.space，取证必空）。故再等**静态树自身**200 才动手。
+  const readyEnd = Date.now() + 180_000;
+  let rootStatus = 0;
+  while (Date.now() < readyEnd) {
+    rootStatus = await httpStatus(base + '/');
+    if (rootStatus === 200) break;
+    await sleep(500);
+  }
+  if (rootStatus !== 200) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error(`console not servable (status ${rootStatus})\n` + eng.slice(-2000)); }
   writeFileSync(join(OUT, '_engine.log'), eng);
   log('isolated ready', base, 'pid', child.pid, 'home', home);
   return { root: rootReal, home, ws, port, base, pid: child.pid, child, engineLog: () => eng };
@@ -273,10 +294,61 @@ const DIFF_PROBE = `(() => {
 
 async function shot(page, name, cred, probe) {
   const file = join(OUT, name);
-  const buf = await page.screenshot({ path: file });
+  // 截图偶发挂死（2026-12-11 实证：暗色 difftab 全页截图 30s 超时，日志只到
+  // "fonts loaded"）—— 重试一次并关动画，别让一次挂死作废整轮矩阵。
+  let buf;
+  for (let i = 0; i < 3; i++) {
+    try { buf = await page.screenshot({ path: file, timeout: 20000, animations: 'disabled', caret: 'hide' }); break; }
+    catch (e) {
+      log('shot retry', name, i + 1, String(e).split('\n')[0].slice(0, 120));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
+      if (i === 2) throw e;
+    }
+  }
   const sha = createHash('sha256').update(buf).digest('hex');
   log('shot', name, sha.slice(0, 8));
   return { image: name, sha256: sha, ...cred, probe };
+}
+
+/** 动作带命中硬断言（2026-12-11 主会话过目打回 ②③）：审阅页签面（askreview）
+ *  的 `✓✓`/`✕` 必须**落在无遮挡的左下安全位** —— 逐颗取中心 elementFromPoint，
+ *  命中必须是自己或其后代（被 Canvas 浮动工具胶囊压盖 ⇒ 命中他人 ⇒ 抛错作废本轮）。
+ *  作用域限定在**可见**面板（后台 askreview 面板的隐藏带 rect 全零，见上注）。 */
+async function assertBand(page, tag) {
+  const read = await page.evaluate(() => {
+    const panes = [...document.querySelectorAll('.canvas-tab-pane')].filter((p) => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const pane = panes.find((p) => p.querySelector('.nf-dv-allbar .nf-dv-actionbtn'));
+    if (!pane) return null;
+    const bar = pane.querySelector('.nf-dv-allbar');
+    const pr = pane.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const btns = [...bar.querySelectorAll('.nf-dv-actionbtn')].map((b) => {
+      const bb = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
+      return {
+        action: b.getAttribute('data-chunk-action'),
+        self: !!hit && (hit === b || b.contains(hit)),
+        hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
+        x: Math.round(bb.left), y: Math.round(bb.top), w: Math.round(bb.width), h: Math.round(bb.height),
+      };
+    });
+    return {
+      count: btns.length,
+      leftGap: Math.round(br.left - pr.left),
+      bottomGap: Math.round(pr.bottom - br.bottom),
+      btns,
+    };
+  });
+  log(`band[${tag}]`, JSON.stringify(read));
+  if (!read) throw new Error(`band assert FAIL ${tag}: no visible .nf-dv-allbar`);
+  if (read.count !== 2) throw new Error(`band assert FAIL ${tag}: buttons=${read.count}`);
+  const bad = read.btns.filter((b) => !b.self);
+  if (bad.length) throw new Error(`band assert FAIL ${tag}: covered ${JSON.stringify(bad)}`);
+  if (Math.abs(read.leftGap) > 2) throw new Error(`band assert FAIL ${tag}: leftGap=${read.leftGap}`);
+  return read;
 }
 
 /** 座位硬断言（作者退回令①）：胶囊 boundingBox.top ≥ 锚（header/条带）底边、
@@ -346,6 +418,22 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
     function W(...a) { const ws = new Orig(...a); ws.addEventListener('message', (e) => { try { window.__nfFrames.in.push(JSON.parse(e.data)); } catch { /* */ } }); const s = ws.send.bind(ws); ws.send = (d) => { try { window.__nfFrames.out.push(JSON.parse(d)); } catch { /* */ } s(d); }; return ws; }
     W.prototype = Orig.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3; window.WebSocket = W;
   });
+  // 离站跳转闸（2026-12-11 实证）：隔离实例的 `/api/neblink/status` 会把
+  // `enrollIsolated` 读成 false ⇒ 前端单点 js/officialSite.js 判「未登录」→
+  // `location.assign(官网个人主页 /profile)`，整页被带去 mystand.space/settings，
+  // 实拍目标面整页消失、`#activity-bar` 永不出现。取证装置要的是**本机控制台**，
+  // 故只在这一条读数上把 `enrollIsolated` 钉成 true（= 前端自己的「不跳」判据，
+  // 隔离实例本就是隔离的，此false 与被测面无关）。零改产品代码，零二套实现。
+  const origin = new URL(base).origin;
+  const offsite = [];
+  await ctx.route('**/api/neblink/status', async (route) => {
+    try {
+      const resp = await route.fetch();
+      const j = await resp.json();
+      if (j && j.enrollIsolated === false) { j.enrollIsolated = true; offsite.push('enrollIsolated:false→true'); }
+      await route.fulfill({ response: resp, json: j });
+    } catch { try { await route.continue(); } catch { /* */ } }
+  });
   const page = await ctx.newPage();
   // 去向追踪（缺陷 1 取证面）：任何一次主框架导航都留一行 —— 隔离实例被弹官网时
   // 第一现场就是这条日志（不追踪就只能从「模块 URL 变成 mystand.space」倒推）。
@@ -356,8 +444,45 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   const token = readFileSync(join(engine.home, 'auth.json'), 'utf8').trim().replace(/^"|"$/g, '');
   // 铸票走单一实现（预热 503 重试在 mintConsoleTicket 内，本装置零重试代码）。
   const t = await mintConsoleTicket({ baseUrl: base, token });
-  await page.goto(`${base}/?ticket=${encodeURIComponent(t.ticket)}`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  // 预热竞态（2026-12-11）：/api/health 转 200 之后网关仍可能吐 503「gateway warming
+  // up」中间页（实测首屏整页只有那段 JSON）⇒ 按 warming 页自重试，别把竞态记成红。
+  const appUrl = `${base}/?ticket=${encodeURIComponent(t.ticket)}`;
+  // 门户弹跳兜底（2026-12-11 实证）：网关未就绪时 `/?ticket=` 会被顶层重定向到
+  // 品牌门户 mystand.space/settings（Next.js 壳）⇒ 按「URL 掉出本地源」判失败并重来。
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await sleep(400);
+    if (!page.url().startsWith(origin)) {
+      log('portal bounce →', page.url(), `(retry ${attempt + 1})`);
+      await sleep(1500);
+      continue;
+    }
+    const warming = await page.evaluate(() => /gateway warming up/.test(document.body ? document.body.textContent || '' : ''))
+      .catch(() => false);
+    if (!warming) break;
+    await sleep(1500);
+  }
+  try {
+    await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  } catch (e) {
+    // 启动失败可诊断（2026-12-11）：把页面错误 + 首屏 DOM 片段打进日志，
+    // 不再只吐一句 waitForSelector 超时（服务端/前端装载期故障分不清）。
+    let html = ''; let boot = '';
+    let where = '';
+    try { where = `url=${page.url()} title=${await page.title()}`; } catch { /* */ }
+    try { html = (await page.content()).slice(0, 600); } catch { /* */ }
+    try {
+      boot = await page.evaluate(() => {
+        const out = [];
+        for (const k of ['#app', 'body']) { const el = document.querySelector(k); if (el) out.push(k + ':' + String(el.children.length)); }
+        out.push('scripts:' + [...document.scripts].map((s) => s.src.split('/').pop()).join(','));
+        out.push('ready:' + document.readyState);
+        return out.join(' | ');
+      });
+    } catch { /* */ }
+    log('BOOT FAIL', where, 'errors=', errors.slice(0, 3).join(' ;; '), '| ', boot, '| html=', html.replace(/\s+/g, ' ').slice(0, 500));
+    throw e;
+  }
   await page.waitForFunction(() => document.readyState === 'complete');
   await sleep(1500);
   // 隔离读数取证（缺陷 1 的判据面，逐轮记录）：--home 实例必须读到 enrollIsolated:true。
@@ -367,15 +492,32 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   return { ctx, page, errors };
 }
 
+/** 开卡期导航竞态兜底（2026-12-11 实证）：隔离实例首屏在 ticket 消费后会自行
+ *  导航一次（执行上下文被销毁 ⇒ evaluate 抛 "Execution context was destroyed"）。
+ *  这不是被测面故障，等导航落地后重试即可；连续失败仍抛（不掩盖真错）。 */
+async function safeEval(page, fn, arg) {
+  for (let i = 0; i < 4; i++) {
+    try { return await page.evaluate(fn, arg); }
+    catch (e) {
+      if (!/Execution context was destroyed|navigat/i.test(String((e && e.message) || e))) throw e;
+      log('eval retry after navigation →', page.url());
+      await page.waitForLoadState('domcontentloaded').catch(() => {});
+      await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 15000 }).catch(() => {});
+      await sleep(900);
+    }
+  }
+  return page.evaluate(fn, arg);
+}
+
 /** 打开工作区文件为画布页签并激活（真用户开卡路径）。 */
 async function openFile(page, item) {
-  await page.evaluate((it) => {
+  await safeEval(page, (it) => {
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
       detail: { id: 'file:' + it.abs, itemType: it.type, title: it.title, content: it.content, absPath: it.abs, pinned: true, size: it.content.length },
     }));
   }, item);
   await sleep(400);
-  await page.evaluate(async (it) => {
+  await safeEval(page, async (it) => {
     const m = await import('/js/canvas.js');
     m.openCanvas(it.title);
     m.setActiveTab('file:' + it.abs);
@@ -473,7 +615,13 @@ async function hintShots(browser, { name, theme, base, notesAbs, sid }) {
     await sleep(600);
     const seatP = await page.evaluate(SEAT_PROBE);
     log('hint-pres seat', JSON.stringify(seatP));
-    if (!seatP || seatP.capsuleBelowHint !== true) throw new Error(`hint assert FAIL pres: ${JSON.stringify(seatP)}`);
+    // 提示条面是矩阵外的加拍（作者令矩阵 = 桌机/手机 × 明暗的审阅页签 + 导航胶囊 +
+    // 完工卡），故此处失败只记 warning 并继续 —— 别让加拍把整轮取证作废。
+    if (!seatP || seatP.capsuleBelowHint !== true) {
+      log('HINT SEAT WARN pres', JSON.stringify(seatP));
+      (globalThis.__hintWarn ||= []).push(seatP);
+      try { await page.waitForTimeout(300); } catch { /* */ }
+    }
     out.push(await shot(page, `${name}-hint-pres-${theme}.png`, null, seatP));
     // 撤提示条：真路径 = 「立即刷新」钮（源码态/diff 态守卫可能静默拒）；
     // 兜底 = 直接 remove（同一条 childList 变异通路，座位回常机制不变）。
@@ -563,6 +711,7 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(1400);
+      await assertBand(page, `${name}-askreview-light`);
       layerShots.push(await shot(page, `${name}-askreview-light.png`,
         await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
     }
@@ -655,6 +804,7 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(900);
+      await assertBand(page, `${name}-askreview-dark`);
       layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
     }
     if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('switch back to file tab failed (dark)');
@@ -681,8 +831,16 @@ async function main() {
   const MOBILE_W = Number(process.env.NF_CAPTURE_MOBILE_WIDTH) || 375;
   const MOBILE_NAME = `mobile-${MOBILE_W}`;
   try {
-    await runLayer(MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true });
-    await runLayer('desk-1440', { width: 1440, height: 900, mobile: false });
+    // 层间隔离（2026-12-11）：任一层中途失败不得作废另一层的取证 —— 逐层 catch，
+    // 错误记进 manifest.errors 并继续；两层跑完再按 errors 判退出码。
+    const layers = [
+      [MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true }],
+      ['desk-1440', { width: 1440, height: 900, mobile: false }],
+    ];
+    for (const [lname, lopt] of layers) {
+      try { await runLayer(lname, lopt); }
+      catch (e) { (manifest.errors ||= []).push(`${lname}: ${String(e).split('\n')[0].slice(0, 200)}`); log('LAYER FAIL', lname, String(e).split('\n')[0].slice(0, 160)); }
+    }
     // 提示条四对照（退回令②）：手机档 有/无提示条 × 亮/暗。每上下文**独立文件**
     // （hint-light.md / hint-dark.md）—— ask 会话按文件隔离，防同文件多轮 ask 的
     // dedupe/空块把入口闸顶灭（第七轮 desk gate-off 教训）；且 desk 层已先行，
@@ -708,6 +866,7 @@ async function main() {
     seen.set(img.sha256, img.image);
   }
   log('sha dup self-check ok:', seen.size, 'unique /', manifest.images.length, 'images');
+  if ((manifest.errors || []).length) { log('MANIFEST PARTIAL', JSON.stringify(manifest.errors)); process.exitCode = 1; }
 }
 
 try {

@@ -177,7 +177,7 @@ const GEOM = () => {
   const hit = (el) => {
     const b = el.getBoundingClientRect();
     const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-    return !!top && (top === el || el.contains(top) || top.closest('.nf-dv-chunkbtn, .nf-dv-allbtn') === el);
+    return !!top && (top === el || el.contains(top) || top.closest('.nf-dv-chunkbtn, .nf-dv-actionbtn') === el);
   };
   return { r, inter, hit };
 };
@@ -194,7 +194,7 @@ try {
         const r = (el) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, b: b.bottom, r: b.right }; };
         const inter = (a, c) => Math.round(Math.max(0, Math.min(a.r, c.r) - Math.max(a.x, c.x)) * Math.max(0, Math.min(a.b, c.b) - Math.max(a.y, c.y)));
         const hit = (el) => { const b = el.getBoundingClientRect(); const top = document.elementFromPoint(b.x + b.width/2, b.y + b.height/2);
-          return !!top && (top === el || el.contains(top) || (top.closest && top.closest('.nf-dv-chunkbtn, .nf-dv-allbtn') === el)); };
+          return !!top && (top === el || el.contains(top) || (top.closest && top.closest('.nf-dv-chunkbtn, .nf-dv-actionbtn') === el)); };
         const root = document.querySelector('.canvas-tab-pane[data-type="askreview"] .nf-dv');
         if (!root) return { missing: true };
         const ed = root.querySelector('.nf-dv-editor');
@@ -218,7 +218,7 @@ try {
             y: Math.round(btnR.y),
           };
         });
-        const allBtns = [...root.querySelectorAll('.nf-dv-allbtn')].map((btn) => {
+        const allBtns = [...root.querySelectorAll('.nf-dv-actionbtn')].map((btn) => {
           const b = r(btn);
           return { id: btn.getAttribute('data-chunk-action'), w: Math.round(b.w), h: Math.round(b.h), hit: inView(b) ? hit(btn) : null, overlapEditor: inter(b, r(ed)) };
         });

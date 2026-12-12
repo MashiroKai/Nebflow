@@ -48,14 +48,18 @@
 import { loadCodeMirror } from './cmLoader.js';
 import { diffTheme } from './theme.js';
 import { parseUnifiedDiffFiles, unifiedDiffToDocs } from './unifiedDiff.js';
-import { mountShell, renderDiffCounts } from './shell.js';
+import { mountShell, renderDiffCounts, allActionButtons, DIFF_VIEW_CHROME } from './shell.js';
 import { setHtmlTree } from '../dom.js';
 
 export { unifiedDiffToDocs, parseUnifiedDiffFiles } from './unifiedDiff.js';
-export { DIFF_VIEW_CHROME, chromeButton } from './shell.js';
+export { DIFF_VIEW_CHROME, chromeButton, allActionButtons } from './shell.js';
 
 /** pane → mount generation; a newer mount invalidates an in-flight async load. */
 const mountGen = new WeakMap();
+
+/** 手机层判定（与 askEditReview.js / 全仓同名口径：body.mobile-layer = 手机布局）。
+ *  只用于取 DIFF_VIEW_CHROME 的座位族（图标/座位语义单源）。 */
+const isMobileLayer = () => document.body.classList.contains('mobile-layer');
 
 /** 顶部标题数据（canvas 头部 chrome 的**文本面**；本批 2026-11-19）——
  *  只有调用面显式给 `title` 才构建标题段：delegate 阅读面自带 `.fcv-headpill`
@@ -191,7 +195,13 @@ export async function mountDiff(host, opts = {}) {
   // ── 顶部标题（canvas 特质批 2026-11-19）：与 canvas 卡头胶囊同一 chrome
   //    （居中玻璃胶囊 / 同一 --ds-* 间距与 --glass-* 配色 token）。
   //    tab 外壳形态不建胶囊（信息归外壳吸顶条，见上方 tabChrome 注）。
+  //    两态合一令（2026-12-11 作者令 b）：非 tab 形态的**计数与待审读数**不再留在
+  //    标题胶囊里，改由共享导航胶囊的 'pending' 态承载（有账必有导航）——标题胶囊
+  //    只留文件名，同带不再出现两颗说同一件事的胶囊。
   const titleInfo = normalizeTitle(opts.title);
+  const capsuleState = tabChrome ? 'nav'
+    : (titleInfo && (titleInfo.counts || titleInfo.status) ? 'pending' : 'nav');
+  const pillKeepsCounts = capsuleState !== 'pending';
   if (titleInfo && !tabChrome) {
     const head = document.createElement('div');
     head.className = 'nf-dv-head';
@@ -202,13 +212,13 @@ export async function mountDiff(host, opts = {}) {
     fileEl.textContent = titleInfo.file;
     if (titleInfo.path) fileEl.title = titleInfo.path;
     pill.append(fileEl);
-    if (titleInfo.counts) {
+    if (pillKeepsCounts && titleInfo.counts) {
       const countsEl = document.createElement('span');
       countsEl.className = 'nf-dv-title-counts';
       renderDiffCounts(countsEl, titleInfo.counts);
       pill.append(countsEl);
     }
-    if (titleInfo.status) {
+    if (pillKeepsCounts && titleInfo.status) {
       const statusEl = document.createElement('span');
       statusEl.className = 'nf-dv-title-status';
       statusEl.textContent = titleInfo.status;
@@ -223,24 +233,16 @@ export async function mountDiff(host, opts = {}) {
   // 见下方 syncFoldAllBtn）——缺省 DOM 零工具行。
   //
   // 动作钮工厂（review 专用；read 模式根本不建 —— DOM 里零残留）。
-  // G10（keyboard-focus-audit 批 2026-11-21 作者令「补可见键位提示」）：快捷键的
-  // **所有权**在 askEditReview.js（⌘↩ 接受 / ⌘⌫ 拒绝，作用域 = 审阅页签激活），
-  // 本处只负责两件事：aria-keyshortcuts（读屏可发现）+ 右侧可见键位提示
-  // （.nf-dv-keyhint）。两处都给双写（Meta 与 Control），与实际 handler 的
-  // `metaKey || ctrlKey` 口径一致。
-  const isMacPlatform = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  const mkAction = (kind, label, aria) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'nf-dv-allbtn nf-dv-actionbtn nf-dv-' + kind;
-    b.setAttribute('data-chunk-action', kind === 'accept-all' ? 'accept' : 'reject');
-    b.setAttribute('data-scope', 'all');
-    b.setAttribute('aria-label', aria);
-    b.setAttribute('aria-keyshortcuts', kind === 'accept-all'
-      ? 'Meta+Enter Control+Enter' : 'Meta+Backspace Control+Backspace');
-    b.textContent = label;
-    return b;
-  };
+  // 统一批（2026-12-11 作者令 a）：**文字条整体退役** —— 底栏的「全部接受 /
+  // 全部拒绝」文字钮 + 右侧键位提示条不再各有实现，改由 shell.js 的
+  // allActionButtons 单源产出与 Diff 视角页签级圆钮**同形同字**的 `✓✓` / `✕`
+  // 图标圆钮（同材质、同几何、同六态）；键位说明挂 tooltip / 长按提示，
+  // aria-keyshortcuts 留给读屏（快捷键所有权仍在 askEditReview.js）。
+  const band = document.createElement('div');
+  band.className = 'nf-dv-allbar';
+  band.setAttribute('role', 'group');
+  band.setAttribute('aria-label', tt('审阅动作', 'Review actions'));
+  let bandEl = /** @type {HTMLDivElement|null} */ (null);
 
   const editorHost = document.createElement('div');
   editorHost.className = 'nf-dv-editor';
@@ -255,36 +257,17 @@ export async function mountDiff(host, opts = {}) {
   }
   root.append(editorHost);
 
-  // ── 审阅动作区（作者令 2026-11-19：「一次全部接受或者拒绝」= canvas 右下角控件）──
-  //    复用 canvas 底部控件组惯例：玻璃胶囊组容器 + 成员钮（材质单源 = css/glass.css
-  //    的「按钮组：一份实现、两个消费族」共享声明；几何/落位留本组件样式表）。
+  // ── 审阅动作区（作者令 2026-11-19：「一次全部接受或者拒绝」）──────────────
+  //    统一批（2026-12-11 作者令 a）：容器仍是流内右对齐控制带（占自己的布局行，
+  //    与任何 canvas 悬浮控件零交叠），带内成员 = 与 Diff 视角**同一份**
+  //    `✓✓`/`✕` 图标圆钮（allActionButtons 单源）——文字条与键位提示串退役。
   //    read 模式根本不建这些节点 ⇒ DOM 零残留（模式闸门）。
-  //    与既有 canvas 右下角控件（.ask-fab / .note-fab）的共存规则：本带是组件内
-  //    **流内控制带**（零 position），占自己的布局行 ⇒ 与任何 canvas 悬浮控件零
-  //    交叠（谁也不用让位）；且两个 diff 面都是无 absPath 的面板页签，
-  //    ask/note 入口钮本就吃 .gate-off 可见性闸 ⇒ 同屏不会出现两颗「右下角钮」。
   //    tab 外壳形态不建（动作区 = 页签级 chrome 圆钮；DOM 零残留）。
   if (mode === 'review' && !tabChrome) {
-    const actions = document.createElement('div');
-    actions.className = 'nf-dv-allbar';
-    const group = document.createElement('div');
-    group.className = 'nf-dv-allgroup';
-    group.append(
-      mkAction('accept-all', tt('全部接受', 'Accept all'), tt('全部接受（保留全部改动）', 'Accept all (keep every change)')),
-      mkAction('reject-all', tt('全部拒绝', 'Reject all'), tt('全部拒绝（回退全部改动）', 'Reject all (revert every change)')),
-    );
-    actions.append(group);
-    // G10 可见键位提示：只作**说明**，不绑定动作（动作归 askEditReview.js）。
-    // 文案随平台取键位符号；aria-hidden 让读屏只读按钮自己的 aria-keyshortcuts，
-    // 同一条信息不被念两遍。
-    const hint = document.createElement('span');
-    hint.className = 'nf-dv-keyhint';
-    hint.setAttribute('aria-hidden', 'true');
-    hint.textContent = isMacPlatform
-      ? tt('⌘↩ 全部接受 · ⌘⌫ 全部拒绝', '⌘↩ accept all · ⌘⌫ reject all')
-      : tt('Ctrl+Enter 全部接受 · Ctrl+Backspace 全部拒绝', 'Ctrl+Enter accept all · Ctrl+Backspace reject all');
-    actions.append(hint);
-    root.append(actions);
+    const [acceptAllBtn, rejectAllBtn] = allActionButtons({ tt, conf: DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'] });
+    band.append(acceptAllBtn, rejectAllBtn);
+    root.append(band);
+    bandEl = band;
   }
   host.append(root);
 
@@ -459,6 +442,13 @@ export async function mountDiff(host, opts = {}) {
   let navIdx = 0;
   let navCount = chunkList().length;
   if (navIdx >= navCount) navIdx = navCount ? navCount - 1 : 0;
+  // 响应式门控（两态合一令 d）：账清（零未审变更块）⇒ 底栏动作带与导航胶囊一起
+  // 退场，不留一组点了无事发生的圆钮。逐块/全量动作落地后即时重判。
+  const syncReviewEntryGates = () => {
+    const left = chunkList().length;
+    if (bandEl) bandEl.hidden = left === 0;
+  };
+  syncReviewEntryGates();
   let navCb = null;
   let ringTimer = 0;
   let navHoldUntil = 0;         // 程序性滚动后短窗：scroll 同步挂起（计数不与自身打架）
@@ -606,10 +596,17 @@ export async function mountDiff(host, opts = {}) {
 
   // ── 外壳层挂载：吸顶信息条（tab 形态带文件信息；其余形态标题胶囊已有信息）
   //    + ‹ i/N › 导航 + n/N、Alt+↑↓ 快捷键 + 左右滑手势（shell.js 单源）。──
+  //    两态合一令（2026-12-11 作者令 b）：胶囊的**态**由此声明——
+  //    'pending'（审阅页签面：计数 + N 块待审 + 导航）/'nav'（Diff 视角面：计数 +
+  //    导航）。两态同一组件同一套样式；有账必有导航。
   const shellApi = mountShell(root, {
     adapter,
-    info: tabChrome ? titleInfo : null,
-    hasOwnTitle: !!(titleInfo && !tabChrome),   // 组件已自建标题胶囊（页/流形态）——壳层据此跳挂浮动胶囊
+    info: titleInfo,
+    hasOwnTitle: !!(titleInfo && !tabChrome),   // 组件已自建标题胶囊（页/流形态）——壳层据此把浮动胶囊挂到标题胶囊下方
+    capsule: {
+      state: capsuleState,
+      pending: capsuleState === 'pending' ? (titleInfo ? titleInfo.status : '') : '',
+    },
     tt,
   });
 

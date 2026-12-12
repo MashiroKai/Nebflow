@@ -190,8 +190,11 @@ const reviewOf = (page, sid) => page.evaluate((tabId) => {
     // `.nf-dv-title-counts` / `.nf-dv-title-status`（断言条数不减、语义不变，
     // 并补上旧名里承诺过但旧读数未覆盖的「N 块待审」状态段）。
     head: (pane.querySelector('.nf-dv-title-file') || {}).textContent || '',
-    counts: (pane.querySelector('.nf-dv-title-counts') || {}).textContent || '',
-    status: (pane.querySelector('.nf-dv-title-status') || {}).textContent || '',
+    // 统一批（2026-12-11 作者令 b）：计数与「N 块待审」不再留在标题胶囊里，改由
+    // **共享导航胶囊的 pending 态**承载（两态一组件 = 同一 .nf-dv-subbar-capsule）。
+    // 读数语义不变（同一条信息，只换了上屏组件），因此断言条数不减。
+    counts: (pane.querySelector('.nf-dv-subbar-counts') || {}).textContent || '',
+    status: (pane.querySelector('.nf-dv-subbar-pending') || {}).textContent || '',
     hasEditor: !!pane.querySelector('.cm-editor'),
     ctx: txt('.cm-line:not(.cm-changedLine)'),
     dels: txt('.cm-deletedLine'),
@@ -204,10 +207,13 @@ const reviewOf = (page, sid) => page.evaluate((tabId) => {
     // 模式）：全量钮由头部 `.nf-ar-accept-all` / `.nf-ar-reject-all`（已删净）迁到
     // 组件内 `.nf-dv-accept-all` / `.nf-dv-reject-all`。语义与断言强度不变，且补齐
     // 「在场」显式断言（旧写法用 `!disabled` 兼判存在，元素缺失时也恒真 = 隐性弱化）。
-    acceptAllPresent: !!pane.querySelector('.nf-dv-accept-all'),
-    rejectAllPresent: !!pane.querySelector('.nf-dv-reject-all'),
-    acceptAllDisabled: (pane.querySelector('.nf-dv-accept-all') || {}).disabled === true,
-    rejectAllDisabled: (pane.querySelector('.nf-dv-reject-all') || {}).disabled === true,
+    // 统一批（2026-12-11 作者令 a）：全量钮改由 shell.js allActionButtons 单源产出
+    // （`✓✓`/`✕` 图标圆钮，零文字），选中口径改走语义属性 data-chunk-action/
+    // data-scope（旧 .nf-dv-accept-all 类名随文字钮退役）。
+    acceptAllPresent: !!pane.querySelector('[data-chunk-action=accept][data-scope=all]'),
+    rejectAllPresent: !!pane.querySelector('[data-chunk-action=reject][data-scope=all]'),
+    acceptAllDisabled: (pane.querySelector('[data-chunk-action=accept][data-scope=all]') || {}).disabled === true,
+    rejectAllDisabled: (pane.querySelector('[data-chunk-action=reject][data-scope=all]') || {}).disabled === true,
     conflict: !!pane.querySelector('.nf-ar-conflict[role="alert"]'),
     folds: pane.querySelectorAll('.cm-collapsedLines').length,
     waiting: !!(dv && dv.getAttribute('data-waiting') === '1'),
@@ -357,7 +363,7 @@ try {
   await sleep(200);
   // R3a0 全量接受·**点击路**（组件内全量钮）：点击 → askEditAccept 无 hunkId 外发
   //      （同一动作面、同一语义，非第二套协议）→ resolved(done, 余块) → 审阅保持。
-  await page.click('.nf-dv-accept-all');
+  await page.click('[data-chunk-action=accept][data-scope=all]');
   await sleep(300);
   const clickAllAccept = inbound.filter((m) => m.type === 'askEditAccept').pop();
   ok('R3a0 点击「全部接受」（组件内全量钮）→ askEditAccept 无 hunkId 外发（既有全量语义）',
@@ -393,7 +399,7 @@ try {
   await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid}"]`, { timeout: 5000 });
   await sleep(200);
   const readsBeforeRejectAll = readsOf();
-  await page.click('.nf-dv-reject-all');
+  await page.click('[data-chunk-action=reject][data-scope=all]');
   await sleep(300);
   const rejectAll = inbound.filter((m) => m.type === 'askEditReject').pop();
   ok('R4a 全量拒绝 → askEditReject 无 hunkId 外发',
@@ -429,7 +435,7 @@ try {
   await shot(page, 'r5-hunk-rejected');
 
   // ── R6 冲突过期（显式提示，绝不静默覆盖）─────────────────────────────────
-  await page.click('.nf-dv-accept-all');
+  await page.click('[data-chunk-action=accept][data-scope=all]');
   await sleep(300);
   wsSend({
     type: 'askEditResolved', sessionId: sid, action: 'accept', outcome: 'error',

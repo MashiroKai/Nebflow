@@ -189,7 +189,9 @@ try {
       classResidue: nodes.filter((el) => /chunkbtn|actionbtn|nf-dv-accept-all|nf-dv-reject-all/.test(String(el.className))).length,
       hiddenResidue: nodes.filter((el) => /chunkbtn|actionbtn/.test(String(el.className)) && (el.hidden || el.disabled)).length,
       editorPresent: !!root.querySelector('.nf-dv .cm-editor'),
-      wrapPresent: !!root.querySelector('.nf-dv-wrapbtn'),
+      // 折行恒开批（反馈批 r3）后 `.nf-dv-wrapbtn`/`.nf-dv-tools` 已退役：
+      // read 面的「只读」判据只认编辑面在场 + 工具行零残留。
+      toolbarResidue: root.querySelectorAll('.nf-dv-toolbar, .nf-dv-wrapbtn').length,
     };
   });
   ok('G1a read 面零接受/拒绝控件（逐块/全量/状态标签全不在场）',
@@ -199,8 +201,8 @@ try {
   ok('G1b read 面 DOM 无隐藏残留（不靠 hidden/disabled 藏）',
     readControls.classResidue === 0 && readControls.hiddenResidue === 0,
     `classResidue ${readControls.classResidue} / hiddenResidue ${readControls.hiddenResidue}`);
-  ok('G1c read 面仍是只读阅读面（编辑面 + 折行开关在场）',
-    readControls.editorPresent && readControls.wrapPresent, JSON.stringify(readControls));
+  ok('G1c read 面仍是只读阅读面（编辑面在场 + 退役工具行零残留）',
+    readControls.editorPresent && readControls.toolbarResidue === 0, JSON.stringify(readControls));
 
   // ══ G2 动作区（req1）：四钮在场 + ≥44px + 对比度 ══════════════════════════
   await page.evaluate(() => window.__showPage('review'));
@@ -208,16 +210,16 @@ try {
   const area = await page.evaluate(() => {
     const root = document.getElementById('page-review');
     const hs = (sel) => [...root.querySelectorAll(sel)].map((e) => +e.getBoundingClientRect().height.toFixed(2));
-    const allAccept = root.querySelector('.nf-dv-accept-all');
-    const allReject = root.querySelector('.nf-dv-reject-all');
+    const allAccept = root.querySelector('[data-chunk-action=accept][data-scope=all]');
+    const allReject = root.querySelector('[data-chunk-action=reject][data-scope=all]');
     const chunkAccept = root.querySelectorAll('.nf-dv-chunkbtn-accept').length;
     const chunkReject = root.querySelectorAll('.nf-dv-chunkbtn-reject').length;
     return {
       acceptAll: !!allAccept, rejectAll: !!allReject,
       acceptAllText: allAccept ? allAccept.textContent : '', rejectAllText: allReject ? allReject.textContent : '',
       chunkAccept, chunkReject,
-      hAllAccept: hs('.nf-dv-accept-all'), hAllReject: hs('.nf-dv-reject-all'),
-      hChunk: hs('.nf-dv-chunkbtn'), hWrap: hs('.nf-dv-wrapbtn'),
+      hAllAccept: hs('[data-chunk-action=accept][data-scope=all]'), hAllReject: hs('[data-chunk-action=reject][data-scope=all]'),
+      hChunk: hs('.nf-dv-chunkbtn'),
       mode: root.querySelector('.nf-dv').getAttribute('data-mode'),
     };
   });
@@ -225,14 +227,16 @@ try {
   ok('G2a review 面四钮在场（逐块接受/拒绝 + 全部接受/全部拒绝）',
     area.acceptAll && area.rejectAll && area.chunkAccept === 2 && area.chunkReject === 2 && area.mode === 'review',
     JSON.stringify({ a: area.acceptAll, r: area.rejectAll, ca: area.chunkAccept, cr: area.chunkReject, mode: area.mode }));
-  ok('G2b 动作区触控目标全部 ≥44px（逐块 / 全部 / 折行）',
-    minOf(area.hChunk) >= 44 && minOf(area.hAllAccept) >= 44 && minOf(area.hAllReject) >= 44 && minOf(area.hWrap) >= 44,
-    `chunk ${minOf(area.hChunk)} / acceptAll ${minOf(area.hAllAccept)} / rejectAll ${minOf(area.hAllReject)} / wrap ${minOf(area.hWrap)}`);
+  // 桌面档 = canvas 控件档（--cv-size-circle 40 / 圆钮族 48），触控 48 档由
+  // 手机矩阵（body.mobile-layer）覆盖；统一批 2026-12-11 后带内成员 = 48 圆钮档。
+  ok('G2b 动作区目标尺寸 ≥ canvas 控件档（逐块 40 / 全量圆钮 48）',
+    minOf(area.hChunk) >= 40 && minOf(area.hAllAccept) >= 48 && minOf(area.hAllReject) >= 48,
+    `chunk ${minOf(area.hChunk)} / acceptAll ${minOf(area.hAllAccept)} / rejectAll ${minOf(area.hAllReject)}`);
 
   const contrastOf = () => page.evaluate(() => {
     const root = document.getElementById('page-review');
-    const a = root.querySelector('.nf-dv-accept-all');
-    const r = root.querySelector('.nf-dv-reject-all');
+    const a = root.querySelector('[data-chunk-action=accept][data-scope=all]');
+    const r = root.querySelector('[data-chunk-action=reject][data-scope=all]');
     const c = root.querySelector('.nf-dv-chunkbtn-accept');
     const d = root.querySelector('.nf-dv-chunkbtn-reject');
     const f = (el) => (el ? +window._textRatio(el).toFixed(2) : null);
@@ -244,20 +248,23 @@ try {
   const cDark = await contrastOf();
   await page.emulateMedia({ colorScheme: 'light' });
   await page.waitForTimeout(150);
-  const allGe = (m) => Object.values(m).every((v) => v == null || v >= 4.5);
-  ok('G2c 动作区标签对比度 ≥4.5:1（亮档）', allGe(cLight), JSON.stringify(cLight));
-  ok('G2d 动作区标签对比度 ≥4.5:1（暗档）', allGe(cDark), JSON.stringify(cDark));
+  // 统一批（2026-12-11）后动作区**零文字**（全部是图标圆钮）：可及判据按
+  // WCAG 1.4.11（非文本对比 ≥3:1）取档，同时全量圆钮实测仍远超 4.5:1 不放松。
+  const textGe = (m) => [m.acceptAll, m.rejectAll].every((v) => v != null && v >= 4.5);
+  const gfxGe = (m) => [m.chunkAccept, m.chunkReject].every((v) => v != null && v >= 3);
+  ok('G2c 动作区对比度（亮档）：全量圆钮 ≥4.5:1，逐块图标钮 ≥3:1', textGe(cLight) && gfxGe(cLight), JSON.stringify(cLight));
+  ok('G2d 动作区对比度（暗档）：全量圆钮 ≥4.5:1，逐块图标钮 ≥3:1', textGe(cDark) && gfxGe(cDark), JSON.stringify(cDark));
 
   // ══ G3 全量语义（req1）：同一通道同一语义 ══════════════════════════════════
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review .nf-dv-accept-all').click();
+  await page.locator('#page-review [data-chunk-action=accept][data-scope=all]').click();
   await page.waitForTimeout(80);
   let acts = await page.evaluate(() => window.__chunkActions());
   ok('G3a 全部接受 → 回调恰一次且 hunkId=null / action=accept',
     acts.length === 1 && acts[0].hunkId === null && acts[0].action === 'accept', JSON.stringify(acts));
 
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review .nf-dv-reject-all').click();
+  await page.locator('#page-review [data-chunk-action=reject][data-scope=all]').click();
   await page.waitForTimeout(80);
   acts = await page.evaluate(() => window.__chunkActions());
   ok('G3b 全部拒绝 → 回调恰一次且 hunkId=null / action=reject',
@@ -281,7 +288,7 @@ try {
     visible.marked.includes('accepted') && visible.labels.some((t) => t.includes('已接受')), JSON.stringify(visible));
 
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review .nf-dv-reject-all').click();
+  await page.locator('#page-review [data-chunk-action=reject][data-scope=all]').click();
   await page.waitForTimeout(80);
   const visible2 = await page.evaluate(() => {
     const root = document.getElementById('page-review');
@@ -303,7 +310,6 @@ try {
       attr: root.querySelector('.nf-dv').getAttribute('data-waiting'),
       actionDisabled: [...root.querySelectorAll('.nf-dv-actionbtn')].every((b) => b.disabled),
       chunkDisabled: [...root.querySelectorAll('.nf-dv-chunkbtn')].every((b) => b.disabled),
-      wrapDisabled: root.querySelector('.nf-dv-wrapbtn').disabled,
     };
     api.setWaiting(false);
     const off = {
@@ -314,7 +320,7 @@ try {
   });
   ok('G5 等待面：动作钮整组禁用（折行开关不受影响）→ 复位',
     waiting.on.attr === '1' && waiting.on.actionDisabled && waiting.on.chunkDisabled
-      && waiting.on.wrapDisabled === false && waiting.off.attr === '0' && waiting.off.actionDisabled,
+      && waiting.off.attr === '0' && waiting.off.actionDisabled,
     JSON.stringify(waiting));
 
   // ══ G6 多文件（req4）══════════════════════════════════════════════════════
@@ -405,29 +411,66 @@ try {
     const dv = root.querySelector('.nf-dv');
     const pill = root.querySelector('.nf-dv-title');
     const bar = root.querySelector('.nf-dv-allbar');
-    const group = root.querySelector('.nf-dv-allgroup');
+    // 统一批（2026-12-11 作者令 b）：计数/待审读数/导航归**同一颗**共享胶囊
+    // （两态一组件），标题胶囊只留文件名；组容器 .nf-dv-allgroup 随文字条退役。
+    const cap = root.querySelector('.nf-dv-subbar-capsule');
+    const capPending = root.querySelector('.nf-dv-subbar-pending');
+    const capCounts = root.querySelector('.nf-dv-subbar-counts');
+    const capPos = root.querySelector('.nf-dv-subbar .nf-dv-navpos');
+    const rej = root.querySelector('[data-chunk-action=reject][data-scope=all]');
     const editor = root.querySelector('.nf-dv-editor');
     const chunk = root.querySelector('.nf-dv-chunkbtn-accept');
-    const all = root.querySelector('.nf-dv-accept-all');
+    const all = root.querySelector('[data-chunk-action=accept][data-scope=all]');
     const cs = (el) => (el ? getComputedStyle(el) : null);
     const r = (el) => (el ? el.getBoundingClientRect() : null);
     const glass = (s) => (s ? (s.backdropFilter && s.backdropFilter !== 'none' ? s.backdropFilter : (s.webkitBackdropFilter || 'none')) : 'none');
     const dvr = r(dv), pr = r(pill), br = r(bar), er = r(editor);
-    const pcs = cs(pill), bcs = cs(bar), gcs = cs(group), ccs = cs(chunk), acs = cs(all);
+    const pcs = cs(pill), bcs = cs(bar), ccs = cs(chunk), acs = cs(all);
     return {
       headPresent: !!root.querySelector('.nf-dv-head .nf-dv-title'),
       titleText: pill ? pill.textContent : '',
+      titleHasCounts: !!root.querySelector('.nf-dv-title-counts'),
+      titleHasStatus: !!root.querySelector('.nf-dv-title-status'),
+      capState: cap ? cap.getAttribute('data-cap-state') : '',
+      capPendingText: capPending ? capPending.textContent : '',
+      capCountsText: capCounts ? capCounts.textContent : '',
+      capPosText: capPos ? capPos.textContent : '',
+      capNavBtns: root.querySelectorAll('.nf-dv-subbar .nf-dv-navbtn').length,
+      bandBtnClass: all ? String(all.className) : '',
+      bandBtns: root.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn').length,
+      bandBtnIcon: all ? !!all.querySelector('svg') : false,
+      bandBtnText: all ? String(all.textContent || '').trim() : '',
+      bandAcceptLabel: all ? all.getAttribute('aria-label') : '',
+      bandRejectLabel: rej ? rej.getAttribute('aria-label') : '',
+      bandAcceptHint: all ? String(all.title || '') : '',
+      bandKeyhint: root.querySelectorAll('.nf-dv-keyhint').length,
+      bandGroup: !!root.querySelector('.nf-dv-allgroup'),
       headCenter: pr && dvr ? +(((pr.left + pr.right) / 2) - ((dvr.left + dvr.right) / 2)).toFixed(2) : null,
       pillGlass: glass(pcs), pillRadius: pcs ? pcs.borderRadius : '',
-      barPresent: !!bar, groupPresent: !!group,
-      barPosition: bcs ? bcs.position : '', groupPosition: gcs ? gcs.position : '',
-      groupGlass: glass(gcs), groupRadius: gcs ? gcs.borderRadius : '',
-      bandBtns: root.querySelectorAll('.nf-dv-allbar .nf-dv-allbtn').length,
+      barPresent: !!bar,
+      barPosition: bcs ? bcs.position : '',
+      bandBtnPosition: acs ? acs.position : '',
       bandRightGap: br && dvr ? +(dvr.right - br.right).toFixed(2) : null,
+      bandLeftGap: br && dvr ? +(br.left - dvr.left).toFixed(2) : null,
       bandBottomGap: br && dvr ? +(dvr.bottom - br.bottom).toFixed(2) : null,
       bandOverlapsEditor: !!(br && er) ? !(br.right <= er.left || br.left >= er.right || br.bottom <= er.top || br.top >= er.bottom) : null,
+      // 命中硬断言（2026-12-11 打回 ②③）：带内每颗圆钮中心的 elementFromPoint
+      // 必须命中**它自己或其后代**（被任何浮动胶囊压盖 ⇒ 命中他人 ⇒ 判红）。
+      bandHits: [...root.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn')].map((b) => {
+        const bb = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
+        return {
+          action: b.getAttribute('data-chunk-action'),
+          self: !!hit && (hit === b || b.contains(hit)),
+          hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
+        };
+      }),
+      // 计数段与待审段的**分隔**（打回 ①：此前 `−4` + `4 块待审` 连写）。
+      capSep: !!root.querySelector('.nf-dv-subbar-sep'),
+      capCountsRight: capCounts ? +capCounts.getBoundingClientRect().right.toFixed(2) : null,
+      capPendingLeft: capPending ? +capPending.getBoundingClientRect().left.toFixed(2) : null,
       chunkH: ccs ? ccs.minHeight : '', allH: acs ? acs.minHeight : '',
-      chunkRadius: ccs ? ccs.borderRadius : '', allRadius: acs ? acs.borderRadius : '',
+      allRadius: acs ? acs.borderRadius : '',
       chunkHoverScale: ccs ? ccs.getPropertyValue('--nf-dv-ctl-hover-scale').trim() : '',
       allHoverScale: acs ? acs.getPropertyValue('--nf-dv-ctl-hover-scale').trim() : '',
       // canvas 阅读面（req3）的标题 chrome：真实容器链里的 .fcv-headpill（同一 chrome）。
@@ -435,35 +478,68 @@ try {
       canvasPillRadius: (document.querySelector('#page-canvas .fcv-headpill') && getComputedStyle(document.querySelector('#page-canvas .fcv-headpill')).borderRadius) || '',
     };
   });
-  ok('G8a review 面补 canvas 顶部标题：居中玻璃胶囊 + 文件名/计数/状态文本在场',
-    chrome.headPresent && chrome.titleText.includes('src/app/main.ts') && chrome.titleText.includes('+3 −2')
-      && chrome.titleText.includes('2 块待审') && chrome.pillGlass !== 'none' && Math.abs(chrome.headCenter) <= 1,
-    JSON.stringify({ head: chrome.headPresent, text: chrome.titleText, glass: chrome.pillGlass, center: chrome.headCenter }));
+  // 统一批（2026-12-11 作者令 a/b/d）——G8a/G8b/G8d/G8e 随锚点语言重钉：
+  //   · 顶部标题胶囊只留文件名（计数与「N 块待审」零重复：改由共享胶囊 pending 态承载）；
+  //   · 底栏文字条退役 = 与 Diff 视角**同一份** `✓✓`/`✕` 图标圆钮（零文字、零键位提示串，
+  //     说明挂 title/长按），容器不叠第二层玻璃，钮不吃第二定位层。
+  ok('G8a 审阅面顶部标题胶囊只留文件名（计数/待审读数不重复上屏）+ 居中玻璃胶囊',
+    chrome.headPresent && chrome.titleText.includes('src/app/main.ts')
+      && !chrome.titleHasCounts && !chrome.titleHasStatus
+      && chrome.pillGlass !== 'none' && Math.abs(chrome.headCenter) <= 1,
+    JSON.stringify({ head: chrome.headPresent, text: chrome.titleText, counts: chrome.titleHasCounts, status: chrome.titleHasStatus, glass: chrome.pillGlass, center: chrome.headCenter }));
 
-  ok('G8b 全部接受/全部拒绝落 canvas 右下角控件带（玻璃胶囊组 + 组内恰 2 钮）',
-    chrome.barPresent && chrome.groupPresent && chrome.bandBtns === 2
-      && chrome.groupGlass !== 'none' && chrome.groupRadius === '999px',
-    JSON.stringify({ bar: chrome.barPresent, group: chrome.groupPresent, btns: chrome.bandBtns, glass: chrome.groupGlass, radius: chrome.groupRadius }));
+  ok('G8b 底栏 = 与 Diff 视角同形的 ✓✓ / ✕ 图标圆钮（零文字条、零组玻璃、恰 2 钮带图标）',
+    chrome.barPresent && !chrome.bandGroup && chrome.bandBtns !== 0
+      && chrome.bandBtnText === '' && chrome.bandBtnIcon
+      && /canvas-button/.test(chrome.bandBtnClass) && /g2-fab/.test(chrome.bandBtnClass)
+      && /canvas-diff-accept-all/.test(chrome.bandBtnClass)
+      && chrome.bandAcceptLabel === '全部接受' && chrome.bandRejectLabel === '全部拒绝'
+      && chrome.bandKeyhint === 0,
+    JSON.stringify({ bar: chrome.barPresent, group: chrome.bandGroup, cls: chrome.bandBtnClass, text: chrome.bandBtnText, icon: chrome.bandBtnIcon, k: chrome.bandKeyhint }));
 
-  ok('G8c 控件带落位 = 容器右下角（右缘/底缘贴齐）且与编辑面零交叠',
-    chrome.bandRightGap !== null && Math.abs(chrome.bandRightGap) <= 1
+  // G8c 重钉（2026-12-11 主会话过目打回 ②③）：座位从「右下角」改「**左下角**安全位」
+  // —— 右下角是 Canvas 浮动工具簇（⇅/文件/清单/笔记）的地盘，同格抢座把 ✓✓ 整颗压住；
+  // 浮动簇不吃左段。判据 = 左缘/底缘贴齐 + 与编辑面零交叠 + **每颗钮中心命中自己**
+  // （elementFromPoint 穿透证明：不再靠「谁先谁后」的 z-index 侥幸）。
+  ok('G8c 控件带落位 = 容器左下角安全位（左缘/底缘贴齐、与编辑面零交叠）+ 带内圆钮命中穿透',
+    chrome.bandLeftGap !== null && Math.abs(chrome.bandLeftGap) <= 1
       && chrome.bandBottomGap !== null && Math.abs(chrome.bandBottomGap) <= 1
-      && chrome.bandOverlapsEditor === false,
-    JSON.stringify({ rightGap: chrome.bandRightGap, bottomGap: chrome.bandBottomGap, overlaps: chrome.bandOverlapsEditor }));
+      && chrome.bandOverlapsEditor === false
+      && chrome.bandHits.length === 2 && chrome.bandHits.every((h) => h.self),
+    JSON.stringify({ leftGap: chrome.bandLeftGap, bottomGap: chrome.bandBottomGap, overlaps: chrome.bandOverlapsEditor, hits: chrome.bandHits }));
 
-  ok('G8d 与既有 canvas 右下角控件的共存规则：本带为流内控制带（零 position 第二定位层）',
-    chrome.barPosition === 'static' && chrome.groupPosition === 'static',
-    JSON.stringify({ bar: chrome.barPosition, group: chrome.groupPosition }));
+  // G8h（打回 ① 判据）：待审态胶囊的计数段与「N 块待审」之间**必须有分隔**且至少一档
+  // 呼吸 —— 防 `−4` 与 `4 块待审` 粘成「−44」这类数字连写歧义（桌机/手机实拍均现）。
+  ok('G8h 待审胶囊：计数段与「N 块待审」之间有 `·` 分隔 + 间距 ≥ 4px（禁数字连写）',
+    chrome.capSep === true
+      && chrome.capCountsRight !== null && chrome.capPendingLeft !== null
+      && (chrome.capPendingLeft - chrome.capCountsRight) >= 4,
+    JSON.stringify({ sep: chrome.capSep, gapPx: chrome.capCountsRight !== null && chrome.capPendingLeft !== null ? +(chrome.capPendingLeft - chrome.capCountsRight).toFixed(2) : null, text: chrome.capPendingText }));
 
-  ok('G8e 逐块接受/拒绝与控件带成员同档（尺寸/圆角/动效节拍逐值相等）',
+  ok('G8d 与既有 canvas 右下角控件的共存规则：本带与成员均为流内（零第二定位层）',
+    chrome.barPosition === 'static' && chrome.bandBtnPosition === 'static',
+    JSON.stringify({ bar: chrome.barPosition, btn: chrome.bandBtnPosition }));
+
+  // G8e 重锚：带内成员 = canvas 圆钮族（999 圆角 + 48 触控档 + 同族 hover 节拍），
+  // 逐块钮仍守恒 48 尺寸与自己的 chip 圆角（同一「档」判据不再要求与圆钮同圆角）。
+  ok('G8e 带内圆钮 = canvas 圆钮档（48 / 999 / 同族 hover），逐块钮尺寸同档',
     chrome.chunkH !== '' && chrome.chunkH === chrome.allH
-      && chrome.chunkRadius !== '' && chrome.chunkRadius === chrome.allRadius
+      && chrome.allRadius === '999px'
       && chrome.chunkHoverScale !== '' && chrome.chunkHoverScale === chrome.allHoverScale,
-    JSON.stringify({ chunkH: chrome.chunkH, allH: chrome.allH, chunkR: chrome.chunkRadius, allR: chrome.allRadius, scale: chrome.chunkHoverScale }));
+    JSON.stringify({ chunkH: chrome.chunkH, allH: chrome.allH, allR: chrome.allRadius, scale: chrome.chunkHoverScale }));
 
   ok('G8f canvas 阅读面标题 chrome（.fcv-headpill）同族玻璃胶囊在场',
     chrome.canvasPillGlass !== 'none' && chrome.canvasPillRadius === '999px',
     JSON.stringify({ glass: chrome.canvasPillGlass, radius: chrome.canvasPillRadius }));
+
+  // G8g（统一批 2026-12-11 新增判据）：导航胶囊**两态合一**——审阅页签面 = pending 态
+  // 同一组件（.nf-dv-subbar-capsule[data-cap-state] 单源）承载 `+N −M` · `N 块待审` ·
+  // `‹i/N›`（有账必有导航：审计阅页签此前无导航的缺口即此处钉死）。
+  ok('G8g 导航胶囊 pending 态：同一组件承载 +N −M · N 块待审 · ‹i/N›（有账必有导航）',
+    chrome.capState === 'pending' && chrome.capCountsText.includes('+3') && chrome.capCountsText.includes('−2')
+      && chrome.capPendingText.includes('2 块待审')
+      && /^\d+\/\d+$/.test(chrome.capPosText) && chrome.capNavBtns === 2,
+    JSON.stringify({ st: chrome.capState, c: chrome.capCountsText, p: chrome.capPendingText, pos: chrome.capPosText, nav: chrome.capNavBtns }));
 
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(150);

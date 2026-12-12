@@ -19,7 +19,12 @@
 // 风格」）新增三条腿（判据 = 本批新增的 G8a/G8b/G8c/G8e）：
 //   G 破坏·去掉顶部标题   —— 标题段不再构建 ⇒ G8a 红（canvas 特质缺失）。
 //   H 破坏·动作带改名     —— 右下角控件带退回旧容器类名 ⇒ G8b/G8c 红（不是 canvas 右下角控件）。
-//   I 破坏·逐块风格回退   —— 逐块钮尺寸脱档（48 → 32）⇒ G2b/G8e 红（脱离 canvas 控件档）。
+//   I 破坏·带内圆钮吃第二定位层 —— 成员改 position:absolute ⇒ G8d 红。
+//
+// diff 设计统一批（2026-12-11 作者令 a/b/d）重钉：文字条退役（文字钮 → `✓✓`/`✕`
+// 图标圆钮、零键位提示串）、导航胶囊两态合一（审计阅页签此前无导航）。本条 gate 的
+// 变异锚随之换到现源码字面（旧锚 `if (titleInfo) {` / `min-width: 72px` 档随批改动
+// 消失 = 锚失效而非判据失效），J1 改钉「两态一组件单源」。
 //
 // 用法：node scripts/check-diff-review-ui.mjs
 // 退出码：0 = 全部符合预期（A/B/C/D/F 红 + E 绿）；1 = 有腿不符；2 = 环境缺口（SKIP）。
@@ -68,7 +73,12 @@ try {
   // ── A 未修源码直跑（起点树导出）─────────────────────────────────────────────
   mkdirSync(join(tmp, 'base'), { recursive: true });
   try {
-    execFileSync('bash', ['-lc', `git archive ${BASE_REV} ${WEB_REL} | tar -x -C ${JSON.stringify(join(tmp, 'base'))}`], { cwd: REPO });
+    // Windows 修正（2026-12-11）：mkdtemp 可能给 8.3 短形根（D:\STAND-~3\...），
+    // MSYS tar 不认 `-C "D:\..."` 反斜杠形 ⇒ 起点树导出必失败（本腿此前恒 SKIP）。
+    // 统一经 cygpath 转 POSIX 形再喂 tar（bash 侧唯一可靠形）。
+    const baseDirJson = JSON.stringify(join(tmp, 'base'));
+    execFileSync('bash', ['-lc',
+      `bd=$(cygpath -u ${baseDirJson}) && mkdir -p "$bd" && git archive ${BASE_REV} ${WEB_REL} | tar -x -C "$bd"`], { cwd: REPO });
   } catch {
     console.log(`SKIP  A 起点树导出失败（git archive ${BASE_REV}）`);
     process.exit(2);
@@ -96,15 +106,17 @@ try {
     return r;
   };
 
-  const REVIEW_BAR = "if (mode === 'review') {\n    const actions";
+  // 锚必须是**单行**字面：web 源树在 Windows 检出是 CRLF，含 \n 的锚必失配
+  // （2026-12-11 实证：整条 gate 因锚失效而 throw）。
+  const REVIEW_BAR = "if (mode === 'review' && !tabChrome) {";
 
   // ── B 破坏·模式闸门（read 面插回动作控件）──────────────────────────────────
   leg('B 破坏（read 面插回接受/拒绝控件 = 模式闸门失效）→ 红', true, () => withMutation(
-    IDX, REVIEW_BAR, "if (true) {\n    const actions", () => runSpec(mWeb)));
+    IDX, REVIEW_BAR, "if (true) {", () => runSpec(mWeb)));
 
   // ── C 破坏·去掉全量动作钮（全部接受/全部拒绝）───────────────────────────────
   leg('C 破坏（去掉「全部接受/全部拒绝」钮）→ 红', true, () => withMutation(
-    IDX, REVIEW_BAR, "if (mode === 'review' && false) {\n    const actions", () => runSpec(mWeb)));
+    IDX, REVIEW_BAR, "if (mode === 'review' && false) {", () => runSpec(mWeb)));
 
   // ── D 破坏·canvas 面静默裁切（编辑面不再可滚）───────────────────────────────
   leg('D 破坏（canvas 编辑面 scroller 不可滚 = 静默裁切）→ 红', true, () => withMutation(
@@ -116,15 +128,15 @@ try {
 
   // ── G 破坏·去掉 canvas 顶部标题（G8a 判据）──────────────────────────────────
   leg('G 破坏（去掉审阅面 canvas 顶部标题段）→ 红', true, () => withMutation(
-    IDX, 'if (titleInfo) {\n    const head', 'if (false) {\n    const head', () => runSpec(mWeb)));
+    IDX, 'if (titleInfo && !tabChrome) {', 'if (false) {', () => runSpec(mWeb)));
 
   // ── H 破坏·动作带退回旧容器类名（G8b/G8c 判据：不再是 canvas 右下角控件带）──
   leg('H 破坏（全部接受/拒绝带退回旧工具条容器类名）→ 红', true, () => withMutation(
-    IDX, "actions.className = 'nf-dv-allbar';", "actions.className = 'nf-dv-actions';", () => runSpec(mWeb)));
+    IDX, "band.className = 'nf-dv-allbar';", "band.className = 'nf-dv-actions';", () => runSpec(mWeb)));
 
-  // ── I 破坏·逐块钮尺寸脱档（G2b/G8e 判据：脱离 canvas 控件档 48）─────────────
-  leg('I 破坏（逐块接受/拒绝尺寸脱档 48 → 32）→ 红', true, () => withMutation(
-    DVC, 'min-height: var(--nf-dv-ctl-size);\n  min-width: 72px;', 'min-height: 32px;\n  min-width: 72px;', () => runSpec(mWeb)));
+  // ── I 破坏·带内圆钮吃第二定位层（G8d 判据：流内控制带，零 position 第二层）──
+  leg('I 破坏（带内圆钮改 absolute = 第二定位层）→ 红', true, () => withMutation(
+    DVC, '.nf-dv-allbar .nf-dv-actionbtn {', '.nf-dv-allbar .nf-dv-actionbtn { position: absolute !important;', () => runSpec(mWeb)));
 
   // ── E 正常源码 → 绿 ─────────────────────────────────────────────────────────
   leg('E 正常源码 → 绿', false, () => runSpec(curWeb));
@@ -136,17 +148,32 @@ try {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
   };
   const cssSrc = readFileSync(join(REPO, WEB_REL, 'css/diffView.css'), 'utf8');
+  // 判「规则是否退役」必须看**生效样式**：注释里提到旧选择器（退役说明）不算存活。
+  const cssLive = cssSrc.replace(/\/\*[\s\S]*?\*\//g, '');
   const reviewJs = readFileSync(join(REPO, WEB_REL, 'js/askEditReview.js'), 'utf8');
   const specSrc = readFileSync(join(REPO, 'src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala'), 'utf8');
-  staticLeg('J1 触屏（pointer: coarse）隐藏键位提示 .nf-dv-keyhint',
-    /@media \(pointer: coarse\)\s*\{\s*\.nf-dv-keyhint\s*\{\s*display:\s*none;?\s*\}\s*\}/.test(cssSrc));
+  // J1 重钉（统一批 2026-12-11 作者令 a/b）：键位提示文字条与 .nf-dv-allgroup 组容器
+  // 退役（旧 J1 的 coarse-pointer 隐藏规则随之消失）；新判据 = 导航胶囊两态由**同一个
+  // 组件**渲染（shell.js 单源）+ 待审段样式单点存在。
+  const shellSrc = readFileSync(join(REPO, WEB_REL, 'js/diffView/shell.js'), 'utf8');
+  staticLeg('J1 导航胶囊两态一组件（shell.js buildDiffCapsule 单源 + data-cap-state + 待审段样式）',
+    /export function buildDiffCapsule/.test(shellSrc)
+      && /capsule\.setAttribute\('data-cap-state', state\)/.test(shellSrc)
+      && /\.nf-dv-subbar-pending/.test(cssSrc));
+  staticLeg('J1b 文字条退役（零 .nf-dv-keyhint / 零 .nf-dv-allgroup；全量钮单源 = allActionButtons）',
+    !/\.nf-dv-keyhint/.test(cssLive) && !/\.nf-dv-allgroup/.test(cssLive)
+      && /export function allActionButtons/.test(shellSrc)
+      && /allActionButtons\(/.test(readFileSync(join(REPO, WEB_REL, 'js/askEditReview.js'), 'utf8')));
   staticLeg('J2 过期重试 = askEditResync（不再发 accept 全收）',
     /closest\('\.nf-ar-retry'\)[\s\S]*?send\('resync',\s*sid\)/.test(reviewJs)
       && /resync:\s*'askEditResync'/.test(reviewJs));
   staticLeg('J3 拒绝保外部改动回归用例存在（reject 全部 + 外部追加行保留）',
     specSrc.includes('reject(all) during an external append keeps the external line'));
-  staticLeg('J4 逐块钮为同块右侧浮层（absolute，不再流内撑行）',
-    /\.cm-deletedChunk \.cm-chunkButtons\s*\{[^}]*position:\s*absolute/.test(cssSrc));
+  // J4 重钉（2026-12-11）：逐块钮的**现行定稿是块内尾行流内**（2026-12-01 选 B：
+  // `order: 99` + 右对齐，删行在上、控件行在下）。旧断言（absolute 浮层）是选 B 之前
+  // 的形态，早已失真 —— 现断言「单一排版事实」：流内尾行 + 右对齐 + 不叠 position 层。
+  staticLeg('J4 逐块钮为块内尾行（order 尾置 + 右对齐 + 非第二定位层）',
+    /\.cm-deletedChunk \.cm-chunkButtons\s*\{[^}]*position:\s*static[^}]*order:\s*99[^}]*justify-content:\s*flex-end/.test(cssLive));
 
   writeFileSync(IDX, ORIG_IDX);
   writeFileSync(THM, ORIG_THM);

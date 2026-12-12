@@ -98,6 +98,11 @@ async function boot(width, height, scheme) {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
     localStorage.setItem('stand_input_history', '[]');
+    // 旧装置修复（diff 设计统一批 2026-12-11，作者令 c）：消息展示的「事件注入消息」
+    // 自 2026-11-26 起**缺省关闭**（sidebar.js mainDisplayOn 口径）——不显式置 '1'，
+    // 交付气泡整行 display:none，`.nf-rcpt-note` 虽在 DOM 却不可见（本装置此前的
+    // 红因，不是选择器写错，是渲染闸没开）。夹具显式开蓝。
+    localStorage.setItem('nebflow_mainBlueMessages', '1');
   });
   await page.route('**/*', (route) => {
     let p = decodeURIComponent(new URL(route.request().url()).pathname);
@@ -182,7 +187,12 @@ for (const scheme of ['dark', 'light']) {
 
   // ② 点击 → 左栏文件列表 + ③ canvas 阅读面（同帧双面板）
   await page.locator('.bubble.injected .nf-rcpt-note').click();
-  await page.waitForSelector('#panel-filechanges.active', { timeout: 8000 });
+  // 选择器修复（2026-12-11）：侧栏面板族的「激活」标记 `#panel-filechanges.active`
+  // 已跟不上现 DOM —— 面板由 diffPanel 以 `.panel + data-panel-id` 骨架自建，
+  // activityBar 的 .active 只供给 **Activity Bar 注册按钮族**（filechanges 无按钮、
+  // 仅程序化唤起，实测同步时点到别的面板上）。判据改钉真实产物：面板本体存在
+  // 且文件列表行可见（这才是「点小注 → 左栏出文件列表」的证据面）。
+  await page.waitForSelector('#panel-filechanges .nfp-list .nf-fc', { state: 'visible', timeout: 8000 });
   await page.waitForSelector('.canvas-tab-pane[data-type="filechanges"] .fcv-filehead', { timeout: 8000 });
   await page.waitForTimeout(400); // 分块渲染排帧
   await raf(page);
@@ -248,8 +258,16 @@ for (const scheme of ['dark', 'light']) {
   // 首触前 canvas-open 一律收起——既有形态（旧 master-detail 同此），非本批引入。
   // 证据脚本先标首触（等效真实用户先摸过移动层），再走 chip 打开链。
   await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.touchLayer()));
+  // 手机层落点修复（2026-12-11）：touchLayer 只标首触，不保证当前停在对话页——移动层
+  // 缺省停在消息页（fm-conversations 覆盖层），点小注被它拦指针（实测 55 次重试）。
+  // 先 dock 到 chat 页再点，证据面才是「用户在看对话时点摘要条」。
+  await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.dockTo('chat')));
+  await page.waitForTimeout(500);
   await page.locator('.bubble.injected .nf-rcpt-note').click();
-  await page.waitForSelector('body.mf-cards-live', { timeout: 8000 });
+  // 选择器修复（2026-12-11）：移动层「卡片层」标记 `body.mf-cards-live` 已随移动画布
+  // 拆层批退役（全仓零引用）；现档真实标记 = `body.mobile-layer` + `canvas-open`
+  // （canvas.js 开合闸 + navController 同读口）。
+  await page.waitForSelector('body.mobile-layer.canvas-open', { timeout: 8000 });
   await page.waitForSelector('.canvas-tab-pane[data-type="filechanges"] .fcv-filestrip .nf-fc', { timeout: 8000 });
   await page.waitForTimeout(450); // 卡片层过渡
   const rowsM = await page.locator('.canvas-tab-pane[data-type="filechanges"] .fcv-filestrip .nf-fc').count();

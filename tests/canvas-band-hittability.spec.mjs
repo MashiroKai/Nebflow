@@ -64,7 +64,7 @@ const BAND_FAMILY = [
   { fam: 'dots', sel: '.mf-dots', scene: 'doc' },
   { fam: 'ask-fab', sel: '.ask-fab', not: '.note-fab', scene: 'doc' },
   { fam: 'note-fab', sel: '.ask-fab.note-fab', scene: 'doc' },
-  { fam: 'review-band', sel: '.nf-dv-allbar .nf-dv-allbtn', scene: 'review', min: 2 },
+  { fam: 'review-band', sel: '.nf-dv-allbar .nf-dv-actionbtn', scene: 'review', min: 2 },
   // canvas-diff-p0（M14）：文件页签「Diff 视角」chrome 圆钮 —— 入口钮在「有未审
   // 变更的文件页签」场景（entry），全部接受/拒绝（底带左段替换）与回原视角
   // （笔记位替换）在 Diff 视角场景（diffview）。座位 = diffView.css §P0 块。
@@ -255,7 +255,7 @@ async function docScene(page) {
 }
 async function reviewScene(page) {
   await page.evaluate(OPEN_REVIEW_SCENE);
-  await page.waitForSelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-allbtn', { state: 'attached', timeout: 20000 });
+  await page.waitForSelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-actionbtn', { state: 'attached', timeout: 20000 });
   // 50bd658e3 起（作者令「自动事件一律后台落地，只有人主动才切激活」）：自动帧开出的
   // 审阅页签为 background（active 不转移 ⇒ pane 仍 display:none）——本闸装置改模拟
   // 「人点签」（setActiveTab 到审阅页签）后再探针；B2/B3 判据（allbar 成员命中）不变。
@@ -318,7 +318,7 @@ try {
       review.chunkButtons.every((c) => c.dockOverlapPx <= 0.5),
       review.chunkButtons.map((c) => `${c.cls}@y${c.box.y} ov=${c.dockOverlapPx}`).join(' | ') || 'no visible chunk button');
 
-    const chunks = await page.evaluate(() => document.querySelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-allbtn[disabled]') !== null);
+    const chunks = await page.evaluate(() => document.querySelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-actionbtn[disabled]') !== null);
     record(`B6-${theme}`, '无 JS 异常（打桩未覆盖的 404 不计）', session.errors.length === 0,
       `errors=${JSON.stringify(session.errors)} disabledAcceptAll=${chunks}`);
     await ctx.close();

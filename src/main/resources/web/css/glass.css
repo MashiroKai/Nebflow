@@ -291,8 +291,10 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
 .canvas-zoom-bar,
 /* canvas 特质批（2026-11-19）：共享差异组件的审阅动作组（全部接受/全部拒绝 =
    canvas 右下角控件）以**成员身份**并入这一条 —— 材质一份实现，几何留
-   css/diffView.css（口径同「材质归包、几何留面」）。 */
-.nf-dv-allgroup,
+   css/diffView.css（口径同「材质归包、几何留面」）。
+   统一批（2026-12-11 作者令 a）：该组容器 `.nf-dv-allgroup` 随「文字条退役」
+   一并删除 —— 带内成员改为与 Diff 视角同一份 `✓✓`/`✕` 圆钮（g2-fab 成员，
+   材质由本文件 g2-fab 族供给），容器再留一层玻璃就是同一处叠两层材质。 */
 .mp-mode-footer-center .mr-actions,
 .ds-btn-row {
   background: var(--nf-glass-bg);

@@ -108,7 +108,7 @@ try {
     });
 
     await page.waitForSelector('#tab-pane .nf-dv-subbar-counts');
-    await page.waitForSelector('#ask-pane .nf-dv-title-counts');
+    await page.waitForSelector('#ask-pane .nf-dv-subbar-counts');
     await page.waitForSelector('#ask-pane .nf-dv-chunkbtn-reject svg');
 
     const probe = async () => page.evaluate(() => {
@@ -185,7 +185,7 @@ try {
         expectAdd,
         expectDel,
         subbar: probeCount('#tab-pane .nf-dv-subbar-counts'),
-        title: probeCount('#ask-pane .nf-dv-title-counts'),
+        title: probeCount('#ask-pane .nf-dv-subbar-counts'),
         bandRejects,
         chunkReject,
         chunkAcceptBtn: btnMetrics('#ask-pane .nf-dv-chunkbtn-accept'),
