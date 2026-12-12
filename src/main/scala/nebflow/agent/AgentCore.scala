@@ -58,8 +58,7 @@ object AgentCore:
   private[agent] final case class ToolFaceIdentity(
     isRootAgent: Boolean = false,
     isDispatcher: Boolean = false,
-    nodeRole: Option[String] = None,
-    isTempSession: Boolean = false
+    nodeRole: Option[String] = None
   )
 
   private[agent] object ToolFaceIdentity:
@@ -73,14 +72,12 @@ object AgentCore:
     agentDef: AgentDef,
     depth: Int,
     flowNodeRole: Option[String],
-    isDispatcher: Boolean,
-    isTempSession: Boolean = false
+    isDispatcher: Boolean
   ): ToolFaceIdentity =
     ToolFaceIdentity(
       isRootAgent = RootAgentIdentity.isRootAgent(Some(agentDef), depth),
       isDispatcher = isDispatcher,
-      nodeRole = flowNodeRole.filter(NodeRoles.isValid).map(NodeRoles.normalize),
-      isTempSession = isTempSession
+      nodeRole = flowNodeRole.filter(NodeRoles.isValid).map(NodeRoles.normalize)
     )
 
   /**
@@ -101,11 +98,10 @@ object AgentCore:
     td: ToolDefinition,
     identity: ToolFaceIdentity
   ): ToolDefinition =
-    // AskUserQuestion 按会话身份分化描述（仅替换 description，inputSchema 保持零漂移）：
-    // Temp 会话采用阻塞模式，其余合法会话（Bot / Nebula root）维持非阻塞模式。
+    // AskUserQuestion 的 schema 变体分支已随「非阻塞-only」裁定整体删除：该工具一律
+    // 以非阻塞方式提问（含 Temp / Bot / Nebula root），参数面不再有 `mode` 键 ⇒
+    // 所有合法身份面 schema 与 description 逐字节相等，无变体可分。
     if MailTool.name == td.name then MailTool.addressFaceVariant(td, identity.isRootAgent, identity.isDispatcher)
-    else if AskUserQuestionTool.Name == td.name && identity.isTempSession then
-      td.copy(description = AskUserQuestionTool.blockingDescription)
     else td
 
   /**

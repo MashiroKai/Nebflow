@@ -517,69 +517,31 @@ class AskUserDualModeToolSpec extends FunSuite:
     assertEquals(sink.toList, Nil, "被拒的调用仍派发了 AskUser（部分放行）")
   }
 
-  test("temp session with minted temp executionIdentity dispatches AskUser blockingly and returns formatted answer") {
-    import cats.effect.Deferred
-    import scala.concurrent.duration.*
-
+  test("temp session with minted temp executionIdentity dispatches AskUser non-blockingly and routes reply back") {
     val tempDef = AgentDef(name = "temp", description = "", tools = Nil)
-    val emittedPromise = Deferred.unsafe[IO, (AgentCommand.AskUser, ActorRef[List[String]])]
-    val tempRef = new ActorRef[AgentCommand]:
-      def path: ActorPath = ActorPath("test", "test-temp")
-      def !(msg: AgentCommand): IO[Unit] = IO.unit
-      def ?[R](makeMsg: ActorRef[R] => AgentCommand, timeout: Option[FiniteDuration]): IO[R] =
-        for
-          d <- Deferred[IO, R]
-          replyRef = new ActorRef[R]:
-            def path: ActorPath = ActorPath("test", "test-temp-reply")
-            def !(r: R): IO[Unit] = d.complete(r).void
-            def ?[R2](m: ActorRef[R2] => R, t: Option[FiniteDuration]): IO[R2] =
-              IO.raiseError(new UnsupportedOperationException)
-          msg = makeMsg(replyRef)
-          _ <- msg match
-            case ask: AgentCommand.AskUser =>
-              emittedPromise.complete((ask, replyRef.asInstanceOf[ActorRef[List[String]]])).void
-            case _ => IO.unit
-          res <- d.get
-        yield res
-
+    val sink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
     val tempCtx = ToolContext(
       projectRoot = "",
       sessionId = Some("temp-sess-1"),
       rootSessionId = Some("temp-sess-1"),
       agentDef = Some(tempDef),
       depth = 0,
-      agentActorRef = Some(tempRef),
+      agentActorRef = Some(recordingRef(sink)),
       executionIdentity = Some(ToolExecutionIdentity.issue("temp", "temp"))
     )
-
-    val outcome = (for
-      fiber <- AskUserQuestionTool.call(twoQuestions, tempCtx).start
-      (emitted, replyTo) <- emittedPromise.get
-      // 阻塞语义：在 replyTo 收到答案前，工具 fiber 必须仍未完成
-      stillPending <- fiber.join.timeoutTo(50.millis, IO.pure(null))
-      _ = assertEquals(stillPending, null, "Temp AskUserQuestion must block until user answers")
-      _ = assert(emitted.requestId.startsWith("ask-"), s"expected ask- prefix, got ${emitted.requestId}")
-      _ = assert(emitted.awaitsAnswer, "Temp AskUser must set awaitsAnswer = true")
-      _ <- replyTo ! List("A")
-      res <- fiber.joinWithNever
-    yield res).unsafeRunSync()
-
-    assertEquals(outcome, Right("A"))
-
-    // 取消与派发失败信号分支
-    val cancelRes = AskUserQuestionTool.formatBlockingResult(
-      AskUserQuestionTool.parseItems(twoQuestions("questions").flatMap(_.asArray).getOrElse(Nil)),
-      "ask-cancel-1",
-      nebflow.shared.AskUserCancelled.signal("ask-cancel-1", "user dismissed", "web")
-    )
-    assert(cancelRes.isRight && cancelRes.toOption.exists(_.contains("ask-cancel-1")))
-
-    val unavailRes = AskUserQuestionTool.formatBlockingResult(
-      AskUserQuestionTool.parseItems(twoQuestions("questions").flatMap(_.asArray).getOrElse(Nil)),
-      "ask-unavail-1",
-      nebflow.shared.AskUserDispatch.unavailable("ask-unavail-1", "temp")
-    )
-    assert(unavailRes.left.toOption.exists(_.message.contains(nebflow.shared.AskUserDispatch.UnavailableCode)))
+    AskUserQuestionTool.call(twoQuestions, tempCtx).unsafeRunSync() match
+      case Right(ack) =>
+        assert(ack.contains("1 question(s)"), ack)
+        assert(ack.contains("non-blocking"), ack)
+      case Left(err) => fail(s"temp session AskUserQuestion failed: ${err.message}")
+    assertEquals(sink.size, 1)
+    val emitted = sink.head.asInstanceOf[AgentCommand.AskUser]
+    assert(emitted.requestId.startsWith("asknb-"), s"expected asknb- prefix for Temp, got ${emitted.requestId}")
+    assert(!emitted.awaitsAnswer, "Temp AskUser must set awaitsAnswer = false")
+    assert(emitted.replyTo.isDefined, "Temp AskUser must carry replyTo bridge")
+    emitted.replyTo.get.!(List("A")).unsafeRunSync()
+    val delivered = sink.lastOption.collect { case m: AgentCommand.ImmediateInput => m }
+    assert(delivered.exists(m => m.fromUser && m.text.contains("A")), s"expected reply routed back, got $sink")
 
     val unsealedSink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
     val unsealedRes = AskUserQuestionTool

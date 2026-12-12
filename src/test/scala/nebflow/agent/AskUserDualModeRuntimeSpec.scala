@@ -977,51 +977,45 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
     yield ()).unsafeRunSync()
   }
 
-  test("Temp session 阻塞: AskUserQuestion 标 WaitingForUser 并挂起当前 turn，答复后解除等待并直接作为 tool_result 返回") {
+  test("Temp session 非阻塞: AskUserQuestion 立即返回 ack、不标 WaitingForUser、答复回注唤醒新 turn") {
     val f = setup(
-      name = "temp-blocking",
+      name = "temp-nonblocking",
       agentDef = AgentDef(name = "temp", description = "", tools = Nil),
       depth = 0,
-      sid = "dualmode-temp-blocking",
+      sid = "dualmode-temp-nonblocking",
       askInput = askInputNonBlocking,
-      holdTurn = false,
+      holdTurn = true,
       sessionKind = Some("temp")
     )
     (for
-      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.nonEmpty, "Temp 首轮 LLM 请求未到达")
-      reqs0 <- f.requests.get
-      askTd = reqs0.head.tools
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 2, "Temp 非阻塞 turn 未立即继续到第二轮 LLM 调用")
+      reqs1 <- f.requests.get
+      askTd = reqs1.head.tools
         .getOrElse(Nil)
         .find(_.name == AskUserQuestionTool.Name)
         .getOrElse(fail("Temp 缺少 AskUserQuestion"))
-      _ = assertEquals(askTd.description, AskUserQuestionTool.blockingDescription, "Temp 应拿到阻塞版工具描述")
-      pend <- pendingAsksUntil(f.hub, f.sid, _.size == 1, "Temp 阻塞 AskUser 未挂槽")
-      requestId = pend.head.hcursor.get[String]("requestId").toOption.getOrElse(fail(s"缺 requestId: ${pend.head}"))
-      _ = assert(requestId.startsWith("ask-"), s"Temp 阻塞 AskUser requestId 应以 ask- 开头，实得 $requestId")
-      _ <- waitFor(
-        f.resources.agentRegistry,
-        (m: Map[String, AgentRecord]) => m.get(f.sid).exists(_.status == AgentStatus.WaitingForUser),
-        "Temp 阻塞提问期间未标 WaitingForUser"
-      )
-      // 确认 turn 确实挂起：第二轮 LLM 请求在用户作答前不得发出
-      _ <- IO.sleep(120.millis)
-      reqsBefore <- f.requests.get
-      _ = assertEquals(reqsBefore.size, 1, s"Temp 阻塞期间第二轮 LLM 请求不应提前发出，实得 ${reqsBefore.size}")
-
-      // 提交用户作答 → 唤醒阻塞的 AskUserQuestion 并解除 WaitingForUser，同一 turn 拿到 tool_result 继续
+      _ = assertEquals(askTd.description, AskUserQuestionTool.description, "Temp 应拿到非阻塞版工具描述")
+      toolResults = lastToolResults(reqs1)
+      ack = toolResults.find(_.contains("non-blocking:")).getOrElse(fail(s"Temp 未拿到非阻塞 ack：$toolResults"))
+      requestId = """requestId=(asknb-[0-9a-f]+)""".r
+        .findFirstMatchIn(ack)
+        .map(_.group(1))
+        .getOrElse(fail(s"Temp ack 缺 asknb- requestId：$ack"))
+      _ <- pendingAsksUntil(f.hub, f.sid, _.size == 1, "Temp 非阻塞卡未占槽")
+      st1 <- statusOf(f.resources, f.sid)
+      _ = assert(st1 != AgentStatus.WaitingForUser, s"Temp 非阻塞派发不得标 WaitingForUser，实得 $st1")
+      _ <- f.releaseTurn
       _ <- f.hub ! InteractionHubCommand.Answered(
         InteractionAnswered(requestId, f.sid, Json.obj("answers" -> Json.arr("alpha".asJson)))
       )
-      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 2, "用户作答后 Temp 第二轮 LLM 请求未继续")
-      reqsAfter <- f.requests.get
-      toolResults = lastToolResults(reqsAfter)
-      _ = assert(toolResults.contains("alpha"), s"Temp 阻塞 AskUser 应直接把答案作为 tool_result 返回，实得 $toolResults")
-      _ = assert(!toolResults.exists(_.contains("non-blocking:")), s"Temp 不得返回非阻塞 ack: $toolResults")
-      _ <- waitFor(
-        f.resources.agentRegistry,
-        (m: Map[String, AgentRecord]) => m.get(f.sid).exists(_.status != AgentStatus.WaitingForUser),
-        "Temp 答复后未解除 WaitingForUser"
-      )
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 3, "Temp 答复后未唤醒新 turn")
+      reqs2 <- f.requests.get
+      injected = reqs2.last.messages.reverse.find { m =>
+        m.role == nebflow.shared.MessageRole.User && (m.content match
+          case Left(t) => t.contains("alpha")
+          case Right(_) => false)
+      }
+      _ = assert(injected.isDefined, "Temp 答复未作为用户消息回注新 turn")
       _ <- f.cleanup
     yield ()).unsafeRunSync()
   }
