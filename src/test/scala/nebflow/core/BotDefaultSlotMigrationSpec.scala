@@ -118,7 +118,9 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
     assert(!rawIdentity.contains("\"modelChain\""), "raw text still carries modelChain")
     assert(!rawIdentity.contains("\"preferredModel\""), "raw text still carries preferredModel")
     assert(!rawIdentity.contains("\"fallbackModels\""), "raw text still carries fallbackModels")
-    LegacyModelStrings.foreach(s => assert(!rawIdentity.contains(s), s"model value '$s' must be gone from the identity home"))
+    LegacyModelStrings.foreach(s =>
+      assert(!rawIdentity.contains(s), s"model value '$s' must be gone from the identity home")
+    )
 
     // (c) 同目录其它文件一个字节不动。
     assertEquals(os.read.bytes(systemMd).toList, systemBytes.toList, "system.md untouched")
@@ -179,7 +181,11 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
     assertEquals(auditDirsUnder(root), List(auditDir), "exactly one audit directory")
     assertEquals(os.read.bytes(auditDir / "Nebula" / "agent.json").toList, backupBefore, "audit backup untouched")
     assertEquals(os.read(auditDir / "manifest.json"), manifestBefore, "manifest untouched")
-    assertEquals(os.read.bytes(root / "agents" / "bot-default" / "agent.json").toList, slotBefore, "slot chain unchanged")
+    assertEquals(
+      os.read.bytes(root / "agents" / "bot-default" / "agent.json").toList,
+      slotBefore,
+      "slot chain unchanged"
+    )
     // Sanity: the fixture really did carry model fields (the idempotency run is not vacuous).
     assert(new String(originals, UTF_8).contains("\"model\""), "fixture carried model fields")
   }
@@ -278,7 +284,11 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
     val garbledReport = BotDefaultSlotMigration.migrate(garbled)
     assertEquals(entryOf(garbledReport, "Nebula").status, "skipped-unreadable")
     assertEquals(garbledReport.auditDir, None)
-    assertEquals(os.read.bytes(garbled / "agents" / "Nebula" / "agent.json").toList, badBytes.toList, "garbled bytes intact")
+    assertEquals(
+      os.read.bytes(garbled / "agents" / "Nebula" / "agent.json").toList,
+      badBytes.toList,
+      "garbled bytes intact"
+    )
     assert(!os.exists(garbled / "agents" / "bot-default" / "agent.json"), "no slot created from unreadable source")
   }
 
@@ -291,7 +301,8 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
     seedRoot(root)
     BotDefaultSlotMigration.runAtBoot(root)
     assertEquals(
-      objOf(root / "agents" / "bot-default" / "agent.json")("model").flatMap(_.hcursor.downField("preferred").as[String].toOption),
+      objOf(root / "agents" / "bot-default" / "agent.json")("model")
+        .flatMap(_.hcursor.downField("preferred").as[String].toOption),
       Some("legacy/model")
     )
     assertEquals(objOf(root / "agents" / "Nebula" / "agent.json")("displayName").flatMap(_.asString), Some("Spider"))

@@ -54,25 +54,25 @@ object BotDefaultSlotMigration:
 
   /** 单条审计记录（`originalPath` 为 dataRoot 相对路径，正斜杠）。 */
   final case class Entry(
-      role: String,
-      originalPath: String,
-      backupPath: Option[String],
-      sha256: Option[String],
-      sizeBytes: Long,
-      movedFields: List[String],
-      status: String,
-      /** 迁移前该文件是否存在（回滚据此决定「复原字节」还是「删除新建文件」）。 */
-      existedBefore: Boolean
+    role: String,
+    originalPath: String,
+    backupPath: Option[String],
+    sha256: Option[String],
+    sizeBytes: Long,
+    movedFields: List[String],
+    status: String,
+    /** 迁移前该文件是否存在（回滚据此决定「复原字节」还是「删除新建文件」）。 */
+    existedBefore: Boolean
   )
 
   /** 迁移结果（同时是 manifest.json 的主体）。 */
   final case class MigrationReport(
-      schemaVersion: Int,
-      migratedAt: String,
-      epochMs: Long,
-      dataRoot: String,
-      auditDir: Option[String],
-      entries: List[Entry]
+    schemaVersion: Int,
+    migratedAt: String,
+    epochMs: Long,
+    dataRoot: String,
+    auditDir: Option[String],
+    entries: List[Entry]
   )
 
   given io.circe.Encoder[Entry] = deriveEncoder[Entry]
@@ -110,9 +110,9 @@ object BotDefaultSlotMigration:
     val inspected = inspect(sourceFile)
     inspected.status match
       case StatusPending =>
-        val auditDir = dataRoot / os.RelPath(RootRel) / s"${
-            java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").format(java.time.LocalDateTime.now())
-          }-$epochMs"
+        val auditDir = dataRoot / os.RelPath(
+          RootRel
+        ) / s"${java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").format(java.time.LocalDateTime.now())}-$epochMs"
         os.makeDir.all(auditDir)
         val sourceBackup = auditDir / SourceRole / "agent.json"
         os.makeDir.all(sourceBackup / os.up)
@@ -126,14 +126,15 @@ object BotDefaultSlotMigration:
             Some((bytes, backup))
           else None
         val targetJson = targetBefore
-          .flatMap { case (b, _) => io.circe.parser.parse(new String(b, java.nio.charset.StandardCharsets.UTF_8)).toOption }
+          .flatMap { case (b, _) =>
+            io.circe.parser.parse(new String(b, java.nio.charset.StandardCharsets.UTF_8)).toOption
+          }
           .filter(_.isObject)
           .getOrElse(Json.obj())
         val targetHasOwnChain = chainOf(targetJson).exists(hasChain)
         val movedChain = chainOf(inspected.json)
         val targetUpdated =
-          if targetHasOwnChain || movedChain.isEmpty then
-            targetJson
+          if targetHasOwnChain || movedChain.isEmpty then targetJson
           else
             val withoutModel = stripModelFields(targetJson)
             withoutModel.deepMerge(
@@ -271,11 +272,11 @@ object BotDefaultSlotMigration:
   private val StatusPending = "pending-migrate"
 
   private final case class Inspection(
-      file: os.Path,
-      bytes: Array[Byte],
-      json: Json,
-      presentFields: List[String],
-      status: String
+    file: os.Path,
+    bytes: Array[Byte],
+    json: Json,
+    presentFields: List[String],
+    status: String
   )
 
   /** 只读检查源文件（本步骤绝不写盘）。 */
@@ -306,23 +307,30 @@ object BotDefaultSlotMigration:
   /** 历史模型字段 → 规范链对象（`model` 优先，其次 `modelChain`，再其次 `preferredModel` + `fallbackModels`）。 */
   private def chainOf(json: Json): Option[AgentModelJson] =
     val cursor = json.hcursor
-    val direct = cursor.downField("model").focus.filter(_.isObject)
+    val direct = cursor
+      .downField("model")
+      .focus
+      .filter(_.isObject)
       .orElse(cursor.downField("modelChain").focus.filter(_.isObject))
-    direct.flatMap { node =>
-      val preferred = node.hcursor.downField("preferred").as[Option[String]].toOption.flatten
-      val fallbacks = node.hcursor.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-      Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
-    }.orElse {
-      val preferred = cursor.downField("preferredModel").as[Option[String]].toOption.flatten
-      val fallbacks = cursor.downField("fallbackModels").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-      Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
-    }
+    direct
+      .flatMap { node =>
+        val preferred = node.hcursor.downField("preferred").as[Option[String]].toOption.flatten
+        val fallbacks = node.hcursor.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
+        Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
+      }
+      .orElse {
+        val preferred = cursor.downField("preferredModel").as[Option[String]].toOption.flatten
+        val fallbacks = cursor.downField("fallbackModels").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
+        Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
+      }
 
   private def hasChain(c: AgentModelJson): Boolean = c.preferred.exists(_.trim.nonEmpty) || c.fallbacks.nonEmpty
 
   /** 链的最小 JSON 形（与 `AgentModelConfig` 的同名字段逐字对齐）。 */
   private final case class AgentModelJson(preferred: Option[String], fallbacks: List[String])
+
   private object AgentModelJson:
+
     given io.circe.Encoder[AgentModelJson] = io.circe.Encoder.instance { c =>
       Json.obj("preferred" -> c.preferred.asJson, "fallbacks" -> c.fallbacks.asJson)
     }
