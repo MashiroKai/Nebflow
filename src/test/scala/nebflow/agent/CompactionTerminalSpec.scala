@@ -84,7 +84,9 @@ class CompactionTerminalSpec extends FunSuite:
     val failure = Message(MessageRole.Assistant, Left(CompactionTerminal.failureText(thinkingOnlyErr)))
     assert(CompactionTerminal.failureReason(List(failure), None).isDefined)
     assert(
-      CompactionTerminal.failureReason(List(failure, Message(MessageRole.User, Left("next instruction"))), None).isEmpty,
+      CompactionTerminal
+        .failureReason(List(failure, Message(MessageRole.User, Left("next instruction"))), None)
+        .isEmpty,
       "a trailing User means this turn produced no assistant output yet — not a compaction terminal"
     )
     assert(CompactionTerminal.failureReason(Nil, None).isEmpty)

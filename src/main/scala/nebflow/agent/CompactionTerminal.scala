@@ -1,6 +1,6 @@
 package nebflow.agent
 
-import io.circe.{JsonObject}
+import io.circe.JsonObject
 import io.circe.syntax.*
 import nebflow.shared.*
 

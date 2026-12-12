@@ -2583,9 +2583,7 @@ object BackoffSupervisor:
                             taskStatus,
                             delivered = delivered
                           )
-                          .handleErrorWith(e =>
-                            logger.warn(s"delegate settlement note failed: ${e.getMessage}")
-                          ) *>
+                          .handleErrorWith(e => logger.warn(s"delegate settlement note failed: ${e.getMessage}")) *>
                         IO.pure(Behaviors.stopped[AgentEvent])
                     }
               }
