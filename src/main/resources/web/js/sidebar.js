@@ -4,7 +4,7 @@ import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand, getHomeUrl, HOME_URL, standSymbolSvg } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
-import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread } from './botUnread.js';
+import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread, markSessionUnread } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
@@ -2490,12 +2490,13 @@ function showSessionCtxMenu(x, y, sessionId) {
   menu.style.top = y + 'px';
 
   menu.querySelector('[data-action="mark-unread"]').addEventListener('click', () => {
-    state.markedUnreadSessions.add(sessionId);
+    // 统一口径（作者 2026-12-12 批 ②-b）：修前这里只写 markedUnreadSessions（侧栏自己
+    // 读），统一会话列表读未读计数 ⇒ 标了不亮。唯一写口 = botUnread.markSessionUnread
+    // （手动标记集 + 未读计数 + 服务端同步三面同一实现）。
     state.unreadSessions.delete(sessionId);
+    markSessionUnread(sessionId);
     persistUnread();
-    persistMarkedUnread();
     updateSessionStatus(sessionId);
-    void persistSessionUnread(sessionId, true);
     dismissCtxMenu();
   });
   menu.querySelector('[data-action="toggle-pin"]').addEventListener('click', () => {

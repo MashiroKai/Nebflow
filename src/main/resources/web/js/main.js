@@ -237,6 +237,8 @@ import { initFileSearch } from './fileSearch.js';
 import { initUsageDashboard } from './usageDashboard.js';
 import { initExplorer, refreshExplorer } from './explorer.js';
 import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView } from './chatView.js';
+// 前端未捕获报错上报（作者 2026-12-12 批 ⑥）。
+import { installFrontendErrorReport } from './frontendErrorReport.js';
 // 🔴 引用入口移入 footer 批（2026-11-02 11:00）的 initQuoteItemButton 接线随
 // 2026-11-03 10:11 ②（输入框引用图标移除）整链退役：本文件不再 import 该装配面。
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
@@ -374,6 +376,9 @@ state.dom = {
 };
 
 // ── Initialize ChatView ───────────────────────────────────────────────
+// 前端未捕获报错上报（作者 2026-12-12 批 ⑥）：组合根最先安装 —— 之后每一个
+// 装配步骤的异常都留得下定位信息（单行 `[nf-js-error]` + 环形缓冲/localStorage）。
+installFrontendErrorReport();
 initLightbox();
 // Single view instance for the main panel. The chatViews registry supports
 // future multi-view expansion — additional views can register via

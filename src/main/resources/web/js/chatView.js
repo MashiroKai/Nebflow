@@ -30,6 +30,52 @@ export function setActiveView(v) { activeView = v; }
 // this state.js accessor instead of statically importing this module.
 state.getActiveView = () => activeView;
 
+// ── User-gesture view resolution (author 2026-12-12 batch · 主根因) ────────────
+//
+// `activeView` is ws.js's DISPATCH-TIME global: it is rewritten from each frame's
+// sessionId and only restored inside the three popup-interceptor branches. A frame
+// of ANOTHER session (or of a session with no ChatView) therefore leaves it null /
+// pointing elsewhere for as long as that traffic keeps arriving — and every user
+// gesture handler that read it went dead: 引用按钮/右键引用 silently returned
+// false (msgQuote.startQuote), 附件引用 fell into the empty-view arm
+// (attachments.appendRefToActiveView), 插件卡注入 threw on `null.sessionId`
+// (input.injectUserMessage), 牌窗本地腿 judged the wrong session
+// (chat.msgTokenChip.lookupLocal).
+//
+// This is the ONE resolution口径 those handlers must use. It never reads the
+// dispatch-time global first: DOM ownership (the chat container the gesture
+// actually happened in) → the session the user is looking at (state.activeSessionId)
+// → the visible primary window. `activeView` survives only as the last resort so
+// that no existing caller can newly receive null.
+/**
+ * @param {Node|null} [anchorEl] element the user acted on (row / chip / attPreview host)
+ * @param {string} [preferredSessionId] session identity carried by the payload
+ *   (e.g. a quote descriptor's `sessionId`) — used when the gesture has no DOM anchor
+ * @returns {object|null} the ChatView that owns the gesture
+ */
+export function viewForUserAction(anchorEl, preferredSessionId) {
+  const anchor = anchorEl instanceof Node ? anchorEl : null;
+  if (anchor) {
+    for (const view of Object.values(chatViews)) {
+      const host = view && view.dom && view.dom.chat;
+      if (host && host.contains(anchor)) return view;
+    }
+  }
+  const sid = preferredSessionId || state.activeSessionId;
+  if (sid) {
+    const bound = findViewBySessionId(sid);
+    if (bound) return bound;
+  }
+  const primary = chatViews.primary;
+  if (primary && primary.mounted) return primary;
+  return activeView || null;
+}
+
+// Same cycle-cut accessor as getActiveView (see state.js comment): leaf modules
+// with no chatView.js import edge (msgQuote.js / chat/msgTokenChip.js) resolve
+// the gesture view through state.
+state.viewForUserAction = viewForUserAction;
+
 // ── Motion scope: the ONE window-role decision (UI-G, author 2026-10-03) ───
 //
 // Author ruling 19:59: 「只需要主Nebula有流式输出，气泡动画等效果，subagent窗口

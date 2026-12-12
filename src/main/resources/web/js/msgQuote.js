@@ -257,7 +257,7 @@ export function createMsgQuoteButton(itemDesc = null) {
         .find((stack) => !stack.popExpanded?.() && typeof stack.popQuoteState === 'function');
       const frontDesc = frontStack ? frontStack.popQuoteState()?.desc : null;
       if (frontDesc) startItemQuote(row, frontDesc);
-      else startQuote(resolveQuoteDesc(row, d));
+      else startQuote(resolveQuoteDesc(row, d), row);
     }
   });
   return btn;
@@ -271,7 +271,7 @@ export function createMsgQuoteButton(itemDesc = null) {
 export function startItemQuote(rowEl, itemDesc) {
   if (!itemDesc) return false;
   const base = (rowEl && /** @type {any} */ (rowEl).__nfQuoteDesc) || {};
-  return startQuote(resolveQuoteDesc(rowEl, { ...base, ...itemDesc }));
+  return startQuote(resolveQuoteDesc(rowEl, { ...base, ...itemDesc }), rowEl);
 }
 
 export function quoteRow(rowEl, itemDesc = null) {
@@ -279,7 +279,7 @@ export function quoteRow(rowEl, itemDesc = null) {
   if (itemDesc) return startItemQuote(rowEl, itemDesc);
   const base = /** @type {any} */ (rowEl).__nfQuoteDesc;
   if (!base && !(rowEl.dataset && rowEl.dataset.msgId)) return false;
-  return startQuote(resolveQuoteDesc(rowEl, base || {}));
+  return startQuote(resolveQuoteDesc(rowEl, base || {}), rowEl);
 }
 
 /** 徽章收敛：行内每个直属 footer 徽章补一枚引用按钮（复制钮右侧；徽章级幂等）。
@@ -387,7 +387,7 @@ function quoteKeyOf(src) {
 export function isQuotedTarget(d) {
   const key = quoteKeyOf(d || {});
   if (!key) return false;
-  const view = state.getActiveView && state.getActiveView();
+  const view = quoteView(d);
   if (!view || !Array.isArray(view.pendingAttachments)) return false;
   return quoteAttsOf(view.pendingAttachments).some(a => quoteKeyOf(a) === key);
 }
@@ -397,6 +397,16 @@ export function isQuotedTarget(d) {
  *  8 = 附件条单屏可读 + refs 帧体积可控。到顶后新增请求被拒（返回 false，
  *  既有引用态零变化，不静默顶掉别人的位）。 */
 export const MAX_PENDING_QUOTES = 8;
+
+/** 引用态宿主视图 = **用户手势**解析口径（作者 2026-12-12 批 · 主根因）。
+ *  🔴 禁读派发期全局 `activeView`（ws.js 按帧 sessionId 改写；别的会话来帧会把它
+ *  写成 null/别的会话 ⇒ 引用按钮与右键引用静默 return false）。统一走
+ *  chatView.viewForUserAction（DOM 归属 → 载荷 sessionId → 当前会话 → 主窗）。 */
+function quoteView(d, anchorEl) {
+  const helper = state.viewForUserAction;
+  if (!helper) return (state.getActiveView && state.getActiveView()) || null;
+  return helper(anchorEl || null, (d && d.sessionId) || '') || null;
+}
 
 /**
  * 进入/退出引用态（右键菜单「引用」/footer 引用按钮）。
@@ -419,9 +429,9 @@ function syncQuoteDraft(view) {
   }).catch(() => {});
 }
 
-export function startQuote(d) {
+export function startQuote(d, anchorEl) {
   if (!d) return false;
-  const view = state.getActiveView && state.getActiveView();
+  const view = quoteView(d, anchorEl);
   if (!view || !Array.isArray(view.pendingAttachments)) return false;
   if (!view.dom || !view.dom.attPreview) return false;   // 无附件条宿主 ⇒ 不进引用态
   const key = quoteKeyOf(d);
@@ -451,7 +461,7 @@ export function startQuote(d) {
 /** 取消/消费引用态（✕ 键、发送完成、排队三条路径共用；清**全部**引用牌 —
  *  单条移除走牌面 ✕（chat.js renderAttachmentPreview 的 splice 腿））。 */
 export function clearQuote() {
-  const view = state.getActiveView && state.getActiveView();
+  const view = quoteView(null, null);
   if (view && Array.isArray(view.pendingAttachments)) {
     for (let i = view.pendingAttachments.length - 1; i >= 0; i -= 1) {
       const a = view.pendingAttachments[i];
@@ -496,9 +506,10 @@ function siblingMediaAttsOf(rowEl) {
 }
 
 /** 行身份 + 附件的统一解析（右键菜单项 / footer 引用按钮同一链）：messageId/
- *  sessionId 单点注入口径不变，附件 = 描述符自带 ⇢ 兄弟媒体行合入。 */
+ *  sessionId 单点注入口径不变，附件 = 描述符自带 ⇢ 兄弟媒体行合入。
+ *  sessionId 由**手势口径**（行 DOM 归属 → 当前会话）解析，与引用落地视图同源。 */
 function resolveQuoteDesc(rowEl, d) {
-  const view = state.getActiveView && state.getActiveView();
+  const view = quoteView(d, rowEl);
   const isTextRow = !d.kind || d.kind === 'text';
   return {
     ...d,
@@ -517,7 +528,7 @@ export function quoteMenuItemForRow(rowEl, itemDesc = null) {
   const quoted = isQuotedTarget(desc);
   return {
     label: quoted ? t('messages.unquote') : t('messages.quote'),
-    onClick: () => startQuote(desc),
+    onClick: () => startQuote(desc, rowEl),
   };
 }
 

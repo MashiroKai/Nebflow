@@ -3817,26 +3817,31 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
   const targetSid = askSessionId || activeView.sessionId;
   try {
     showOptions(bubble, items, (answers, secretSlots, answerAttachments) => {
-      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        // askuser-secret 批（规格 §2 值通道）：密码题的值走 `secretSlots` 专用键
-        // （网关检出后直写 secrets——值不进普通 answers 通道、不进 .ui.json）。
-        // 无秘密题 ⇒ 与改前逐字节同帧（secretSlots 键缺席）。
-        // askuser-dragdrop 批（2026-10-19）：随卡回传的已落盘附件走 `attachments`
-        // 可选键（逐键解析向后兼容；空数组 ⇒ 键缺席，帧与改前逐字节同形）。
-        state.ws.send(JSON.stringify(askAnswerFrame({
-          sessionId: targetSid,
-          requestId,
-          answers,
-          secretSlots,
-          answerAttachments,
-        })));
-      }
-      // D6 批 F2: card-answer resolves the pending slot locally — the hub does
-      // not echo a frame for card answers, so this callback is the only
-      // resolution source on this path.
-      removePendingAsk(requestId);
-      broadcastAskState(targetSid, requestId);
-      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      // askuser-secret 批（规格 §2 值通道）：密码题的值走 `secretSlots` 专用键
+      // （网关检出后直写 secrets——值不进普通 answers 通道、不进 .ui.json）。
+      // 无秘密题 ⇒ 与改前逐字节同帧（secretSlots 键缺席）。
+      // askuser-dragdrop 批（2026-10-19）：随卡回传的已落盘附件走 `attachments`
+      // 可选键（逐键解析向后兼容；空数组 ⇒ 键缺席，帧与改前逐字节同形）。
+      // ③ 重连窗口（作者 2026-12-12）：未连上 ⇒ 入队 + 卡面「待发送」，不静默丢。
+      const settle = () => {
+        // D6 批 F2: card-answer resolves the pending slot locally — the hub does
+        // not echo a frame for card answers, so this callback is the only
+        // resolution source on this path.
+        removePendingAsk(requestId);
+        broadcastAskState(targetSid, requestId);
+        window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      };
+      const sent = sendAnswerFrame(askAnswerFrame({
+        sessionId: targetSid,
+        requestId,
+        answers,
+        secretSlots,
+        answerAttachments,
+      }), {
+        hostEl: () => bubble.querySelector('.option-box'),
+        onSent: settle,
+      });
+      if (sent) settle();
     }, t('chat.confirm'), () => {
       // askucancel 批位2（2026-10-08）：卡上「取消」改走 hub 取消原语（askUserCancel
       // 帧 → CancelRequest：kind 闸 + 发起方终结通知 + 幂等裁决 + Cancelled 时
@@ -3845,20 +3850,23 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
       // （reason=user-cancelled）广播 → closeAskUserCard 追加，本回调不自画终态行
       // （closeAskUserCard 对已带作答行的卡幂等跳过）；失败面 = askUserCancelResult
       // !ok → toast（main.js），卡保持既有 cancelBtn.onclick 锁定形态。
-      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        if (requestId) {
-          // 取消帧**唯一构造器**（askPending.cancelAskFrame）——待办条目侧「取消」
-          // 走的是同一个构造器 + 同一个卡片锁定单点（本批：两处取消同收口）。
-          state.ws.send(JSON.stringify(cancelAskFrame({ sessionId: targetSid, requestId, by: 'web' })));
-        } else {
-          // 理论不可达（live 卡恒带 requestId，hub 是唯一 id 源）；无 id 兜底保留
-          // 改前哨兵行为，不静默无操作。（同走 askAnswerFrame —— 帧只有一处构造。）
-          state.ws.send(JSON.stringify(askAnswerFrame({ sessionId: targetSid, answers: ['__cancelled__'] })));
-        }
-      }
-      removePendingAsk(requestId);
-      broadcastAskState(targetSid, requestId);
-      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      const settleCancel = () => {
+        removePendingAsk(requestId);
+        broadcastAskState(targetSid, requestId);
+        window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      };
+      // ③ 重连窗口（作者 2026-12-12）：取消帧同样不得静默丢弃 ⇒ 入队 + 待发送态。
+      const sentCancel = sendAnswerFrame(requestId
+        // 取消帧**唯一构造器**（askPending.cancelAskFrame）——待办条目侧「取消」
+        // 走的是同一个构造器 + 同一个卡片锁定单点（本批：两处取消同收口）。
+        ? cancelAskFrame({ sessionId: targetSid, requestId, by: 'web' })
+        // 理论不可达（live 卡恒带 requestId，hub 是唯一 id 源）；无 id 兜底保留
+        // 改前哨兵行为，不静默无操作。（同走 askAnswerFrame —— 帧只有一处构造。）
+        : askAnswerFrame({ sessionId: targetSid, answers: ['__cancelled__'] }), {
+        hostEl: () => bubble.querySelector('.option-box'),
+        onSent: settleCancel,
+      });
+      if (sentCancel) settleCancel();
     }, targetSid, requestId);
     // 附件行（顶层 `attachments`，整次提问层）：插位 = 卡内 `.option-btn-row` 之前，
     // 仍在「整次提问」语义层。🔴 不新增前端模块 / 不新增 CSS；`.`option-q` 与其后
@@ -4371,9 +4379,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // non-approving, same as the pre-escalation semantics).
     const approved = answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
     const doUpgrade = approved && upgradeMode && answers[0] === upgradeLabel ? upgradeMode : null;
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved, ...(requestId && { requestId }), ...(doUpgrade && { upgradeMode: doUpgrade }) }));
-    }
+    // ③ 重连窗口（作者 2026-12-12）：WS 不在 OPEN ⇒ 入队 + 卡面待发送态，行**不摘**
+    // （补发成功后由 onSent 摘行 —— 修前整帧丢失而卡照常消失）。
+    const sentAllow = sendAnswerFrame({ type: 'permissionAnswer', sessionId: targetSid, approved, ...(requestId && { requestId }), ...(doUpgrade && { upgradeMode: doUpgrade }) }, {
+      hostEl: () => cardBox,
+      onSent: () => { row.remove(); },
+    });
     if (requestId) removePendingAsk(requestId);
     if (doUpgrade) {
       // The escalation lands on the SAME application-level persisted mode as the
@@ -4393,7 +4404,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // the last history entry until toolEnd is recorded).
     state.answeredPermissions.add(targetSid);
     // Remove the permission prompt row from DOM immediately after answering
-    row.remove();
+    if (sentAllow) row.remove();
     window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
     // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
@@ -4405,14 +4416,15 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
       window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
       return;
     }
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved: false, ...(requestId && { requestId }) }));
-    }
+    const sentDeny = sendAnswerFrame({ type: 'permissionAnswer', sessionId: targetSid, approved: false, ...(requestId && { requestId }) }, {
+      hostEl: () => cardBox,
+      onSent: () => { row.remove(); },
+    });
     if (requestId) removePendingAsk(requestId);
     // Track denied permission (same reason as above)
     state.answeredPermissions.add(targetSid);
     // Remove the permission prompt row from DOM immediately after denying
-    row.remove();
+    if (sentDeny) row.remove();
     window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, undefined, requestId);
   // 事实块插到原卡内容流的最前面（问句之前）：完整调用信息 → 作用域一行 → 判定出处，
@@ -4432,6 +4444,44 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 只到第 7 参，第 8 参被静默丢弃 ⇒ 权限卡从未被贴标（js-types 的
   // `chat.js(3861,28): error TS2554: Expected 0-7 arguments, but got 8` 就是这条）。
   smartScroll();
+}
+
+// ── 答复帧投递（作者 2026-12-12 批 ③：重连窗口内答案静默丢弃）──────────────
+//
+// 修前四条作答腿（问答卡确认 / 问答卡取消 / 权限卡允许 / 权限卡拒绝）都是
+// `if (state.ws && readyState === OPEN) state.ws.send(...)` —— WS 不在 OPEN 时
+// **整帧丢失**，而卡片照常消失（用户以为答了）。修后统一走 sendWs：WS 未开 ⇒
+// 入有界补发队列（onopen 按序补发，绝不静默丢弃）；入队（返回 false）= 答案已
+// 收下但未发出 ⇒ 卡面转「待发送」锁定态（`data-answer-queued` + 明示一行），
+// **不摘卡**，补发成功回调里再走与直发腿逐字相同的收口（摘行/清 pending ask）。
+/**
+ * @param {object} frame 已构造好的答复帧（askAnswer / askUserCancel / permissionAnswer）
+ * @param {{hostEl?: () => (Element|null), onQueued?: () => void, onSent?: () => void}} [hooks]
+ * @returns {boolean} true = 已写入 socket（调用方按既有语义就地收口）
+ */
+function sendAnswerFrame(frame, hooks = {}) {
+  const queuedHint = () => {
+    const host = typeof hooks.hostEl === 'function' ? hooks.hostEl() : null;
+    if (host && host.isConnected) markAnswerQueued(host);
+    if (typeof hooks.onQueued === 'function') hooks.onQueued();
+  };
+  const sent = sendWs(frame, {
+    onSent: () => { if (typeof hooks.onSent === 'function') hooks.onSent(); },
+  });
+  if (!sent) queuedHint();
+  return sent;
+}
+
+/** 卡面「待发送」态（幂等；零新增 CSS —— 文案行随卡盒既有排版）。 */
+function markAnswerQueued(host) {
+  if (!host) return;
+  host.dataset.answerQueued = '1';
+  if (host.querySelector('.ask-answer-queued')) return;
+  const note = document.createElement('div');
+  note.className = 'ask-answer-queued';
+  note.textContent = t('askUser.answerQueued');
+  host.appendChild(note);
+  if (typeof smartScroll === 'function') smartScroll();
 }
 
 // ---------- Attachment preview ----------

@@ -5,7 +5,7 @@ import state, { uiBridge } from './state.js';
 import { EVENTS, emit } from './events.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
-import { activeView, setActiveView, chatViews, findViewBySessionId } from './chatView.js';
+import { activeView, setActiveView, chatViews, findViewBySessionId, viewForUserAction } from './chatView.js';
 import { sendWs, onReconnect, onMessage } from './ws.js';
 import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderAskBubble, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated } from './chat.js';
 import { selectionAskPending } from './selectionAsk.js';
@@ -1695,7 +1695,10 @@ export function injectUserMessage(text, options = {}) {
    *   - sessionId: target session (defaults to active)
    *   - silent: if true, don't render user bubble (for programmatic confirmations)
    */
-  const sessionId = options.sessionId || activeView.sessionId;
+  // 手势口径（作者 2026-12-12 批 · 主根因）：卡片交互提交不得读派发期全局
+  // activeView（别的会话来帧会把它写成 null ⇒ `null.sessionId` 直接抛错）。
+  const view = viewForUserAction(null, options.sessionId || '');
+  const sessionId = options.sessionId || (view && view.sessionId);
   if (!text || !text.trim()) {
     console.warn('[injectUserMessage] empty text');
     return false;
@@ -1716,6 +1719,13 @@ export function injectUserMessage(text, options = {}) {
 
   const trimmed = text.trim();
 
+  // 渲染腿（renderUserBubble / setBusy / armTurnConfirm 内部）仍读全局 activeView：
+  // 把**手势解析出**的视图临时置为活动视图，注入完成后还原原值。派发期全局被别的
+  // 会话改写（null）时，本条注入腿便不再抛 `null.dom`（作者 2026-12-12 批 · 主根因
+  // 受害点③）。全程同步，且还原条件是「仍是我置的那份」—— 不覆盖他人后续选择。
+  const prevActive = activeView;
+  if (view && prevActive !== view) setActiveView(view);
+
   // Render user bubble (unless silent)
   if (!options.silent) {
     renderUserBubble(trimmed, []);
@@ -1733,7 +1743,7 @@ export function injectUserMessage(text, options = {}) {
     attachments: [],
     clientMessageId,
     sessionId,
-    chatWidth: activeView.dom.chat?.clientWidth || 0
+    chatWidth: (view && view.dom && view.dom.chat && view.dom.chat.clientWidth) || 0
   });
 
   // Mark session as busy
@@ -1751,6 +1761,7 @@ export function injectUserMessage(text, options = {}) {
   // Safety timeout (same as normal send) —— freezetimeout B2: 到点只呈现，不发 interrupt
   armBusyWatchdogFor(sessionId);
 
+  if (prevActive !== view && activeView === view) setActiveView(prevActive);
   return true;
 }
 

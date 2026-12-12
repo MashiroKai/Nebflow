@@ -657,6 +657,7 @@ export function enhanceConvRowSwipe(row, opts) {
   let baseOffset = 0;
   let lock = null; // null | 'horizontal' | 'vertical'
   let captured = false;
+  let gesturePointerType = ''; // 手势指针类型（'mouse' ⇒ 走旁路判据，见 axisLock 批注）
 
   function lockHorizontal(pid) {
     lock = 'horizontal';
@@ -675,6 +676,9 @@ export function enhanceConvRowSwipe(row, opts) {
     const target = e.target;
     if (target instanceof Node && actions.contains(target)) return;
     pointerId = e.pointerId;
+    // 指针类型随手势记录（作者 2026-12-12 批 ⑤）：鼠标走 24px/2 倍判据旁路，
+    // 6px 手抖不再把点击判成横滑并吞掉。
+    gesturePointerType = e.pointerType || '';
     startX = e.clientX;
     startY = e.clientY;
     startTime = Date.now();
@@ -720,7 +724,7 @@ export function enhanceConvRowSwipe(row, opts) {
     const dy = e.clientY - startY;
 
     if (lock === null) {
-      const axis = resolveHorizontalPriorityAxis(dx, dy);
+      const axis = resolveHorizontalPriorityAxis(dx, dy, { pointerType: gesturePointerType });
       if (axis === 'y') {
         lock = 'vertical';
         pointerId = null;

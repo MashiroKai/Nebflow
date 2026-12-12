@@ -1,6 +1,6 @@
 // input.js 拆分（FE组件化批次四 2026-09-27）：附件与引用帧族（图片压缩/文件附件/纯引用帧闸/引用芯片/全局拖放） 可复用模块（行为保持）。
 import state from '../state.js';
-import { activeView, chatViews, setActiveView } from '../chatView.js';
+import { activeView, chatViews, setActiveView, viewForUserAction } from '../chatView.js';
 import { renderAttachmentPreview, updateAttachmentProgressUI } from '../chat.js';
 import { makeReference } from '../reference.js';
 import { uploadAttachmentBinary } from './uploader.js';
@@ -418,7 +418,10 @@ const CANVAS_DRAG_MIME = 'application/x-nebflow-ref';
  * @param {{attPreviewEl?:HTMLElement, attachments?:Array, focus?:boolean}} [target]
  */
 export function appendRefToActiveView(ref, target) {
-  const view = activeView || state.getActiveView?.();
+  // 手势口径（作者 2026-12-12 批 · 主根因）：禁再读派发期全局 activeView —— 别的
+  // 会话来帧会把它写成 null（explorer/canvas 引用因此静默失败）。锚 = 目标附件条
+  // 宿主（有则按 DOM 归属解析），否则按当前会话/主窗解析。
+  const view = viewForUserAction((target && target.attPreviewEl) || null);
   if (!view || !ref) return false;
   if (!Array.isArray(view.pendingAttachments)) view.pendingAttachments = [];
   view.pendingAttachments.push(ref);
