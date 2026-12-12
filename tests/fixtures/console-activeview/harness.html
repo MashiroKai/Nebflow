@@ -28,6 +28,7 @@
        __h.hbTick()                  → 心跳一排（hidden 保活腿的受控入口）
        __h.hbStats()                 → 心跳/保活诊断读数
        __h.setHidden(bool)           → 强制 document.visibilityState
+       __h.advanceClock(ms)          → 受控时钟前移（拍间隔断言的确定性来源）
        __h.axis(dx,dy,pointerType)   → 轴锁纯函数
        __h.mountSwipeRow()           → 真实会话行（enhanceConvRowSwipe）
        __h.swipeRowClicks()          → 行点击计数（冒泡相 listener 收到几次）
@@ -60,6 +61,15 @@
   <div id="fm-conversations"></div>
   <script type="module">
     const WEB = '/src/main/resources/web/js';
+
+    // ── 受控时钟（裁定一验收用）：只前进不后退的 Date.now 偏移量 ──
+    // 后台保活拍的现场形态是「setInterval 节流/对齐 + 亚毫秒抖动」，受控用例要把
+    // 拍间隔做成精确的 59999ms / 60000ms 才能复现「判未满而跳拍」。页面内唯一的
+    // 时钟读取点就是 ws.js 的拍内判定，故此覆盖只服务 spec，且偏移单调前进（不会
+    // 让任何既有读数倒流）。
+    let __clockOffset = 0;
+    const __realNow = Date.now.bind(Date);
+    Date.now = () => __realNow() + __clockOffset;
 
     // 静止 WebSocket 桩（导入 ws.js 之前装好）：基线树的前对照腿要靠 connect() 把
     // 入站派发体装起来，而静态服务器不会完成 WS 握手 ⇒ 真 socket 会 onclose →
@@ -331,6 +341,7 @@
         return ws.hbStats();
       },
       hbStats() { return ws.hbStats(); },
+      advanceClock(ms) { __clockOffset += ms; return Date.now(); },
 
       // ── ⑤ 轴锁 ──
       axis(dx, dy, pointerType) {

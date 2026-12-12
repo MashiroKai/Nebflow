@@ -1570,10 +1570,15 @@ let hbMaxRttMs = 0;        // 实测 RTT 高点（逐次成功后对折衰减：
 // ── 后台保活（作者 2026-12-12 批 ④：后台不发心跳 ⇒ 回前台必重连）────────────
 // 现场：后台期本拍直接 `hbMisses = 0; return;`（一帧不发）⇒ 服务端 90s 僵尸回收
 // 把连接判死，回前台 checkConnection 必走重连。修法只动**前端**（服务端
-// WebSocketRoutes.scala 正被 #4663 修改，避开）：hidden 期改为**低频**发 ping
-// （HIDDEN_KEEPALIVE_MS 一拍；浏览器后台定时器节流下限 = 1 次/分钟，仍 < 90s 回收
-// 窗），且仍然**不计 miss**——后台的「没回 pong」照旧不作数，只是入账水位继续推进。
-const HIDDEN_KEEPALIVE_MS = 60000;
+// WebSocketRoutes.scala 正被 #4663 修改，避开）：hidden 期每拍发 ping，且仍然
+// **不计 miss**——后台的「没回 pong」照旧不作数，只是入账水位继续推进。
+//
+// 为什么「每拍都发」而不是「距上次保活 ≥N 才发」（作者 2026-12-12 复核裁定一）：
+// 拍源是 setInterval(30s)，浏览器后台把定时器节流/对齐到 ≥60s，而**实际触发点带
+// 亚毫秒抖动**。任何「≥60000 才发」的闸都会落在抖动的对立面上：拍间隔 59999ms 时
+// 判未满而跳拍 ⇒ 后台变 120s 一发，贴死服务端 WsZombieGuard.ConsoleLiveness 的
+// deadAfter=90s。删掉这道闸即删掉整类抖动风险：后台每拍 = 浏览器给的节流拍本身
+// （≥60s 一拍，< 90s 回收窗），前台拍节奏不受影响（前台走 hbProbe 判死腿）。
 let hiddenKeepAliveAt = 0;
 let hiddenKeepAlives = 0;
 
@@ -1648,7 +1653,7 @@ export function hbStats() {
   };
 }
 
-/** 后台保活一拍（hidden 期低频 ping；不计 miss —— 见 HIDDEN_KEEPALIVE_MS 注）。
+/** 后台保活一拍（hidden 期 ping；不计 miss —— 见上方后台保活注）。
  *  @returns {boolean} 本次是否真的发出 */
 function hiddenKeepAlive() {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
@@ -1675,15 +1680,15 @@ export function _hbTestHooks() {
 const HB_BIG_FRAME_GATE_CHARS = 262144;
 
 /** 心跳一排（唯一定时实现；onopen 的 interval 与 _hbTestHooks().tick 共用）。
- *  前台 = 判死探针；后台 = 低频保活（发 ping、不计 miss —— 后台的「没回 pong」
- *  不是死连接，但服务端的僵尸回收只认入站水位，故必须继续发）。 */
+ *  前台 = 判死探针；后台 = 保活（发 ping、不计 miss —— 后台的「没回 pong」
+ *  不是死连接，但服务端的僵尸回收只认入站水位，故每拍都必须发）。 */
 function heartbeatTick() {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
   // 冻结/后台期**暂停计时**（freezetimeout B2 · 施工图 §4.1 B 面）：后台期间浏览器
   // 会掐/降频定时器，此刻的「没回 pong」不是 socket 死了，不能计入 miss。
   if (document.visibilityState === 'hidden') {
     hbMisses = 0;
-    if (Date.now() - hiddenKeepAliveAt >= HIDDEN_KEEPALIVE_MS) hiddenKeepAlive();
+    hiddenKeepAlive();
     return;
   }
   hbProbe();

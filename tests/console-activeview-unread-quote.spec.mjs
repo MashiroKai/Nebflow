@@ -16,7 +16,8 @@
 //      且写服务端；显式打开会话才清（②-a ②-b ②-c 同一存储口径）。
 //   D  重连窗口：WS 非 OPEN 时提交问答卡的答案必须进补发队列（不静默丢弃）、卡面
 //      转「待发送」且卡不摘；补发成功后按直发腿同一语义收口。
-//   E  hidden 期保活：后台拍必须低频发 ping（修前一帧不发 ⇒ 回前台必重连）。
+//   E  hidden 期保活：后台拍必须发 ping（修前一帧不发 ⇒ 回前台必重连）；拍间隔
+//      取受控值，59999ms 抖动与 60s 对齐拍都不得跳拍（裁定一）。
 //   F  鼠标点会话行：轻微横移（8px）不再被轴锁判成横滑并吞掉点击；触屏判据不变。
 //   G  前端 JS 报错上报：未捕获异常上报一次并可定位，重复报错被冷却闸压住（不刷屏）。
 //
@@ -239,7 +240,12 @@ await page.waitForFunction(() => window.__ready === true);
   ok('D3 连接恢复后按序补发（真帧到 socket）', r.afterFlush === 0 && r.sentTypes.includes('askUserAnswer'), JSON.stringify({ afterFlush: r.afterFlush, sent: r.sentTypes }));
 }
 
-// ─────────────────── E：hidden 期低频保活心跳（修前一帧不发）────────────────────
+// ─────────────────── E：hidden 期后台保活心跳（修前一帧不发）────────────────────
+// 裁定一（作者 2026-12-12 复核）：拍间隔必须做成受控值才能复现「判未满而跳拍」——
+// 拍源是 setInterval(30s)，浏览器后台节流/对齐到 ≥60s 且实际触发点带亚毫秒抖动，
+// 任何 `距上次保活 ≥60000 才发` 的闸都有一半概率跳拍（⇒ 120s 一发 ⇒ 服务端
+// WsZombieGuard.ConsoleLiveness deadAfter=90s 回收）。故 E2a/E2b 用受控时钟锁死：
+// ① 59999ms 间隔必须发；② 60s 对齐拍连续多拍每拍都发。
 {
   const r = await page.evaluate(() => {
     const h = window.__h;
@@ -247,15 +253,26 @@ await page.waitForFunction(() => window.__ready === true);
     h.setWs('open');
     const before = h.hbStats();
     h.setHidden(true);
-    const tick1 = h.hbTick();
-    const tick2 = h.hbTick();      // 冷却窗内（<60s）不再发
+    const tick1 = h.hbTick();                 // 后台第一拍
+    h.advanceClock(59999);                    // 亚毫秒抖动后的「差 1ms 未满 60s」
+    const tick2 = h.hbTick();                 // ① 必须照发（修前 60000 闸在此跳拍）
+    h.advanceClock(1);                        // 精确 60s 对齐拍
+    const tick3 = h.hbTick();                 // ② 对齐拍每拍都发
+    h.advanceClock(60000);
+    const tick4 = h.hbTick();                 // ② 连续对齐拍仍每拍都发
     const pings = h.sentFrames().map(s => { try { return JSON.parse(s).type; } catch { return 'raw'; } });
     h.setHidden(false);
     const tickVisible = h.hbTick();
-    return { before, tick1, tick2, pings, tickVisible };
+    return { before, tick1, tick2, tick3, tick4, pings, tickVisible };
   });
+  const sent = r.pings.filter(t => t === 'ping').length;
   ok('E1 后台一拍发出保活 ping（修前 hidden 直接 return，零帧）', r.pings.includes('ping'), JSON.stringify(r.pings));
-  ok('E2 保活计拍 ≥1 且仍在 60s 冷却窗内只发一拍', r.tick1.hiddenKeepAlives === 1 && r.tick2.hiddenKeepAlives === 1, JSON.stringify({ t1: r.tick1.hiddenKeepAlives, t2: r.tick2.hiddenKeepAlives }));
+  ok('E2a 拍间隔 59999ms 时仍必须发出保活（亚毫秒抖动不跳拍）',
+    r.tick2.hiddenKeepAlives === 2 && sent >= 2,
+    JSON.stringify({ t1: r.tick1.hiddenKeepAlives, t2: r.tick2.hiddenKeepAlives, sent }));
+  ok('E2b 60s 对齐拍连续多拍每拍都发（不出现 120s 空窗）',
+    r.tick4.hiddenKeepAlives === 4 && sent >= 4,
+    JSON.stringify({ t3: r.tick3.hiddenKeepAlives, t4: r.tick4.hiddenKeepAlives, sent }));
   ok('E3 后台拍不计 miss（不误判死连接）', r.tick2.misses === 0, JSON.stringify(r.tick2));
   ok('E4 回前台恢复判死探针（心跳仍会发 ping）', r.tickVisible.misses === 0, JSON.stringify(r.tickVisible));
 }
