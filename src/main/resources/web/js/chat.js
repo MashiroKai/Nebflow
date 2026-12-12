@@ -4338,7 +4338,17 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
      (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyMode`). */
   let upgradeLabel = null;
   let upgradeMode = null;
-  if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit')) {
+  if (toolName === 'stand plugin mount') {
+    /* 2026-12-12（插件挂载审批统一批，作者令「插件加载改为跟权限卡一样，如果全部放行
+       之后，就应该不弹卡」）：`stand plugin mount` 是宿主合成的会话级动作卡，引擎侧
+       判定（`ToolReversibility.askReason`）在全部放行档**根本不出卡** ⇒ 这张卡只可能
+       出现在 confirm-edits / auto-edits 两档，故唯一的升级落点就是 auto-all（点了即
+       经 applyPermissionUpgrade 落全局档位，后续挂载走「不弹卡」腿）。其余工具类
+       （Write/Edit、Bash/Curl）仍走下面那张既有的逐级梯子。 */
+    upgradeMode = 'auto-all';
+    upgradeLabel = t('chat.permUpgradeAutoAll');
+    permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoAllDesc'), cls: 'perm-upgrade-option' });
+  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit')) {
     upgradeMode = 'auto-edits';
     upgradeLabel = t('chat.permUpgradeAutoEdits');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoEditsDesc'), cls: 'perm-upgrade-option' });

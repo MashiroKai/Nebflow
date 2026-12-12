@@ -171,6 +171,24 @@ object ToolReversibility:
   private val SafeHttpMethods = Set("GET", "HEAD", "OPTIONS")
 
   /**
+   * 会话级**伪工具**（插件挂载）：不是注册工具，由宿主代码合成一次 `ToolCall` 走本
+   * 判定点与标准权限卡（`PresenceRoutes` 的 `POST /plugins/mount`）。
+   *
+   * 2026-12-12 作者令（插件挂载审批统一）：「插件加载改为跟权限卡一样，如果全部放行
+   * 之后，就应该不弹卡，然后处理逻辑也要和权限卡保持一致，包括超时等」。
+   * ⇒ 档位判定与其他工具**同一个函数**（[[askReason]]）：全部放行档判 `None` ⇒
+   * **不弹卡**直接放行；其余档位判 `Some(reason)` ⇒ 出标准权限卡。挂载侧不得再自判
+   * 档位（改前是「无条件出卡」，全部放行档也弹）。
+   */
+  val SessionPluginMountToolName: String = "stand plugin mount"
+
+  /**
+   * 与档位无关地**必须人工放行**的伪工具（当前唯一成员 = 插件挂载）。判定结果与
+   * 理由都出自本单点：除全部放行档外一律出卡，全部放行档由 `AutoAll` 分支判 None。
+   */
+  private val AlwaysConfirmTools: Set[String] = Set(SessionPluginMountToolName)
+
+  /**
    * 出卡理由 = **闸名 + 规则 id + 人话标签**（报障批 2026-11-19：审批卡此前只有
    * 「允许 Bash？」一行，用户无从知道为什么被拦 ⇒ 盲批）。本对象是「为什么出卡」
    * 的唯一后端来源；审批卡逐字照抄，前端零猜测。
@@ -187,19 +205,29 @@ object ToolReversibility:
         None
 
       case SafetyMode.AutoEdits =>
-        // Write/Edit auto-approved, Bash still checked
-        if EditTools.contains(toolName) then None
+        // Write/Edit auto-approved, Bash still checked; 伪工具（插件挂载）照档位判
+        if AlwaysConfirmTools.contains(toolName) then Some(alwaysConfirmReason(toolName))
+        else if EditTools.contains(toolName) then None
         else if toolName == "Bash" then bashReason(input)
         else if toolName == "Curl" then curlReason(input)
         else None // all other tools (Read, Grep, MCP, ScriptTool, etc.) auto-approved
 
       case SafetyMode.ConfirmEdits =>
         // Write/Edit need confirmation, Bash checked, others auto-approved
-        if EditTools.contains(toolName) then
+        if AlwaysConfirmTools.contains(toolName) then Some(alwaysConfirmReason(toolName))
+        else if EditTools.contains(toolName) then
           Some(AskReason("ToolReversibility.edit-tools", "tool.write-needs-confirm", "写类工具：逐次确认档下需人工放行"))
         else if toolName == "Bash" then bashReason(input)
         else if toolName == "Curl" then curlReason(input)
         else None // all other tools auto-approved
+
+  /** 伪工具的出卡理由（与工具类理由同形：闸名 + 规则 id + 人话标签）。 */
+  private def alwaysConfirmReason(toolName: String): AskReason =
+    AskReason(
+      "ToolReversibility.always-confirm",
+      "tool.session-action-needs-confirm",
+      s"$toolName：会话级动作，本档位需人工放行"
+    )
 
   def isReversible(toolName: String, input: JsonObject, mode: SafetyMode): Boolean =
     askReason(toolName, input, mode).isEmpty

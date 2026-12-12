@@ -284,14 +284,27 @@ private[gateway] object PresenceRoutes:
 
   /**
    * dynload-layer2 第二层挂载编排（`stand plugin mount` → POST /api/plugins/mount）。
-   * 守门链 + 确认卡 + acquire + 账本记账 + 会话通知，全部显式失败（fail-closed）：
-   * 拒绝 / 超时 / acquire 失败 ⇒ 账本零写入。挂载语义与参数见路由注释与
-   * [[nebflow.core.plugin.SessionPluginMounts]]。
+   * 守门链 + **标准权限卡** + acquire + 账本记账 + 会话通知，全部显式失败
+   * （fail-closed）：拒绝 / 超时 / acquire 失败 ⇒ 账本零写入。挂载语义与参数见路由
+   * 注释与 [[nebflow.core.plugin.SessionPluginMounts]]。
+   *
+   * 2026-12-12 作者令（插件挂载审批统一）：「这个插件加载改为跟权限卡一样，如果全部
+   * 放行之后，就应该不弹卡，然后处理逻辑也要和权限卡保持一致，包括超时等」。
+   * 改前本编排自带一套询问语义（无条件出卡、CLI 私房 `waitSecs`、超时发
+   * `CloseRequest` 销毁槽位、dangerLevel 写死 1）——同一件事两套机制，全部放行档也
+   * 弹卡。现收敛到标准工具审批链的同一批单点，本文件不再自判档位、不自组卡帧、
+   * 不自带计时器：
+   *   ① 档位判定 = `ToolReversibility.askReason`（全部放行档 ⇒ None ⇒ **不弹卡**直接
+   *      放行；其余档位 ⇒ 出卡）——与 `AgentSessionExecution` 的工具判定同一函数；
+   *   ② 卡帧 = `PermissionCardDetail.frame`（与标准工具卡同一组装点）；
+   *   ③ 有界等待 = `AgentCore.awaitPermissionDecisionBounded` +
+   *      `AgentCore.permissionWaitTimeoutMs`（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`）；
+   *   ④ 超时撤卡 = `InteractionHub.markWaitTimedOut`（`TimeoutRequest`：槽位保留、
+   *      卡片可迟到作答），且迟到「允许」仍会补做挂载（见 [[mountAfterCard]]）。
    */
   private def mountPluginIntoSession(
     session: String,
     plugin: String,
-    waitSecs: Int,
     sharedResources: nebflow.agent.SharedResources
   ): IO[Response[IO]] =
     val cfg = nebflow.core.DynamicToolLoadConfig.snapshot()
@@ -341,177 +354,17 @@ private[gateway] object PresenceRoutes:
             )
           )
           outcome <-
-            (
-              if pre then
-                IO.pure(
-                  Right(
-                    Json.obj(
-                      "status" -> "already-mounted".asJson,
-                      "plugin" -> p.name.asJson,
-                      "detail" -> "this plugin is already mounted for the session (idempotent no-op, ledger unchanged)".asJson
-                    )
+            if pre then
+              IO.pure(
+                Right(
+                  Json.obj(
+                    "status" -> "already-mounted".asJson,
+                    "plugin" -> p.name.asJson,
+                    "detail" -> "this plugin is already mounted for the session (idempotent no-op, ledger unchanged)".asJson
                   )
                 )
-              else
-                sharedResources.interactionHubRef.get.flatMap {
-                  case None =>
-                    // Hub 不在场（早期 boot / 特殊测试装配）⇒ fail-closed：确认卡不可达
-                    // = 挂载不可用，绝不静默放行（改令第 2 条：不自行放宽）。
-                    IO.pure(Left("interaction hub unavailable — the confirmation card cannot be shown; mount refused"))
-                  case Some(hub) =>
-                    sharedResources.effectiveSafetyMode.flatMap { mode =>
-                      val rid = nebflow.shared.InteractionRequestId.forPermission()
-                      val call = nebflow.shared.ToolCall(
-                        id = rid,
-                        name = "stand plugin mount",
-                        input = JsonObject("plugin" -> Json.fromString(p.name), "session" -> Json.fromString(session))
-                      )
-                      val detail = nebflow.core.PermissionCardDetail.build(
-                        call,
-                        cwd = "",
-                        mode = mode,
-                        reason = Some(
-                          nebflow.core.ToolReversibility.AskReason(
-                            "SessionPluginMounts",
-                            "dynload.agentLoad.mount",
-                            s"把插件 ${p.name} 挂进会话（工具/技能/MCP 授权一并生效，下一轮起可用）"
-                          )
-                        ),
-                        isRemoteExec = false,
-                        deviceName = "local",
-                        diffPreview = None
-                      )
-                      val permJson = Json.obj(
-                        "type" -> "askPermission".asJson,
-                        "toolName" -> "stand plugin mount".asJson,
-                        "summary" -> s"Plugin mount: ${p.name} → session $session".asJson,
-                        "input" -> call.input.asJson,
-                        "dangerLevel" -> 1.asJson,
-                        "safetyMode" -> nebflow.core.SafetyMode.toString(mode).asJson,
-                        "permDetail" -> detail.asJson
-                      )
-                      val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
-                      // tell 是 IO（ActorRef.! 返回 IO[Unit]）——必须串进链里跑，
-                      // 裸语句不会投递（e2e 实测卡未进 hub 的根因）。
-                      (hub ! nebflow.actor.InteractionHubCommand.Request(
-                        nebflow.actor.InteractionRequest(
-                          requestId = rid,
-                          kind = nebflow.actor.InteractionKind.Permission,
-                          payload = permJson,
-                          reply = nebflow.actor.InteractionReply.PermissionReply(deferred),
-                          rootSessionId = rootSessionId,
-                          sourceAgent = "stand plugin mount (agent-initiated)",
-                          sourceSession = session
-                        )
-                      )) *>
-                        // 有界等待（CLI 侧同步回执；超时 = 先按 requestId 精确撤卡再失败关闭，
-                        // 与 askUserPermission 的有界等待同纪律）。
-                        deferred.get.timeout(waitSecs.seconds).attempt.flatMap {
-                          case Right(approved) =>
-                            if approved then
-                              sharedResources.pluginMcp.acquire(session, List(p)).flatMap {
-                                case Left(err) =>
-                                  IO(
-                                    nebflow.core.plugin.SessionPluginMounts.audit(
-                                      nebflow.core.plugin.DynLoadObservation.MountDenied,
-                                      session,
-                                      p.name,
-                                      Map("reason" -> "acquire-failed", "detail" -> err.take(200))
-                                    )
-                                  ).as(Left(s"plugin MCP acquire failed — nothing mounted: $err"))
-                                case Right(grant) =>
-                                  val rec =
-                                    nebflow.core.plugin.SessionPluginMounts.recordFrom(session, p, grant.serverIds)
-                                  nebflow.core.plugin.SessionPluginMounts.record(rec) match
-                                    case mounted: nebflow.core.plugin.SessionPluginMounts.Mounted =>
-                                      // 会话通知（ImmediateInput：turn 边界注入，Idle 唤醒）——
-                                      // 工具面下一腿装配生效（StaticWire 批量）。
-                                      // tell 串链（ActorRef.! 返回 IO，裸语句不投递）。
-                                      recordOpt
-                                        .map { rec0 =>
-                                          rec0.ref ! nebflow.actor.AgentCommand.ImmediateInput(
-                                            text =
-                                              s"<system-reminder>\nPlugin '${p.name}' was mounted into this session via `stand plugin mount` (user approved). " +
-                                                "Its tools are in your tools array from your next turn; use `stand plugin available` to review. " +
-                                                s"Skills: ${
-                                                    if rec.skills.isEmpty then "none"
-                                                    else rec.skills.map(_.id).mkString(", ")
-                                                  }.\n</system-reminder>",
-                                            source = Some("dynload-mount"),
-                                            eventType = Some("plugin-mounted"),
-                                            fromUser = false
-                                          )
-                                        }
-                                        .getOrElse(IO.unit) *>
-                                        IO(
-                                          nebflow.core.plugin.SessionPluginMounts.audit(
-                                            nebflow.core.plugin.DynLoadObservation.MountApproved,
-                                            session,
-                                            p.name,
-                                            Map(
-                                              "serverIds" -> grant.serverIds.mkString(","),
-                                              "tools" -> rec.toolNames.mkString(",")
-                                            )
-                                          )
-                                        ).as(
-                                          Right(
-                                            Json.obj(
-                                              "status" -> "mounted".asJson,
-                                              "plugin" -> p.name.asJson,
-                                              "serverIds" -> grant.serverIds.asJson,
-                                              "tools" -> rec.toolNames.asJson,
-                                              "skills" -> rec.skills.map(_.id).asJson,
-                                              "detail" -> "tools join the tools array on the session's next turn (batch load)".asJson
-                                            )
-                                          )
-                                        )
-                                    case _: nebflow.core.plugin.SessionPluginMounts.AlreadyMounted =>
-                                      IO.pure(
-                                        Right(
-                                          Json.obj(
-                                            "status" -> "already-mounted".asJson,
-                                            "plugin" -> p.name.asJson,
-                                            "detail" -> "concurrent mount already recorded (idempotent, ledger unchanged)".asJson
-                                          )
-                                        )
-                                      )
-                              }
-                            else
-                              IO(
-                                nebflow.core.plugin.SessionPluginMounts
-                                  .audit(
-                                    nebflow.core.plugin.DynLoadObservation.MountDenied,
-                                    session,
-                                    p.name,
-                                    Map("reason" -> "card-denied")
-                                  )
-                              ).as(
-                                Left(
-                                  s"mount of '${p.name}' was denied on the confirmation card — nothing was mounted"
-                                )
-                              )
-                          case Left(_) =>
-                            // 超时：先撤卡（CloseRequest 按 requestId 精确）再失败关闭。
-                            // tell 串链（同上：裸语句不投递）。
-                            (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)) *>
-                              IO(
-                                nebflow.core.plugin.SessionPluginMounts
-                                  .audit(
-                                    nebflow.core.plugin.DynLoadObservation.MountDenied,
-                                    session,
-                                    p.name,
-                                    Map("reason" -> "card-timeout")
-                                  )
-                              ).as(
-                                Left(
-                                  s"confirmation card for '${p.name}' timed out after ${waitSecs}s — nothing was mounted; " +
-                                    "re-run `stand plugin mount` if approval is still wanted"
-                                )
-                              )
-                        }
-                    }
-                }
-            )
+              )
+            else mountAfterCard(session, rootSessionId, p, recordOpt.map(_.ref), sharedResources)
         yield outcome)
           .flatMap {
             case Right(json) => Ok(json)
@@ -524,6 +377,213 @@ private[gateway] object PresenceRoutes:
           }
       yield res
     )
+
+  /**
+   * 挂载的**审批腿**（标准权限卡机制的唯一接线处）：档位判定 ⇒ （全部放行档）直接
+   * 挂载 /（其余档位）标准卡 ⇒ 同一有界等待 ⇒ 同一超时撤卡 ⇒ 挂载或失败关闭。
+   * 零私房计时器、零自组帧、零自判档位。
+   */
+  private def mountAfterCard(
+    session: String,
+    rootSessionId: String,
+    p: nebflow.core.plugin.PluginRegistry.PluginDef,
+    agentRef: Option[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]],
+    sharedResources: nebflow.agent.SharedResources
+  ): IO[Either[String, Json]] =
+    sharedResources.effectiveSafetyModeFor(Some(session)).flatMap { mode =>
+      val modeStr = nebflow.core.SafetyMode.toString(mode)
+      val rid = nebflow.shared.InteractionRequestId.forPermission()
+      val call = nebflow.shared.ToolCall(
+        id = rid,
+        name = nebflow.core.ToolReversibility.SessionPluginMountToolName,
+        input = JsonObject("plugin" -> Json.fromString(p.name), "session" -> Json.fromString(session))
+      )
+      nebflow.core.ToolReversibility.askReason(call.name, call.input, mode) match
+        case None =>
+          // 全部放行档：与标准工具判定同一个函数给出的「不需要人工放行」⇒ 不弹卡。
+          mountApproved(session, p, agentRef, sharedResources, approval = "auto-all（全部放行档，不弹卡）")
+        case Some(gateReason) =>
+          sharedResources.interactionHubRef.get.flatMap {
+            case None =>
+              // Hub 不在场（早期 boot / 特殊测试装配）⇒ fail-closed：确认卡不可达
+              // = 需要人工放行的档位下挂载不可用，绝不静默放行（不自行放宽）。
+              IO.pure(Left("interaction hub unavailable — the permission card cannot be shown; mount refused"))
+            case Some(hub) =>
+              // 理由 = 判定闸给的理由（闸名/规则 id 出自 ToolReversibility），人话标签
+              // 由挂载侧按具体插件补全（卡面说清「挂哪个插件进哪个会话」）。
+              val reason = gateReason.copy(label = s"把插件 ${p.name} 挂进会话（工具/技能/MCP 授权一并生效，下一轮起可用）")
+              val permDetail = nebflow.core.PermissionCardDetail.build(
+                call,
+                cwd = "",
+                mode = mode,
+                reason = Some(reason),
+                isRemoteExec = false,
+                deviceName = "local",
+                diffPreview = None
+              )
+              val permJson = nebflow.core.PermissionCardDetail.frame(
+                call,
+                mode,
+                summary = s"Plugin mount: ${p.name} → session $session",
+                permDetail
+              )
+              val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
+              // 卡面档位 = 会话「不再弹此卡」的判据所在：非全部放行档 ⇒ 前端按标准递进
+              // 链给出「允许并全部放行」选项（chat.js 的同一处梯子），点了就把全局档位
+              // 落成 auto-all ⇒ 后续挂载走上面的 None 腿，不再弹卡。
+              // 等待上限与标准工具卡**同一个读点**（不再有 CLI `--wait-secs` 第二条时间轴）。
+              val waitMs = AgentCore.permissionWaitTimeoutMs
+              (hub ! nebflow.actor.InteractionHubCommand.Request(
+                nebflow.actor.InteractionRequest(
+                  requestId = rid,
+                  kind = nebflow.actor.InteractionKind.Permission,
+                  payload = permJson,
+                  reply = nebflow.actor.InteractionReply.PermissionReply(deferred),
+                  rootSessionId = rootSessionId,
+                  sourceAgent = nebflow.core.ToolReversibility.SessionPluginMountToolName + " (host-synthesized)",
+                  sourceSession = session
+                )
+              )) *>
+                AgentCore
+                  .awaitPermissionDecisionBounded(
+                    deferred,
+                    waitMs,
+                    nebflow.agent.InteractionHub.markWaitTimedOut(Some(hub), Some(rid))
+                  )
+                  .flatMap {
+                    case AgentCore.PermissionWaitOutcome.Answered(true) =>
+                      mountApproved(session, p, agentRef, sharedResources, approval = s"card（$modeStr 档人工放行）")
+                    case AgentCore.PermissionWaitOutcome.Answered(false) =>
+                      IO(
+                        nebflow.core.plugin.SessionPluginMounts.audit(
+                          nebflow.core.plugin.DynLoadObservation.MountDenied,
+                          session,
+                          p.name,
+                          Map("reason" -> "card-denied", "mode" -> modeStr)
+                        )
+                      ).as(
+                        Left(
+                          s"${AgentCore.denialMessage(call.name, 1)} — plugin '${p.name}' was not mounted"
+                        )
+                      )
+                    case AgentCore.PermissionWaitOutcome.TimedOut(afterMs) =>
+                      IO(
+                        nebflow.core.plugin.SessionPluginMounts.audit(
+                          nebflow.core.plugin.DynLoadObservation.MountDenied,
+                          session,
+                          p.name,
+                          Map("reason" -> "card-timeout", "mode" -> modeStr)
+                        )
+                      ) *>
+                        // 迟到批准仍生效（与标准工具卡同一契约：超时只标记、槽位与卡片保留，
+                        // 用户之后点「允许」照样落地）。本次 HTTP 回执已按失败关闭收口，迟到
+                        // 的放行由这条后台腿补做挂载并通知会话；迟到的「拒绝」= 无动作。
+                        // 后台腿与 hub 槽位同寿（作答即结束；槽位随会话关闭回收，fiber 由
+                        // 进程退出回收——一笔挂起 fiber 的代价，远小于「点了允许却什么都没发生」）。
+                        deferred.get
+                          .flatMap { approved =>
+                            if approved then
+                              mountApproved(
+                                session,
+                                p,
+                                agentRef,
+                                sharedResources,
+                                approval = s"card-late（$modeStr 档迟到放行）"
+                              ).void
+                            else IO.unit
+                          }
+                          .start
+                          .void
+                          .as(
+                            Left(
+                              AgentCore.permissionWaitTimedOutMessage(
+                                afterMs,
+                                s"—— 插件 '${p.name}' 本次未挂载（卡片保留，迟到点「允许」会在后台补挂）"
+                              )
+                            )
+                          )
+                  }
+          }
+    }
+
+  /**
+   * 挂载的**执行腿**（审批通过后与全部放行档共用）：acquire 按需启动 MCP ＋ 账本
+   * 记账（单调幂等）＋ ImmediateInput 会话通知 ＋ 审计。`approval` 只进审计（可归因）。
+   */
+  private def mountApproved(
+    session: String,
+    p: nebflow.core.plugin.PluginRegistry.PluginDef,
+    agentRef: Option[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]],
+    sharedResources: nebflow.agent.SharedResources,
+    approval: String
+  ): IO[Either[String, Json]] =
+    sharedResources.pluginMcp.acquire(session, List(p)).flatMap {
+      case Left(err) =>
+        IO(
+          nebflow.core.plugin.SessionPluginMounts.audit(
+            nebflow.core.plugin.DynLoadObservation.MountDenied,
+            session,
+            p.name,
+            Map("reason" -> "acquire-failed", "detail" -> err.take(200), "approval" -> approval)
+          )
+        ).as(Left(s"plugin MCP acquire failed — nothing mounted: $err"))
+      case Right(grant) =>
+        val rec = nebflow.core.plugin.SessionPluginMounts.recordFrom(session, p, grant.serverIds)
+        nebflow.core.plugin.SessionPluginMounts.record(rec) match
+          case mounted: nebflow.core.plugin.SessionPluginMounts.Mounted =>
+            // 会话通知（ImmediateInput：turn 边界注入，Idle 唤醒）——工具面下一腿
+            // 装配生效（StaticWire 批量）。tell 串链（ActorRef.! 返回 IO，裸语句不投递）。
+            agentRef
+              .map { ref =>
+                ref ! nebflow.actor.AgentCommand.ImmediateInput(
+                  text =
+                    s"<system-reminder>\nPlugin '${p.name}' was mounted into this session via `stand plugin mount`. " +
+                      "Its tools are in your tools array from your next turn; use `stand plugin available` to review. " +
+                      s"Skills: ${
+                          if rec.skills.isEmpty then "none"
+                          else rec.skills.map(_.id).mkString(", ")
+                        }.\n</system-reminder>",
+                  source = Some("dynload-mount"),
+                  eventType = Some("plugin-mounted"),
+                  fromUser = false
+                )
+              }
+              .getOrElse(IO.unit) *>
+              IO(
+                nebflow.core.plugin.SessionPluginMounts.audit(
+                  nebflow.core.plugin.DynLoadObservation.MountApproved,
+                  session,
+                  p.name,
+                  Map(
+                    "serverIds" -> grant.serverIds.mkString(","),
+                    "tools" -> rec.toolNames.mkString(","),
+                    "approval" -> approval
+                  )
+                )
+              ).as(
+                Right(
+                  Json.obj(
+                    "status" -> "mounted".asJson,
+                    "plugin" -> p.name.asJson,
+                    "serverIds" -> grant.serverIds.asJson,
+                    "tools" -> rec.toolNames.asJson,
+                    "skills" -> rec.skills.map(_.id).asJson,
+                    "approval" -> approval.asJson,
+                    "detail" -> "tools join the tools array on the session's next turn (batch load)".asJson
+                  )
+                )
+              )
+          case _: nebflow.core.plugin.SessionPluginMounts.AlreadyMounted =>
+            IO.pure(
+              Right(
+                Json.obj(
+                  "status" -> "already-mounted".asJson,
+                  "plugin" -> p.name.asJson,
+                  "detail" -> "concurrent mount already recorded (idempotent, ledger unchanged)".asJson
+                )
+              )
+            )
+    }
 
   def routes(wsb: WebSocketBuilder2[IO], ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -2534,13 +2594,14 @@ private[gateway] object PresenceRoutes:
             yield result
         }
 
-      // POST /plugins/mount {"session","plugin","waitSecs"?} — 加载面：整插件挂载进
-      // 当前会话。守门链（SessionPluginMounts.guard 单点）：开关 → 已安装受信 →
-      // 派发许可内（既有项目侧口径，不放宽）；随后**确认卡**（InteractionHub
-      // Permission 卡，复用既有权限卡机制——改令第 2 条：既有许可模型没有「会话
-      // 中途由 agent 发起挂载」维，补卡不自行放宽）。批准后：PluginMcpManager.acquire
-      // 按需启动 MCP ＋ 账本记账（单调幂等）＋ ImmediateInput 通知会话（工具下一腿
-      // StaticWire 批量进 tools、技能知识进尾部）。拒绝/超时 = 账本零写入（fail-closed）。
+      // POST /plugins/mount {"session","plugin"} — 加载面：整插件挂载进当前会话。
+      // 守门链（SessionPluginMounts.guard 单点）：开关 → 已安装受信 → 派发许可内（既有
+      // 项目侧口径，不放宽）；随后**标准权限卡机制**（2026-12-12 统一批：档位判定 /
+      // 卡帧 / 有界等待 / 超时撤卡全部复用工具审批链的单点 ⇒ 全部放行档不弹卡）。
+      // 批准后：PluginMcpManager.acquire 按需启动 MCP ＋ 账本记账（单调幂等）＋
+      // ImmediateInput 通知会话（工具下一腿 StaticWire 批量进 tools、技能知识进尾部）。
+      // 拒绝/超时 = 账本零写入（fail-closed）。等待上限 = 标准权限等待超时
+      // （`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，缺省 10min），请求体不再带 `waitSecs`。
       case req @ POST -> Root / "plugins" / "mount" =>
         withAuth(req) {
           req.as[Json].attempt.flatMap {
@@ -2548,10 +2609,9 @@ private[gateway] object PresenceRoutes:
             case Right(body) =>
               val sessionOpt = body.hcursor.downField("session").as[String].toOption.map(_.trim).filter(_.nonEmpty)
               val pluginName = body.hcursor.downField("plugin").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-              val waitSecs = body.hcursor.downField("waitSecs").as[Int].toOption.map(_.max(10).min(900)).getOrElse(240)
               (sessionOpt, pluginName) match
                 case (Some(session), Some(plugin)) if isValidAgentName(plugin) =>
-                  mountPluginIntoSession(session, plugin, waitSecs, sharedResources)
+                  mountPluginIntoSession(session, plugin, sharedResources)
                 case _ =>
                   // 无会话标识（或会话/插件名缺失）⇒ 只许查询、拒绝加载（改令第 1 条）。
                   BadRequest(

@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "change": "plugin-mount-permission-unify",
+  "mappings": [
+    {
+      "requirement": "PMU-REQ-001",
+      "scenario": "PMU-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/permissions.scala",
+        "src/main/scala/nebflow/gateway/PresenceRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/PluginMountPermissionUnifySpec.scala",
+          "name": "全部放行档（auto-all）：插件挂载零卡帧、零槽位，直接完成挂载"
+        }
+      ]
+    },
+    {
+      "requirement": "PMU-REQ-002",
+      "scenario": "PMU-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/PresenceRoutes.scala",
+        "src/main/scala/nebflow/core/PermissionCardDetail.scala",
+        "src/main/scala/nebflow/core/permissions.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/PluginMountPermissionUnifySpec.scala",
+          "name": "非全部放行档（confirm-edits）：出标准权限卡帧（判定/帧形状与工具审批卡同源），允许后挂载"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/AgentLoadMountE2ESpec.scala",
+          "name": "E2E 挂载面: 守门→确认卡→批准→acquire 起真 MCP→账本单调→会话收到挂载通知"
+        }
+      ]
+    },
+    {
+      "requirement": "PMU-REQ-002",
+      "scenario": "PMU-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/chat.js",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/core/permissions.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/PluginMountPermissionUnifySpec.scala",
+          "name": "全部放行档（auto-all）：插件挂载零卡帧、零槽位，直接完成挂载"
+        }
+      ]
+    },
+    {
+      "requirement": "PMU-REQ-003",
+      "scenario": "PMU-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/PresenceRoutes.scala",
+        "src/main/scala/nebflow/agent/AgentCore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/PluginMountPermissionUnifySpec.scala",
+          "name": "非全部放行档（auto-edits）：卡上拒绝 ⇒ 账本零写入 + 标准拒绝文案"
+        }
+      ]
+    },
+    {
+      "requirement": "PMU-REQ-004",
+      "scenario": "PMU-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/PresenceRoutes.scala",
+        "src/main/scala/nebflow/agent/AgentCore.scala",
+        "src/main/scala/nebflow/agent/InteractionHub.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/PluginMountPermissionUnifySpec.scala",
+          "name": "等待超时：与标准权限卡同一超时读点 + TimeoutRequest（槽位保留），迟到允许仍补挂"
+        }
+      ]
+    }
+  ]
+}
