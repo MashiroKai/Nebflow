@@ -7,6 +7,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.core.compact.*
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.*
 
 /**
@@ -97,10 +98,15 @@ private[agent] object AgentCompactionHandlers:
     val pending = state.pendingCompaction
     val now = System.currentTimeMillis()
     logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "compaction-failed", s"err=$err")
-    val failedState = state
+    // P1（2026-12-12 作者令「确保失败轮可从 checkpoint 恢复」）：先摘掉压缩轮的临时
+    // 输入（摘要指令 reminder）再落盘——失败轮的 checkpoint 必须是**可续跑的历史**，
+    // 而不是停在「Stop your current task… 请给我摘要」这句指令上（旧行为把 reminder
+    // 原样存进转录，恢复轮一上来就被要求总结而不是继续干活）。
+    val failedState = dropCompactionScratch(state)
       .withPendingCompaction(None)
       .withCompactionFailures(state.compactionFailures + 1)
       .withLastCompactionFailureAt(now)
+      .withCompactionTextRetries(0)
     for
       _ <- ctx.forkTurn(
         emitStreamIO(
@@ -122,7 +128,9 @@ private[agent] object AgentCompactionHandlers:
             parentRef,
             failedState,
             Some(replyTo),
-            s"Context compaction failed: $err.",
+            // P0-2（2026-12-12）：终稿带 `compact_failed` 机读锚 ⇒ 监督者绝不把它当
+            // 普通终稿结算 completed（见 [[CompactionTerminal]] / BackoffSupervisor）。
+            CompactionTerminal.failureText(err),
             None,
             None,
             textAlreadyStreamed = false,
@@ -135,6 +143,88 @@ private[agent] object AgentCompactionHandlers:
     yield result
     end for
   end handleCompactFailure
+
+  // ============================================================
+  // Empty summary text (thinking-only) — P0-1, 2026-12-12
+  // ============================================================
+
+  /**
+   * Compact 相位返回**空正文**（thinking-only）的处置腿（P0-1，2026-12-12 作者令
+   * 「摘要相位返回 thinking-only 时显式重试/降级，不让整轮直接失败」）。
+   *
+   * 落盘实证：`Context compaction failed: Compact phase returned no text (thinking-only
+   * response)` 在长会话（298 msgs、9 次 resumed-in-place）里直接把整轮判死。空正文
+   * 是**provider/思考模式的瞬时形态**（模型把摘要写进了 reasoning 块），不是会话的
+   * 事实——因此按两段处置：
+   *
+   *   1. **显式重试**（`CompactConfig.summaryTextRetries`，默认 2）：重发压缩请求，
+   *      并注入 [[PromptCatalog.Compact.TextRetryReminder]]（「上一次正文为空，这次把
+   *      <summary> 写在正文里」）。头两行与 preamble 同签名 ⇒ 压缩放弃时一并摘除、
+   *      不混进保留轮。工具相位不变（压缩轮恒 tools=Nil），不会退化成 mail-reminder 死循环。
+   *   2. **机械降级**（预算耗尽）：[[nebflow.core.compact.FullCompact.degradedSummary]]
+   *      直接从转录拼出尾部保真的保底摘要，交回正常压缩装配——**整轮继续跑**，
+   *      不再失败。
+   *
+   * 仅当降级也走不通（如 hook 拒绝 / 解析异常）才落 [[handleCompactFailure]]。
+   */
+  private[agent] def handleCompactEmptyText(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val max = math.max(0, CompactConfig().summaryTextRetries)
+    val attempts = state.compactionTextRetries
+    logAgentEvent(
+      agentDef,
+      depth,
+      state.sessionId,
+      state.sessionName,
+      "compact-empty-text",
+      s"attempt=$attempts/$max thinking=${result.thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
+    )
+    if attempts < max then
+      val retryState = state
+        .withCompactionTextRetries(attempts + 1)
+        .withMessages(
+          state.messages :+ Message(MessageRole.User, Left(PromptCatalog.Compact.TextRetryReminder))
+        )
+      for
+        _ <- ctx.forkTurn(
+          emitStreamIO(
+            state.wsSend,
+            AgentStreamEvent.RetryStatus(
+              s"Compaction summary returned no text (thinking-only); retrying with a text-only reminder " +
+                s"(${attempts + 1}/$max)..."
+            ),
+            isSubagent = depth > 0,
+            state.sessionId
+          ).handleErrorWith(_ => IO.unit)
+        )
+        next <- pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
+      yield next
+    else
+      val degraded = FullCompact.degradedSummary(state.messages)
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "compaction-degraded",
+        s"reason=thinking-only-empty-text attempts=$attempts chars=${degraded.length}"
+      )
+      handleCompactResponse(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state.withCompactionTextRetries(0),
+        degraded
+      )
+  end handleCompactEmptyText
 
   // ============================================================
   // Compaction abandon face (compactui 批 · 2026-09-15 作者实证)

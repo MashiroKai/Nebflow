@@ -459,6 +459,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       )
       firstState = state
         .withPendingCompaction(Some(pending))
+        // P0-1：摘要相位 thinking-only 的重试计数按**作业**归零（每次压缩从 0 计）。
+        .withCompactionTextRetries(0)
         .withMessages(compactionInput :+ reminder)
       // F3 (2026-08-30, compact-injection-shield G3): audit snapshot of the
       // queues held back during the compaction window. Paired with the

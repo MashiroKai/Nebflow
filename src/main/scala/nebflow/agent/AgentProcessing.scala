@@ -1742,10 +1742,13 @@ private[agent] object AgentProcessing:
             case Left(err) =>
               logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "compaction-failed", s"err=$err")
               val now = System.currentTimeMillis()
-              val failedState = state
+              // P1（2026-12-12）：失败轮先摘掉压缩轮临时输入（摘要 reminder）再继续——
+              // checkpoint 里留下的必须是可续跑的历史，不是「请给我摘要」这句指令。
+              val failedState = dropCompactionScratch(state)
                 .withPendingCompaction(None)
                 .withCompactionFailures(state.compactionFailures + 1)
                 .withLastCompactionFailureAt(now)
+                .withCompactionTextRetries(0)
               val baseIO: IO[Unit] = for
                 _ <- ctx.forkTurn(
                   emitStreamIO(
@@ -1772,7 +1775,8 @@ private[agent] object AgentProcessing:
                     parentRef,
                     failedState,
                     Some(replyTo),
-                    s"Context compaction failed: $err. Please start a new session or use /clear to reset.",
+                    // P0-2：终稿带 `compact_failed` 机读锚 ⇒ 监督者绝不结算 completed。
+                    CompactionTerminal.failureText(err),
                     None,
                     None,
                     textAlreadyStreamed = false,

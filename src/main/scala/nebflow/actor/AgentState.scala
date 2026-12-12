@@ -777,7 +777,16 @@ case class CompactionState(
   compactionFailures: Int = 0,
   lastCompactionFailureAt: Long = 0L,
   latestUsage: Option[TokenUsage] = None,
-  lastModel: Option[String] = None
+  lastModel: Option[String] = None,
+  /**
+   * 摘要相位抗 thinking-only 的重试计数（P0-1，2026-12-12）。
+   *
+   * Compact 相位返回空正文（thinking-only）不再直接判压缩失败：先带显式
+   * 「正文必须是文本」提醒重试（[[nebflow.core.compact.CompactConfig.summaryTextRetries]]），
+   * 预算耗尽才机械降级（[[nebflow.core.compact.FullCompact.degradedSummary]]）。
+   * 本计数只在**一次压缩作业内**有效：作业开始/成功/终局失败一律归零。
+   */
+  textRetries: Int = 0
 )
 
 /**
@@ -1201,6 +1210,7 @@ extension (s: AgentState)
   def recentMessageIds: List[String] = s.session.recentMessageIds
   def pendingCompaction: Option[CompactionJob] = s.compaction.pendingJob
   def compactionFailures: Int = s.compaction.compactionFailures
+  def compactionTextRetries: Int = s.compaction.textRetries
   def lastCompactionFailureAt: Long = s.compaction.lastCompactionFailureAt
   def latestUsage: Option[TokenUsage] = s.compaction.latestUsage
   def lastModel: Option[String] = s.compaction.lastModel
@@ -1362,6 +1372,10 @@ extension (s: AgentState)
 
   def withCompactionFailures(failures: Int): AgentState =
     s.copy(compaction = s.compaction.copy(compactionFailures = failures))
+
+  /** 摘要相位 thinking-only 重试计数（P0-1；作业内有效，见 [[CompactionState.textRetries]]）。 */
+  def withCompactionTextRetries(count: Int): AgentState =
+    s.copy(compaction = s.compaction.copy(textRetries = count))
 
   def withLastCompactionFailureAt(ts: Long): AgentState =
     s.copy(compaction = s.compaction.copy(lastCompactionFailureAt = ts))

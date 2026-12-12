@@ -195,12 +195,20 @@ object DelegateLedgerReconcile:
    * `record.taskId` 定义时往台账 append 一条结算 note（复活注记读任务行
    * revivalCount——>0 即「经 N 次重启复活续作」）。台账条目已删 = notFound 吞 WARN
    * （既有清理序列的 fail-soft 纪律：记账绝不拖垮终态三清）。
+   *
+   * @param delivered **真实投递结果**（P0-2，2026-12-12 作者令：「结果已回投派发会话」
+   *                  注记必须在结果真实投递成功后才可写入）。`false` ⇒ 注记写诚实的
+   *                  「结果未回投派发会话（…）」，绝不无条件声称回投——本轮事故的台账
+   *                  正是「注记说已回投、台账 state 仍 open」的自相矛盾。缺省 `true`
+   *                  只为既有调用点/单测兼容；生产调用点由 BackoffSupervisor 显式传入
+   *                  邮箱投递链的实测结果。
    */
   def ledgerSettlementNote(
     store: nebflow.core.SubAgentTaskStorePort,
     record: Option[DelegateRegistry.Record],
     delegateId: String,
-    taskStatus: String
+    taskStatus: String,
+    delivered: Boolean = true
   ): IO[Unit] =
     record.flatMap(_.taskId) match
       case None => IO.unit
@@ -237,9 +245,13 @@ object DelegateLedgerReconcile:
                   val bPart = branchOpt.getOrElse("未取到")
                   val cPart = commitOpt.map(_.take(12)).getOrElse("未取到")
                   s"（锚点：分支 $bPart / 提交 $cPart）"
+              // 回投口径（P0-2）：只有真实投递成功才允许写「结果已回投派发会话」。
+              val deliveryNote =
+                if delivered then "结果已回投派发会话"
+                else "结果未回投派发会话（终态事件未落到派发会话的持久邮箱；boot 对账按台账重建条目）"
               ledger.appendNoteSync(
                 tid,
-                s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote$anchorNote",
+                s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— $deliveryNote$revivalNote$anchorNote",
                 from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
                 actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
               )
