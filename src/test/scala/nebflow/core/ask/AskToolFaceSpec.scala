@@ -36,7 +36,6 @@ final class AskToolFaceSpec extends munit.FunSuite:
   private val exclusiveAskTools =
     Set(
       "message_record_search",
-      "send_message_to_main_chat",
       "ask_edit",
       "ask_write",
       "PdfPage",
@@ -96,7 +95,6 @@ final class AskToolFaceSpec extends munit.FunSuite:
         file = "/repo/stand",
         fileName = "stand",
         createdAt = 1L,
-        mainSessionId = "main",
         kind = AskBinding.KindGitViz
       )
     )

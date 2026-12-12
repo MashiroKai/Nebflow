@@ -226,9 +226,8 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     end try
   }
 
-  // ── 第二条通道（shell）不是写通道，但越权尝试必须留痕 ────────────────────
+  // ── 审计面：Bash 不是第二条写通道（与转交通道无关，保留原判据）────────────
 
-  /* Historical Ask-only Bash executor, no longer connected to live Ask sessions.
   test("E: a shell write attempt is refused and audited (Bash is not a second write channel)") {
     val auditFile = Files.createTempFile("ask-scope-audit-bash-", ".jsonl")
     AskWriteAudit.injectTargetForTest(Some(auditFile))
@@ -255,72 +254,13 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     end try
   }
 
-  // ── 第三条：提示词两条硬约束 + 清单派生（无手抄第二份）────────────────────
+  // ── 提示词面：转交是可选能力（转交通道统一批 2026-12-12 后仍是可选）────────
 
-  test("F: the ask prompt derives the tool list from the registry and states both hard constraints") {
-    val prompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "CONTEXT")
-    // 清单派生：注册表里每个 ask 面工具都出现（名字来自 AllowedTools 单点）
-    val map = nebflow.core.tools.ToolRegistry.TOOL_MAP
-    AskSessions.AllowedTools.foreach { n =>
-      assert(prompt.contains(s"- $n:"), s"the derived tool list must carry `$n` (registry-derived, not hand-written)")
-    }
-    assert(!map.contains("Write") || !prompt.contains("- Write:"), "the ask face must not advertise Write")
-    assert(!prompt.contains("- Edit:"), "the ask face must not advertise Edit")
-    // 硬约束 1：写面只有一个
-    assert(prompt.contains("本会话只能编辑它对应的那份文档"), "constraint 1 (only the bound document) must be in the prompt")
-    assert(prompt.contains("QUERY-ONLY, fail-closed"), "the Bash face must stay documented as query-only")
-    // 硬约束 2：复杂任务结构化转交
-    assert(prompt.contains("复杂任务转交主会话"), "constraint 2 (hand off complex tasks) must be in the prompt")
-    assert(prompt.contains("send_message_to_main_chat"), "the handoff channel must be named")
-    assert(prompt.contains("task = 做什么"), "the structured handoff fields must be named")
-    assert(prompt.contains("expected = 期望产出"), "the structured handoff fields must be named")
-  }
-
-   */
   test("F: handoff is optional and no obsolete Ask-only restriction is advertised") {
     val prompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "CONTEXT")
     assert(prompt.contains("转交是可选的"))
     assert(!prompt.contains("本会话只能编辑它对应的那份文档"))
     assert(!prompt.contains("QUERY-ONLY, fail-closed"))
-  }
-
-  // ── 第四条：转交请求结构化 + 机器可读 + 面板可见帧 ────────────────────────
-
-  test("G: the handoff request is structured, machine-readable and surfaces as a panel frame") {
-    val req = nebflow.core.AskHandoffPort.Request(
-      askSessionId = "ask-12345678",
-      file = "/vault/notes.md",
-      fileName = "notes.md",
-      question = nebflow.core.AskHandoffPort.handoffSummary("把三个文件都改一遍", List("/a.md", "/b.md"), "跨文件", "改完的清单"),
-      leg = "ask-tool",
-      task = "把三个文件都改一遍",
-      paths = List("/a.md", "/b.md"),
-      reason = "跨文件",
-      expected = "改完的清单"
-    )
-    val h = AskHandoffWire.of(req)
-    val json = AskHandoffWire.json(h)
-    val fields = List("task", "paths", "reason", "expected", "askSessionId", "file", "fileName", "leg")
-    fields.foreach { f =>
-      assert(json.hcursor.downField(f).focus.isDefined, s"machine-readable handoff must carry `$f`: ${json.noSpaces}")
-    }
-    assertEquals(json.hcursor.downField("paths").as[List[String]].toOption.getOrElse(Nil), List("/a.md", "/b.md"))
-    val frame = AskHandoffWire.ackFrame("ask-12345678", ok = true, "", h)
-    assertEquals(frame.hcursor.downField("type").as[String].toOption, Some("askHandoffAck"))
-    assertEquals(frame.hcursor.downField("ok").as[Boolean].toOption, Some(true))
-    assert(
-      frame.hcursor.downField("summary").as[String].toOption.exists(_.contains("把三个文件都改一遍")),
-      s"the panel summary must carry the task: ${frame.noSpaces}"
-    )
-    assert(
-      frame.hcursor.downField("handoff").focus.isDefined,
-      "the panel frame must carry the machine-readable handoff"
-    )
-    val body = AskHandoffWire.injectedBody(h, "ask:ask-12345678")
-    List("做什么", "涉及路径", "为什么需要主会话", "期望产出").foreach { k =>
-      assert(body.contains(k), s"the injected main-session body must carry `$k`: $body")
-    }
-    assert(body.contains("/a.md, /b.md"), s"the injected body must carry the paths: $body")
   }
 
 end AskWriteScopeSpec

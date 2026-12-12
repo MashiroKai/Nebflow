@@ -51,8 +51,9 @@
 //   - 每文件独立 session（`ask-<hash(absPath)>`，切卡即切该文件的会话/上下文
 //     ——作者令⑦）；收起保留、再开复现（§2 收起三通路 + §4 持久化）；
 //   - 后端 WS 域（WsAskHandlers）：askOpen（绑定+历史回放）/askQuestion
-//     （dispatchUserText 同腿流式）/askHandoff（§7 转交——v2.1 起 UI 无入口，
-//     由 ask agent 工具腿发起）/askReply（§7 回问）；
+//     （dispatchUserText 同腿流式）/askReply（§7 回问）；转交不再有独立入站帧
+//     ——引擎侧工具经 HandoffToBotPort 投递，出站只有 `handoffReceipt` 回执帧
+//     （转交通道统一批 2026-12-12）；
 //   - 流式帧（textDelta/done/error 等）经 ws.js ask 拦截面（sessionId 前缀
 //     `ask-`）路由进本模块，与主会话视图零交集（§2 z 序/视图排他同律）。
 // 可见性闸（作者缺陷报 2026-10-29「Askmode怎么在插件面板里也有？」）：入口钮
@@ -225,7 +226,7 @@ const ICONS = {
     ]),
 };
 
-/** @type {Map<string, {sid: string, absPath?: string, device?: string, fileName: string, objectUrl?: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
+/** @type {Map<string, {sid: string, absPath?: string, device?: string, fileName: string, objectUrl?: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {status: string, handoffId: string, taskTitle: string, taskDetail: string, contextRefs: Array<unknown>, candidates: Array<{id?: string, name?: string, intro?: string, sessionId?: string}>, botName: string, botSessionId: string, error: string}|null}>} */
 const sessions = new Map(); // key: canonical local path or device+remote source path
 let el = null; // 组件内部节点引用 { fab, dock, col, colwrap, inputRow, resize, input, send, stop }（建一次，跨宿主迁移复用）
 let root = null; // 组件宿主元素 <nf-ask-dock>（迁移时搬它）
@@ -388,8 +389,9 @@ async function sessionFor(absPath, fileName, device = '') {
       bound: false,
       openPromise: null,
       unread: false,
-      // ask-scope 批（2026-11-18）：本会话最近一次转交事实（面板状态行数据面）。
-      // 会话内事实（非持久语义——服务端才是转交权威；重载后面板不再自称「已转交」）。
+      // 转交通道统一批（2026-12-12）：本会话最近一次转交事实（面板状态行数据面，
+      // 源 = 唯一回执帧 `handoffReceipt`）。会话内事实（非持久语义——服务端才是
+      // 转交权威；重载后面板不再自称「已转交」）。
       handoff: null,
     };
     sessions.set(sessionKey, s);
@@ -484,7 +486,6 @@ function buildDialog() {
       return sendWs({ type: 'askQuestion',
         sessionId: s.sid,
         content: v,
-        mainSessionId: state.activeSessionId || '',
         ...(modelRef ? { modelRef } : {}),
         ...(thinking ? { thinking } : {}),
         ...(media && media.length ? { attachments: media } : {}),
@@ -548,7 +549,7 @@ function canvasFrameKind(msg) {
     // 内核 consume 的 `case 'card'`（主会话选区档同一份实现）；本表只负责把帧名翻译
     // 成动作。非卡载荷的内核返回 false ⇒ 与改前一样零副作用。
     case 'toolEnd': return 'card';
-    // 服务端拒答帧（askQuestion/askHandoff/askReply 的校验失败，见
+    // 服务端拒答帧（askQuestion/askReply 的校验失败，见
     // gateway/WsAskHandlers.scala:186-193 等）：动作与 error 帧同律（落助手气泡槽 +
     // 收口回合）——改前这张表没有它 ⇒ frameKind 返回 null ⇒ 内核静默不消费
     //（「点了发送什么都没发生」的一条根因）。帧面区分（上报口径）在本文件的
@@ -1902,26 +1903,126 @@ function prefillAskFromSelection(preSel) {
 // 不数）、双泡修复律（发问不预压空 ai 泡）等注释随代码一起搬走，不在此另写。
 
 /**
- * 转交状态行（ask-scope 批 2026-11-18）：作者令「转交必须机器可读 + UI 可见（Ask
- * 面板要有明确状态，如「已转交主会话」+ 转交内容摘要），不许静默」。
+ * 转交状态行（作者令「转交必须机器可读 + UI 可见，不许静默」；转交通道统一批
+ * 2026-12-12 重写）。
  *
- * 形态 = 面板内的一行事实（不弹窗、不遮内容、不进气泡列——气泡面仍是两族制）：
- *   · 有转交事实 ⇒ 「已转交主会话」标签 + 结构化摘要（task · N 个路径 · 期望产出）；
- *   · 失败腿 ⇒ 「转交未送达：<error>」（显式可读，绝不静默）；
+ * 数据面 = **唯一回执帧 `handoffReceipt`**（工具侧 HandoffToBotTool 单点发出；
+ * 旧 ask 专属回执帧已随腿①退役）。三种态：
+ *   · `delivered` ⇒ 轻量状态行「已转交 <目标 Bot 名> · 在它的会话里续聊」
+ *     （作者裁定：delivered 只要状态行 + 续聊提示，不弹窗不遮内容）；
+ *   · `selection_required` ⇒ 同一行内渲染**候选 Bot 点选 chips**（0 个或多个绑定
+ *     Bot 时由用户点选；无绑定时候选 = 全部 Bot，绝不猜、绝不回落 default Bot）；
+ *     点击走既有幂等点选腿 `POST /api/sessions/<sid>/handoff/select`
+ *     （HandoffToBotTool.confirmSelection，与主会话卡同一实现），成功后本行转
+ *     delivered；
  *   · 无事实 ⇒ 整行 `hidden`（零占位、零空行）。
- * 数据面 = 帧（askHandoffAck，两条腿同帧）落在会话记录上；切会话即随会话呈现。
+ * 形态律：不进气泡列（气泡面仍是 user/ai 两族），不弹窗、不遮内容——面板 flex
+ * 列里的一行事实。
  *
- * 写点：作者线里 render() 末尾调它；抽取批后 render() 已整段搬进共用件
- * askDialog.js（内核不认转交语义），故这里改由 **canvas 档的重投影点** 调用：
- * 挂载 / 宿主迁移 / 切卡 / 开窗 / 收窗 + 收到 askHandoffAck（幂等，代价一次
- * querySelector 命中后的属性写）。这是本文件 `.ask-handoff` 的唯一写点。
+ * 写点：render() 已整段搬进共用件 askDialog.js（内核不认转交语义），故这里由
+ * **canvas 档的重投影点** 调用：挂载 / 宿主迁移 / 切卡 / 开窗 / 收窗 + 收到
+ * handoffReceipt（幂等，代价一次 querySelector 命中后的属性写）。这是本文件
+ * `.ask-handoff` 的唯一写点。
  */
 function renderHandoff() {
   if (!el || !el.handoff) return;
+  const fact = (activeSession() || {}).handoff || null;
   const probe = el.handoff.hidden ? null : seamProbe();
   el.handoff.hidden = true;
   el.handoff.textContent = '';
+  el.handoff.classList.remove('failed');
+  if (!fact) {
+    seamSettle(probe);
+    return;
+  }
+  if (fact.status === 'selection_required') {
+    const tag = h('span', { class: 'ask-handoff-tag' }, [tt('选择转交目标', 'Pick a target')]);
+    const chips = h('span', { class: 'ask-handoff-chips' }, (fact.candidates || []).map((bot) => {
+      const name = String(bot.name || bot.id || 'Bot');
+      const chip = h('button', {
+        type: 'button',
+        class: 'ask-handoff-chip',
+        'data-bot-id': String(bot.id || ''),
+        title: bot.intro ? `${name} · ${bot.intro}` : name,
+      }, [name]);
+      chip.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void confirmHandoffSelection(fact, bot);
+      });
+      return chip;
+    }));
+    if (!chips.childNodes.length) {
+      chips.appendChild(h('span', { class: 'ask-handoff-body' }, [tt('（暂无可用 Bot）', '(no Bot available)')]));
+    }
+    el.handoff.append(tag, chips);
+    el.handoff.hidden = false;
+    seamSettle(probe);
+    return;
+  }
+  const tagText = fact.error ? tt('转交未送达', 'Handoff failed') : tt('已转交', 'Handed off');
+  const target = String(fact.botName || '').trim();
+  const body = fact.error
+    ? `：${fact.error}`
+    : target
+      ? ` ${target} · ${tt('在它的会话里续聊', 'continue in that session')}`
+      : ` · ${tt('在目标会话里续聊', 'continue in the target session')}`;
+  el.handoff.append(
+    h('span', { class: 'ask-handoff-tag' }, [tagText]),
+    h('span', { class: 'ask-handoff-body' }, [body])
+  );
+  if (fact.error) el.handoff.classList.add('failed');
+  el.handoff.hidden = false;
   seamSettle(probe);
+}
+
+/**
+ * 候选点选（幂等）：既有 `/handoff/select` 腿（服务端 = HandoffToBotTool.confirmSelection，
+ * 一次性消费 + 409 重放语义）。成功 ⇒ 本会话事实转 delivered；409 ⇒ 已处理，按
+ * delivered 呈现；其余 ⇒ toast error（显式可读，绝不静默）。
+ */
+async function confirmHandoffSelection(fact, bot) {
+  const s = activeSession();
+  if (!s || !s.sid) return;
+  const row = el && el.handoff;
+  row?.querySelectorAll('.ask-handoff-chip').forEach((chip) => {
+    chip.disabled = true;
+    chip.setAttribute('aria-disabled', 'true');
+  });
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(s.sid)}/handoff/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        handoffId: fact.handoffId || '',
+        targetBotId: bot.id || '',
+        targetBotName: bot.name || '',
+        taskTitle: fact.taskTitle || '',
+        taskDetail: fact.taskDetail || '',
+        contextRefs: Array.isArray(fact.contextRefs) ? fact.contextRefs : [],
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok || res.status === 409) {
+      s.handoff = {
+        ...fact,
+        status: 'delivered',
+        candidates: [],
+        botName: data.selectedBotName || bot.name || '',
+        botSessionId: data.receipt?.targetSessionId || data.receipt?.botSessionId || bot.sessionId || '',
+        error: '',
+      };
+      if (s === activeSession()) renderHandoff();
+      return;
+    }
+    window.__showToast?.(data.error || tt('转交失败，请重试', 'Handoff failed, please retry'), 'error');
+  } catch (err) {
+    window.__showToast?.((err && err.message) || tt('网络错误，转交失败', 'Network error, handoff failed'), 'error');
+  }
+  row?.querySelectorAll('.ask-handoff-chip').forEach((chip) => {
+    chip.disabled = false;
+    chip.removeAttribute('aria-disabled');
+  });
 }
 
 // ── 后端 WS 域（发 + 收）───────────────────────────────────────────────────
@@ -1956,7 +2057,6 @@ function askOpen(s, opts) {
     type: 'askOpen',
     requestId,
     file: { absPath: s.absPath || currentFile, name: s.fileName, ...(s.device ? { device: s.device } : {}) },
-    mainSessionId: state.activeSessionId || '',
   });
   if (!sent) return Promise.resolve(true);
   const p = new Promise((resolve) => {
@@ -2393,7 +2493,7 @@ function onKernelFrame(kind, msg, entry) {
       break;
     }
     case 'askError': {
-      // 服务端拒答帧（askQuestion/askHandoff/askReply 的校验失败，见
+      // 服务端拒答帧（askQuestion/askReply 的校验失败，见
       // gateway/WsAskHandlers.scala:186-193 等）。**改前这个 type 在消费者的
       // switch 里根本没有 case ⇒ 被静默消费** ——「点了发送什么都没发生」的另一条
       // 根因（本批新增）。与 error 帧同待遇：分类 + 落泡（内核同律）+ 就地状态行 + toast。
@@ -2464,21 +2564,27 @@ function consumeFrame(msg) {
     if (entry.busy) turnOf(entry).lastFrameAt = Date.now();
   }
   switch (msg.type) {
-    case 'askHandoffAck': {
-      // ask-scope 批（2026-11-18）：转交回执**不再静默**——面板状态行呈现
-      // 「已转交主会话 + 摘要」（或「转交未送达 + 错误」）。两条腿同帧（工具腿
-      // send_message_to_main_chat / dock 腿 askHandoff），故本条腿覆盖全部转交。
+    case 'handoffReceipt': {
+      // 转交通道统一批（作者 2026-12-12 裁定）：转交回执**只有一个帧**——
+      // `handoffReceipt`（工具侧 HandoffToBotTool 单点发出，工具面 = HandoffToBot /
+      // SendMessage(to="bot:...") / gitviz_handoff）。两种态：
+      //   · receipt.status = 'selection_required' ⇒ 候选 Bot 点选（面板状态行出 chips，
+      //     点击走既有幂等点选腿）；
+      //   · 其余（delivered）⇒ 轻量状态行「已转交 <Bot 名> · 在它的会话里续聊」。
       // v2.1 减法纪律不受扰：气泡面仍只出 user/ai 两族（状态行走面板内独立一行，
       // 不落气泡列、不进转录）。
-      const hd = msg.handoff || {};
+      const receipt = msg.receipt || {};
+      const selectionRequired = receipt.status === 'selection_required';
       entry.handoff = {
-        ok: msg.ok !== false,
-        task: hd.task || msg.question || '',
-        paths: Array.isArray(hd.paths) ? hd.paths : [],
-        reason: hd.reason || '',
-        expected: hd.expected || '',
-        summary: msg.summary || msg.question || hd.task || '',
-        error: msg.error || '',
+        status: selectionRequired ? 'selection_required' : 'delivered',
+        handoffId: receipt.handoffId || '',
+        taskTitle: receipt.taskTitle || '',
+        taskDetail: receipt.taskDetail || '',
+        contextRefs: Array.isArray(receipt.contextRefs) ? receipt.contextRefs : [],
+        candidates: Array.isArray(receipt.availableBots) ? receipt.availableBots : [],
+        botName: receipt.targetBotName || receipt.botName || '',
+        botSessionId: receipt.targetSessionId || receipt.botSessionId || '',
+        error: msg.error || (receipt.status === 'delivered' ? '' : ''),
       };
       if (entry === activeSession()) renderHandoff();
       return;

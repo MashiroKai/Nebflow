@@ -1169,66 +1169,15 @@ class WebSocketRoutes(
     else ensureAgent(sessionId)(ref => ref ! command)
 
   /**
-   * Canvas ask mode（2026-10-28 实施批）：AskHandoffPort 注册面。唯一能装的面
-   * （ensureAgent 私有）——生产 boot 由 GatewayMain 在构造后显式调用；spec 构造
-   * 不装 ⇒ 端口保持未注册 fail-closed（转交显式报错，不静默）。
-   * 投递 = ensureAgent(绑定主会话) ! ExternalEvent(source="ask") ⇒ injected
-   * 气泡 + 来源行引擎呈现链（emitInjectedUserEvent），metadata 携 askSession/
-   * file/leg（回问芯片与反查消费）。
+   * 转交通道统一批（作者 2026-12-12 裁定）· **唯一**的 Bot 交办投递面注册器。
+   *
+   * 历史：本方法原名 `installAskHandoffFace`，同时装两条投递原语——旧的 ask 专属
+   * 转交端口（文件 ask → 主会话）与本 `HandoffToBotPort`。腿①已退役，故只剩后者，
+   * 方法随语义改名（调用点 = GatewayMain 构造行；ensureAgent 私有，唯有该处可装）。
+   * 投递 = `ensureAgent(目标 Bot 会话) ! ExternalEvent(source="handoff")` ⇒ injected
+   * 气泡 + 来源行引擎呈现链（renderHandoffEnvelope 的 metadata 契约）。
    */
-  def installAskHandoffFace(): Unit =
-    nebflow.core.AskHandoffPort.install { req =>
-      val deliver = for
-        bindingOpt <- nebflow.core.ask.AskGatewayServices.instance match
-          case Some(svc) => svc.registry.byId(req.askSessionId)
-          case None => IO.pure(None)
-        bots <- nebflow.core.BotStore.default.list.handleError(_ => Nil)
-        projBots <-
-          if req.targetBotId.exists(_.trim.nonEmpty) then IO.pure(Nil)
-          else nebflow.core.ask.AskSessions.resolveProjectBotsForFile(req.file).map(_.boundBots).handleError(_ => Nil)
-        targetRes: Either[nebflow.core.tools.ToolError, (String, Option[nebflow.core.BotRecord])] =
-          req.targetBotId.map(_.trim).filter(_.nonEmpty) match
-            case Some(tid) =>
-              bots.find(b => b.id == tid || b.sessionId == tid) match
-                case Some(bot) => Right((bot.sessionId, Some(bot)))
-                case None =>
-                  Left(nebflow.core.tools.ToolError(s"转交目标 Bot 未找到: $tid（ASK_HANDOFF_BOT_NOT_FOUND）。"))
-            case None =>
-              if projBots.size == 1 then Right((projBots.head.sessionId, Some(projBots.head)))
-              else
-                bindingOpt.flatMap(b => Option(b.mainSessionId).map(_.trim).filter(_.nonEmpty)) match
-                  case Some(mainSid) =>
-                    val matchedBot = bots.find(b => b.sessionId == mainSid || b.id == mainSid)
-                    Right((mainSid, matchedBot))
-                  case None =>
-                    bots.find(_.isDefault) match
-                      case Some(defBot) => Right((defBot.sessionId, Some(defBot)))
-                      case None => Left(nebflow.core.tools.ToolError("转交目标 Bot 会话未就绪（ASK_HANDOFF_NO_TARGET）。"))
-        result <- targetRes match
-          case Left(err) => IO.pure(Left(err))
-          case Right((targetSid, botOpt)) =>
-            val mailAddress =
-              nebflow.core.delegate.MailAddress.AskPrefix + req.askSessionId
-            val handoff = nebflow.core.ask.AskHandoffWire.of(req)
-            val rendered = nebflow.core.ask.AskHandoffWire.injectedBody(handoff, mailAddress)
-            val metadata = io.circe.JsonObject(
-              "askSession" -> req.askSessionId.asJson,
-              "file" -> req.file.asJson,
-              "fileName" -> req.fileName.asJson,
-              "leg" -> req.leg.asJson,
-              "contextRefs" -> Json.fromValues(req.contextRefs).asJson,
-              "askMailAddress" -> mailAddress.asJson,
-              "targetBotId" -> botOpt.map(_.id).asJson,
-              "targetBotName" -> botOpt.map(_.name).asJson,
-              "handoff" -> nebflow.core.ask.AskHandoffWire.json(handoff)
-            )
-            handleBridgeAgentCommand(
-              targetSid,
-              AgentCommand.ExternalEvent("ask", "inject", rendered, metadata, None)
-            ).map(_ => Right(s"delivered to $targetSid"))
-      yield result
-      deliver.handleErrorWith(e => IO.pure(Left(nebflow.core.tools.ToolError(s"转交失败: ${e.getMessage}"))))
-    }
+  def installHandoffToBotFace(): Unit =
     nebflow.core.HandoffToBotPort.install { req =>
       val (rendered, metadata) = nebflow.core.tools.HandoffToBotTool.renderHandoffEnvelope(req)
       handleBridgeAgentCommand(
@@ -1238,7 +1187,7 @@ class WebSocketRoutes(
         .map(_ => Right(s"delivered to ${req.targetSessionId}"))
         .handleErrorWith(e => IO.pure(Left(nebflow.core.tools.ToolError(s"Bot handoff failed: ${e.getMessage}"))))
     }
-  end installAskHandoffFace
+  end installHandoffToBotFace
 
   def routes: HttpRoutes[IO] =
     StaticRoutes.uploadsRoutes(

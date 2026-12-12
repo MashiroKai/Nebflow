@@ -62,8 +62,9 @@ object ToolRegistry:
       // log/rev-list/merge-base），不 merge/不 branch/不 push/不改 ref。
       "gitviz_graph" -> GitVizGraphTool,
       // 交办腿（同批）：gitviz_handoff = 把「合并/建支/push」表达为**结构化请求**投给
-      // 主会话（AskHandoffPort.deliver，与面板「多选+合并」钮同一个出口）。它不执行
-      // 任何 git 命令 —— 两条入口一个出口的「出口」就是这里。
+      // 目标 Bot 会话（转交通道统一批 2026-12-12：HandoffToBotPort.deliver，与
+      // HandoffToBot / SendMessage(to="bot:...") 同一个出口）。它不执行任何 git
+      // 命令 —— 「一个出口」就是这里。
       "gitviz_handoff" -> GitVizHandoffTool,
       // User interaction
       "AskUserQuestion" -> AskUserQuestionTool,
@@ -214,7 +215,6 @@ object ToolRegistry:
       // Ask-only tools are stripped from other roles, including wildcard definitions.
       // Shared lookup tools and Bash are registered above and are not Ask-exclusive.
       "message_record_search" -> MessageRecordSearchTool,
-      "send_message_to_main_chat" -> SendMessageToMainChatTool,
       // canvas-ask-restricted-edit（CAE-REQ-001）：受限编辑两件套——提案制
       // （零直写，前端 diff 卡 Accept/Reject）+ 仅绑定文件路径。授权面同上
       // AskExclusiveTools（非 ask 角色剥除；工具内侧 isAskSession 双保险）。

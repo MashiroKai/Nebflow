@@ -3000,7 +3000,7 @@ object GatewayMain extends IOApp:
                                                                       prompts = new nebflow.core.ask.AskPromptCache()
                                                                     )
                                                                   )
-                                                                  wsRoutes.installAskHandoffFace()
+                                                                  wsRoutes.installHandoffToBotFace()
 
                                                                   // REST API routes for CLI consumption
                                                                   val restApiRoutes = new RestApiRoutes(

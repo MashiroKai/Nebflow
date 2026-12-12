@@ -33,8 +33,8 @@ object AskWriteAudit:
 
   /**
    * spec 注入落点（生产永为 None ⇒ [[defaultFile]] 生效）。先例：
-   * `AskEditReviews.resetForTest` / `AskHandoffRateLimit.reset()`——测试态注入是
-   * 窄口，不是配置项；`None` 复位即生产口径。
+   * `AskEditReviews.resetForTest`——测试态注入是窄口，不是配置项；
+   * `None` 复位即生产口径。
    */
   @volatile private var injectedTarget: Option[Path] = None
 

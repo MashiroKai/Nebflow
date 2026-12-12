@@ -579,6 +579,35 @@ body.mobile-layer .note-dock .ds-resize-handle {
 .ask-handoff-tag { color: var(--color-primary); white-space: nowrap; }
 .ask-handoff.failed .ask-handoff-tag { color: var(--cv-hint-color-dim); }
 .ask-handoff-body { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 候选 Bot 点选 chips（转交通道统一批 2026-12-12）：状态行内的**同一行**候选面
+   ——0 个或多个绑定 Bot 时由用户点选（无绑定时候选 = 全部 Bot）。形态取 uicard
+   胶囊档的静态件：圆角胶囊 + 文字单行 + 命中区 ≥ 24px（面板内行高预算），不新造
+   第二套按钮材质（色/字体全部取既有令牌）。 */
+.ask-handoff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-half);
+  min-width: 0;
+}
+.ask-handoff-chip {
+  flex: 0 0 auto;
+  max-width: 12em;
+  padding: 0 var(--ds-space-1h);
+  border: 1px solid var(--color-border);
+  border-radius: var(--ds-radius-pill, 999px);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--ds-fs-hint);
+  line-height: 1.6;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-handoff-chip:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
+.ask-handoff-chip:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.ask-handoff-chip:disabled { cursor: default; color: var(--color-text-dim); }
 
 
 /* ══ Ask 状态行（状态可见性与失败上报批 2026-11-18）════════════════════════

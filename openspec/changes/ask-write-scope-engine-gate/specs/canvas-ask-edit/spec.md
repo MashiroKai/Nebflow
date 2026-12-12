@@ -25,12 +25,12 @@ Each write-path verdict (allow and deny) SHALL append a machine-readable row —
 ### Requirement: [CAE-REQ-103] Complex tasks are handed to the main session
 A file-bound Ask SHALL hand work beyond its one document to the main session as a structured request (task, paths, reason, expected result) over the existing main-session message channel — never by widening its own write face — and the request SHALL reach the main session as human-readable text while remaining machine-readable in the injection metadata. The Ask panel SHALL show a visible handed-off state with a summary.
 
-#### Scenario: [CAE-SCN-105] A structured handoff reaches the main session
+#### Scenario: [CAE-SCN-105] A structured handoff reaches the target Bot session
 - **WHEN** a file-bound Ask requests a task spanning several documents, several steps, or a command/build
-- **THEN** the main session SHALL receive the structured request and the Ask panel SHALL show the handed-off state with its summary.
+- **THEN** the routed target Bot session SHALL receive the structured request through the single handoff channel and the Ask panel SHALL show the handed-off state with its summary.
 
 #### Scenario: [CAE-SCN-106] An impossible handoff refuses explicitly
-- **WHEN** a handoff is requested with no bound document or with the main-session channel unavailable
+- **WHEN** a handoff is requested from an unauthorized identity or the handoff channel is unavailable
 - **THEN** the engine SHALL refuse explicitly and the panel SHALL NOT show a handed-off state.
 
 ### Requirement: [CAE-REQ-104] The ask tool face is closed and its inventory is derived

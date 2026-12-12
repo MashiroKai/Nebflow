@@ -4,7 +4,7 @@
 //
 // 背景：Card 工具复活后，ask 会话能真调用、能真返回 `___CARD_HTML___` 载荷，
 // 但 askDock.js 的事件分发只认 askState/textDelta/done/interrupted/error/
-// askHandoffAck/askEditApplied/askEditResolved/user —— `toolEnd` 落 default 静默，
+// handoffReceipt/askEditApplied/askEditResolved/user —— `toolEnd` 落 default 静默，
 // 卡不显形。本 spec 钉住补上的那一条腿：
 //   C0  载入健康（零 pageerror）
 //   C1  toolEnd(Card) 到达后，卡 iframe 落在 **ask dock 对话列内**；主会话 #chat 零卡

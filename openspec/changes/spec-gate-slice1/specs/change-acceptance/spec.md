@@ -2,12 +2,12 @@
 
 ### Requirement: [SGS-REQ-001] Panel handoff never directly advances refs
 
-Git visualization and branch-management ask handoffs (`GitVizHandoffTool`) SHALL route requests through `AskHandoffPort` without executing direct `git` ref updates or bypassing the unified acceptance gate.
+Git visualization and branch-management ask handoffs (`GitVizHandoffTool`) SHALL route requests through `HandoffToBotPort` without executing direct `git` ref updates or bypassing the unified acceptance gate.
 
 #### Scenario: [SGS-SCN-001] Route panel handoff without mutating refs
 
 - **WHEN** `GitVizHandoffTool` delivers a branch-merge handoff request
-- **THEN** it routes through `AskHandoffPort.deliver` and leaves target Git refs untouched
+- **THEN** it routes through `HandoffToBotPort.deliver` and leaves target Git refs untouched
 
 ### Requirement: [SGS-REQ-002] Strict all-green evaluator and baseline-red incident halt
 

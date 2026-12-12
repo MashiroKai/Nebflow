@@ -184,7 +184,9 @@ final class AskGateSpec extends munit.FunSuite:
     val txt = svc.registry.byId(legacyTxtId).unsafeRunSync()
     assert(txt.isDefined, "存量 .txt 绑定必须原样加载（不清理）")
     assertEquals(txt.get.file, "/vault/旧笔记.txt")
-    assertEquals(txt.get.mainSessionId, "main-1") // 转交目标也不动
+    // 转交通道统一批（2026-12-12）：历史 mainSessionId 字段读到即忽略（不迁移、不报错）
+    // ——绑定其余字段逐字保真，转交目标改由 HandoffToBotTool 按项目绑定现算。
+    assertEquals(txt.get.fileName, "旧笔记.txt")
 
     // 新问被拒（.txt），且拒答不得触碰绑定表。
     val err = svc.agentDefFor(legacyTxtId).attempt.unsafeRunSync()

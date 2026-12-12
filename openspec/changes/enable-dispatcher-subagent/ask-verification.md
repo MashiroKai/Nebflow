@@ -2,7 +2,7 @@
 
 ## Scope
 
-The user explicitly requested Bash for Ask and removal of its former Git-related tool. Ask now has an independent eight-tool allowlist: message_record_search, send_message_to_main_chat, Read, Glob, Grep, WebSearch, WebFetch and Bash. Only the two messaging tools are Ask-exclusive. The Ask-only GitQuery implementation, registration and dedicated test suite were removed; negative assertions ensure it is no longer registered.
+The user explicitly requested Bash for Ask and removal of its former Git-related tool. Ask now has an independent closed allowlist — message_record_search, Read, Glob, Grep, WebSearch, WebFetch and Bash at the time of this change (`send_message_to_main_chat` was later retired by the 2026-12-12 handoff-channel unification; ask_edit / ask_write / PdfPage / gitviz_* arrived through their own changes). Only the messaging tools are Ask-exclusive. The Ask-only GitQuery implementation, registration and dedicated test suite were removed; negative assertions ensure it is no longer registered.
 
 Ask's initial shell directory is derived from its registered bound file's parent directory using the existing sessionCwd channel. Non-Ask spawn behavior is unchanged. Missing services, missing bindings and invalid bound files fail explicitly. Existing Subagent Bash and dispatcher behavior are retained.
 

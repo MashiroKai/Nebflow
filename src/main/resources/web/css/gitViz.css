@@ -745,7 +745,10 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   font-size: var(--ds-fs-body);
 }
 .gitviz-ask-send { flex: 0 0 auto; }
-/* 转交回执（机器可读 + UI 可见，口径同 AskHandoffWire.summary） */
+/* 交办回执口径（转交通道统一批 2026-12-12）：唯一回执帧 = `handoffReceipt`，
+   文案面 = 目标 Bot 名 + 续聊提示（delivered）/ 候选 Bot 点选 chips
+   （selection_required）。本档只声明 gitviz 面板的浮层回执行样式；问答面板内的
+   同一行事实由 ask.css `.ask-handoff*` 承载（同口径、不同宿主）。 */
 .gitviz-ask-handoff {
   font-size: var(--ds-fs-meta);
   color: var(--color-primary);

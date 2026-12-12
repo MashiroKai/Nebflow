@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "change": "unify-ask-handoff-to-bot",
+  "mappings": [
+    {
+      "requirement": "AHB-REQ-001",
+      "scenario": "AHB-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/AgentRuntimePort.scala",
+        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/tools/AskHandoffChainSpec.scala",
+          "name": "H1 ask 会话经统一通道投递：显式目标送达，结构化请求与 handoffReceipt 回执齐备"
+        }
+      ]
+    },
+    {
+      "requirement": "AHB-REQ-001",
+      "scenario": "AHB-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/GitVizAskScopeSpec.scala",
+          "name": "G4 gitviz_handoff 经 HandoffToBotPort 投递：显式 id / 1:1 自动 / 0 绑全部候选 / 多绑候选，绝不回落 default Bot"
+        },
+        {
+          "path": "tests/canvas-ask-dock.spec.mjs",
+          "name": "T6b2a selection_required：状态行内渲染候选 Bot chips（0/多绑定由用户点选），气泡面零生长"
+        }
+      ]
+    },
+    {
+      "requirement": "AHB-REQ-002",
+      "scenario": "AHB-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/core/tools/registry.scala",
+        "src/main/scala/nebflow/gateway/WsAskHandlers.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskGateSpec.scala",
+          "name": "G5 预置非白名单绑定的 index.json：加载后原样在场、拒答零删除零改写"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
+          "name": "F1 Ask-specific extras remain available"
+        }
+      ]
+    },
+    {
+      "requirement": "AHB-REQ-002",
+      "scenario": "AHB-SCN-004",
+      "implementation": [
+        "src/main/resources/web/js/askDock.js",
+        "src/main/resources/web/css/ask.css",
+        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala"
+      ],
+      "tests": [
+        {
+          "path": "tests/canvas-ask-dock.spec.mjs",
+          "name": "T6b 唯一回执帧 delivered：状态行「已转交 + 目标 Bot + 续聊提示」，气泡面零生长"
+        },
+        {
+          "path": "tests/canvas-ask-dock.spec.mjs",
+          "name": "T6b2b 点选候选 ⇒ 既有幂等点选腿一次调用（带 handoffId/targetBotId）⇒ 状态行转 delivered"
+        },
+        {
+          "path": "tests/canvas-ask-dock.spec.mjs",
+          "name": "T3c askQuestion 不再携带退役的 mainSessionId（交办目标由引擎按项目绑定现算）"
+        }
+      ]
+    },
+    {
+      "requirement": "AHB-REQ-003",
+      "scenario": "AHB-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskContextAssembler.scala",
+        "src/main/scala/nebflow/core/ask/AskGatewayServices.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskProjectIdentitySpec.scala",
+          "name": "S1 有项目 + 恰绑 1 个 Bot：身份段给项目名、Bot 名/id/intro 与自动送达口径"
+        }
+      ]
+    },
+    {
+      "requirement": "AHB-REQ-003",
+      "scenario": "AHB-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskContextAssembler.scala",
+        "src/main/scala/nebflow/core/ask/AskGatewayServices.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskProjectIdentitySpec.scala",
+          "name": "S4 解析失败降级为无身份段：问答不阻塞（异常不冒泡）"
+        }
+      ]
+    }
+  ]
+}

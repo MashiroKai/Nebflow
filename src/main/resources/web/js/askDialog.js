@@ -26,7 +26,7 @@
 //     审阅路由）
 //
 // 不搬走的东西（留在 askDock.js）：入口钮 / 记事本 / 可见性闸 / 座位 / 会话账与
-// 落盘 / 拖拽改尺寸状态机 / 画布专属帧（askNote*/askEdit*/askHandoffAck）。
+// 落盘 / 拖拽改尺寸状态机 / 画布专属帧（askNote*/askEdit*/handoffReceipt）。
 
 import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';

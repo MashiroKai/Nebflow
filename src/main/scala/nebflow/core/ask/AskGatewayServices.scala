@@ -82,6 +82,22 @@ final case class AskServices(
           }
     }
 
+  /**
+   * ask 会话的项目身份（作者 2026-12-12 裁定②）：数据源 = `resolveProjectBotsForFile`，
+   * **每次组装解析一次**（身份随项目绑定变化，不做跨组装缓存）。解析异常 = 无身份段
+   * （问答不阻塞，只少一段提示——不是可失败的路径）。
+   */
+  private def projectIdentityFor(binding: AskBinding): IO[Option[AskProjectIdentity]] =
+    AskSessions
+      .resolveProjectBotsForFile(binding.file)
+      .map(res => AskContextAssembler.identityFrom(Some(res)))
+      .handleErrorWith(e =>
+        IO {
+          NebflowLogger.forName("nebflow.ask").warn(s"ask project identity resolve failed (non-fatal): ${e.getMessage}")
+          None
+        }
+      )
+
   /** 提示词：缓存优先；缺席现场组装一次（幂等，冷却状态随之落账）。 */
   def cachedPrompt(sessionId: String, binding: AskBinding): IO[String] =
     prompts.get(sessionId) match
@@ -102,11 +118,15 @@ final case class AskServices(
       )
     else
       val now = System.currentTimeMillis()
-      AskContextAssembler.assemble(sources, binding.file, binding.fileName, now, binding.device).flatMap { ctx =>
-        val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block)
+      (
+        AskContextAssembler
+          .assemble(sources, binding.file, binding.fileName, now, binding.device),
+        projectIdentityFor(binding)
+      ).mapN { (ctx, identity) =>
+        val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
         prompts.put(sessionId, prompt, now)
-        registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint)) *>
-          IO.pure(prompt)
+        registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
+        prompt
       }
   end assembleNow
 
@@ -130,11 +150,15 @@ final case class AskServices(
       res <- plan match
         case AskCooldown.Plan.Hold => IO.pure(None)
         case AskCooldown.Plan.Assemble | AskCooldown.Plan.Reassemble =>
-          AskContextAssembler.assemble(sources, binding.file, binding.fileName, now, binding.device).flatMap { ctx =>
-            val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block)
+          (
+            AskContextAssembler
+              .assemble(sources, binding.file, binding.fileName, now, binding.device),
+            projectIdentityFor(binding)
+          ).mapN { (ctx, identity) =>
+            val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
             prompts.put(sessionId, prompt, now)
-            registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint)) *>
-              IO.pure(Some(ctx.sources))
+            registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
+            Some(ctx.sources): Option[List[String]]
           }
     yield res
     end for

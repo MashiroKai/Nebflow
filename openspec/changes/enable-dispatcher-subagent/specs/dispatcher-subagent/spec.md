@@ -40,12 +40,12 @@ The builtin Subagent SHALL expose exactly Read, Glob, Grep, WebSearch, WebFetch 
 
 ### Requirement: [DSA-REQ-003] Ask shell investigation replaces GitQuery
 
-Ask SHALL expose exactly message_record_search, send_message_to_main_chat, Read, Glob, Grep, WebSearch, WebFetch and Bash. Bash SHALL use the existing execution and permission pipeline and SHALL NOT be treated as Ask-exclusive. The dedicated GitQuery tool SHALL be retired from registration and implementation. Ask SHALL NOT claim a mechanically read-only boundary after gaining Bash.
+Ask SHALL expose exactly message_record_search, Read, Glob, Grep, WebSearch, WebFetch and Bash (the later ask-edit / PdfPage / gitviz additions and the 2026-12-12 removal of `send_message_to_main_chat` are tracked by their own changes). Bash SHALL use the existing execution and permission pipeline and SHALL NOT be treated as Ask-exclusive. The dedicated GitQuery tool SHALL be retired from registration and implementation. Ask SHALL NOT claim a mechanically read-only boundary after gaining Bash.
 
 #### Scenario: [DSA-SCN-007] Ask Bash face and GitQuery retirement
 
 - **WHEN** Ask tools are assembled, including a definition requesting broader capabilities
-- **THEN** the actual Ask face SHALL equal the explicit eight-tool allowlist, SHALL include Bash and exclude GitQuery, and non-Ask roles SHALL retain their existing Bash permission.
+- **THEN** the actual Ask face SHALL equal the closed allowlist of the identity, SHALL include Bash and exclude GitQuery, and non-Ask roles SHALL retain their existing Bash permission.
 
 #### Scenario: [DSA-SCN-008] Ask shell working directory and result
 
