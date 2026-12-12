@@ -155,10 +155,13 @@ async function boot(page, mobile = false) {
         timestamp: 1700000006000,
       },
     ];
-    const sendHistory = (sid) => {
+    // requestId 回显是收帧判据（chat/historyPagination.js:94 matchHistoryResponse）：
+    // 不回显的 historyPage 被走「陈旧帧」丢弃 ⇒ 首屏消息不落 DOM、`.mention-tag` 永不出现。
+    const sendHistory = (sid, requestId) => {
       ws.send(JSON.stringify({
         type: 'historyPage',
         sessionId: sid,
+        requestId: requestId || undefined,
         messages: historyMessages,
         hasMore: false,
         offset: 0,
@@ -170,10 +173,10 @@ async function boot(page, mobile = false) {
         const msg = JSON.parse(raw);
         if (msg.type === 'getConfig') config();
         else if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-        else if (msg.type === 'getHistory') sendHistory(msg.sessionId || 'bot-sess-alpha');
+        else if (msg.type === 'getHistory') sendHistory(msg.sessionId || 'bot-sess-alpha', msg.requestId);
         else if (msg.type === 'switchSession' && msg.sessionId) {
           ws.send(JSON.stringify({ type: 'sessionSwitched', sessionId: msg.sessionId }));
-          sendHistory(msg.sessionId);
+          sendHistory(msg.sessionId, msg.requestId);
         }
       } catch {}
     });

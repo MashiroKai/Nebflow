@@ -937,7 +937,8 @@ export default {
   'mention.deviceSelf': 'This device',
   'mention.deviceOnline': 'Online',
   'mention.deviceOffline': 'Offline',
-  'botComplete.title': 'Bots',
+  'mention.groupMembers': '{count} members',
+  'botComplete.title': 'Mention targets',
   'botComplete.noMatch': 'No matching bots',
   // `#` todo-reference completion (todo name+detail batch, 2026-11-05).
   'todoComplete.title': 'Todos',

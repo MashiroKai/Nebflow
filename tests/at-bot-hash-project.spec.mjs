@@ -166,11 +166,15 @@ async function setupContext(browser, { mobile, theme }) {
       folders: [],
       activeId: 'bot-sess-alpha',
     }));
-    const sendHistory = (sid) => {
-      console.log('SEND_HISTORY:', sid);
+    // requestId 必须回显：chat/historyPagination.js:94 matchHistoryResponse 以
+    // 「activeRequestId === msg.requestId」为收帧判据，不回显的帧被当作陈旧帧丢弃
+    // ⇒ 首屏历史永不落 DOM（本 spec 在基线提交 437710ecc 上就一直红在这一条）。
+    const sendHistory = (sid, requestId) => {
+      console.log('SEND_HISTORY:', sid, requestId || '');
       ws.send(JSON.stringify({
         type: 'historyPage',
         sessionId: sid,
+        requestId: requestId || undefined,
         messages: historyMessages,
         hasMore: false,
         offset: 0,
@@ -182,10 +186,10 @@ async function setupContext(browser, { mobile, theme }) {
         const msg = JSON.parse(raw);
         if (msg.type === 'getConfig') config();
         else if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-        else if (msg.type === 'getHistory') sendHistory(msg.sessionId || 'temp-sess-1');
+        else if (msg.type === 'getHistory') sendHistory(msg.sessionId || 'temp-sess-1', msg.requestId);
         else if (msg.type === 'switchSession' && msg.sessionId) {
           ws.send(JSON.stringify({ type: 'sessionSwitched', sessionId: msg.sessionId }));
-          sendHistory(msg.sessionId);
+          sendHistory(msg.sessionId, msg.requestId);
         } else if (typeof msg.content === 'string') {
           historyMessages.push({ type: 'user', text: msg.content, timestamp: Date.now() });
           ws.send(JSON.stringify({ type: 'done', sessionId: msg.sessionId || 'temp-sess-1' }));
@@ -253,7 +257,9 @@ try {
         JSON.stringify(botCheck));
       await page.screenshot({ path: join(evidenceDir, `${prefix}-01-at-bot-dropdown.png`) });
 
-      // 2. 输入 `#` 触发项目补全列表（名称 + 路径·设备 + 负责 Bot），且 #692 / #fff 不触发
+      // 2. 输入 `#` 触发项目补全列表（名称 + 项目简介 + 归属 Bot 统一胶囊），且 #692 / #fff 不触发
+      //    作者令 2026-12-12：归属 Bot 不再是一行纯文字徽标（统一 Bot 身份胶囊），
+      //    workspace 路径与设备 token 不再进可见文本（`js/mentionComplete.js` 行内只留人话）。
       await input.fill('#692');
       await page.waitForTimeout(100);
       const digitBlocked = await page.evaluate(() => !document.querySelector('#mention-dropdown')?.classList.contains('on'));
@@ -268,12 +274,15 @@ try {
         return {
           on: !!dd?.classList.contains('on'),
           names: items.map((i) => i.querySelector('.mention-name')?.textContent),
-          badges: items.map((i) => i.querySelector('.mention-badge')?.textContent || ''),
+          botPills: items.map((i) => i.querySelector('.mention-badges .bot-identity-pill .bot-identity-pill-name')?.textContent || ''),
+          hasBotAvatar: items.filter((i) => i.querySelector('.mention-badges .bot-identity-pill-av svg, .mention-badges .bot-identity-pill-av img')).length,
           paths: items.map((i) => i.querySelector('.mention-path')?.textContent || ''),
         };
       });
-      ok(`${prefix}: # opens Project dropdown with path/device/bot & blocks #692/#fff`,
-        digitBlocked && hexBlocked && projCheck.on && projCheck.names.includes('proj-alpha') && projCheck.badges.includes('AlphaBot') && projCheck.paths.some((p) => p.includes('DESKTOP-SPE3UDA')),
+      ok(`${prefix}: # opens Project dropdown with intro/bot pill & blocks #692/#fff`,
+        digitBlocked && hexBlocked && projCheck.on && projCheck.names.includes('proj-alpha') &&
+        projCheck.botPills.includes('AlphaBot') && projCheck.hasBotAvatar >= 2 &&
+        projCheck.paths.every((p) => !/DESKTOP-SPE3UDA|KAI|\\|\/Users/.test(p)),
         JSON.stringify(projCheck));
       await page.screenshot({ path: join(evidenceDir, `${prefix}-02-hash-project-dropdown.png`) });
 

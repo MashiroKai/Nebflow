@@ -888,14 +888,20 @@ export default {
   'mention.title': '项目',
   'mention.noMatch': '无匹配项目',
   'mention.readOnly': '只读',
-  'mention.kindBot': 'Bot',
+  // 作者令 2026-12-12：「@的时候 kind 还是代码的」——类别徽标一律给中文文案，
+  // 与 `mentions/*` 的取词单点（js/mentionKindLabels.js）配套；缺词条时该模块回落
+  // 内置中文标签，永不回显键名。
+  'mention.kindBot': '智能体',
   'mention.kindFriend': '好友',
   'mention.kindGroup': '群聊',
   'mention.kindDevice': '设备',
   'mention.deviceSelf': '本机',
   'mention.deviceOnline': '在线',
   'mention.deviceOffline': '离线',
-  'botComplete.title': 'Bot',
+  // `@` 群聊行的成员数（作者令 2026-12-12：本键此前**两个语言表都没有**，i18n.js:32
+  // 缺键时 t() 原样返回键名 ⇒ 屏幕上直接印出 `mention.groupMembers` 这种代码标识）。
+  'mention.groupMembers': '{count} 人',
+  'botComplete.title': '提及对象',
   'botComplete.noMatch': '无匹配 Bot',
   // `#` 待办引用补全（待办结构化批 2026-11-05）：文案只写状态事实，不写操作教学。
   'todoComplete.title': '待办',
