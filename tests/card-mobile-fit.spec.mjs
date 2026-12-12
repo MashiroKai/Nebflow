@@ -178,6 +178,10 @@ const parentProbe = (page) => page.evaluate(() => {
     hasWrap: !!wrap,
     isWide: !!(wrap && wrap.classList.contains('is-wide')),
     hintDisplay: hint ? getComputedStyle(hint).display : null,
+    // 右缘渐隐是 ::after 伪元素：桌面关断必须同样按设备语义（触屏横屏保留）。
+    hintAfterDisplay: wrap ? getComputedStyle(wrap, '::after').display : null,
+    coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    fineHover: window.matchMedia('(hover: hover) and (pointer: fine)').matches,
     hintText: hint ? hint.textContent : null,
     wrapW: wrap ? Math.round(wrap.getBoundingClientRect().width) : 0,
     wrapRight: wrap ? Math.round(wrap.getBoundingClientRect().right) : 0,
@@ -321,16 +325,21 @@ try {
     JSON.stringify(dScroll));
   counts.scroll++;
   await shot(page, 'm8-393-fixture-d');
-  // 转宽：fit 必须按新几何重算（不粘滞），手机页面层在 844 已让位给桌面壳，
-  // 于是提示条按 ① 的桌面零侵入规则收回（CSS 门槛 = body.mobile-layer）。
+  // 转宽：fit 必须按新几何重算（不粘滞）。844×390 是**触屏横屏**：手机页面层
+  // 已让位给桌面壳，但设备语义仍是触屏（pointer: coarse）——整卡横滑还在，提示条
+  // 与右缘渐隐就必须留（退回 2 修复点：门槛按设备语义，不按 body.mobile-layer）。
   await page.setViewportSize({ width: 844, height: 390 });
   await sleep(900);
   const d2 = await frameProbe(page);
   const pd2 = await parentProbe(page);
-  ok('M8f 转宽后 fit 按新几何重算且提示条收回（无手机层 ⇒ 无提示条）',
-    pd2.hintDisplay === 'none' && d2.zoom === 1 &&
-      (d2.wrapScroll ? d2.wrapOx === 'auto' : d2.wrapOx === 'hidden'),
-    JSON.stringify({ hintDisplay: pd2.hintDisplay, zoom: d2.zoom, wrapOx: d2.wrapOx, wrapScroll: d2.wrapScroll, iframeW: pd2.iframeW }));
+  ok('M8f 触屏横屏 844×390：fit 按新几何重算，整卡横滑仍在且提示条/右缘渐隐显形',
+    d2.zoom === 1 && (d2.wrapScroll ? d2.wrapOx === 'auto' : d2.wrapOx === 'hidden') &&
+      pd2.isWide === true && pd2.hintDisplay === 'flex' && pd2.hintAfterDisplay !== 'none' &&
+      pd2.coarsePointer === true,
+    JSON.stringify({ isWide: pd2.isWide, hintDisplay: pd2.hintDisplay, hintAfter: pd2.hintAfterDisplay, coarse: pd2.coarsePointer, fineHover: pd2.fineHover, zoom: d2.zoom, wrapOx: d2.wrapOx, wrapScroll: d2.wrapScroll, iframeW: pd2.iframeW }));
+  ok('M8f2 触屏横屏下提示条文案仍是 zh 可滑动句（不是空盒子）',
+    pd2.hintDisplay === 'flex' && (pd2.hintText || '').includes('可左右滑动'),
+    JSON.stringify({ hintDisplay: pd2.hintDisplay, hintText: pd2.hintText }));
   await shot(page, 'm8-844-fixture-d');
   await page.context().close();
 
@@ -355,14 +364,34 @@ try {
     JSON.stringify({ zoom: m5e.zoom, isWide: q5e.isWide, unreach: m5e.unreach, chatContentW: q5e.chatContentW, mode: m5e.mode }));
   await shot(desk.page, 'm6-1280-fixture-a');
   // M8g 转宽撤销腿（夹具 D）：手机档是整卡横滑的卡，换到桌面档（卡盒 480）后
-  //     整卡横滑必须撤销、改走缩放；同时按 ① 桌面不出现提示条。
+  //     整卡横滑必须撤销、改走缩放；同时 1280×900 鼠标环境（hover+fine）必须零侵入：
+  //     提示条与右缘渐隐都不出现，且不能靠砍掉几何/改测量来实现。
   await addCard(desk.page, fixture('fixed-wide-block.html'));
   const d3 = await frameProbe(desk.page);
   const q3 = await parentProbe(desk.page);
-  ok('M8g 转宽后整卡横滑撤销并改走缩放（0.8 ≤ k < 1）、父页无 .is-wide、提示条不显形',
+  ok('M8g 桌面 1280 鼠标：整卡横滑撤销改走缩放（0.8 ≤ k < 1）、无 .is-wide、提示条不出现',
     d3.wrapScroll === false && d3.wrapOx === 'hidden' && d3.zoom >= 0.8 && d3.zoom < 1 &&
-      d3.unreach === 0 && q3.isWide === false && q3.hintDisplay === 'none',
-    JSON.stringify({ wrapOx: d3.wrapOx, wrapScroll: d3.wrapScroll, zoom: d3.zoom, unreach: d3.unreach, isWide: q3.isWide, hintDisplay: q3.hintDisplay, chatContentW: q3.chatContentW }));
+      d3.unreach === 0 && q3.isWide === false && q3.hintDisplay === 'none' &&
+      q3.fineHover === true && q3.coarsePointer === false,
+    JSON.stringify({ wrapOx: d3.wrapOx, wrapScroll: d3.wrapScroll, zoom: d3.zoom, unreach: d3.unreach, isWide: q3.isWide, hintDisplay: q3.hintDisplay, fineHover: q3.fineHover, coarse: q3.coarsePointer, chatContentW: q3.chatContentW }));
+  // M8g2 桌面 CSS 闸门（不依赖 fit 是否真的置类）：在 1280 鼠标环境强行挂上
+  //      `.is-wide`，提示条与右缘渐隐仍必须 display:none —— 设备语义关断的单点证明。
+  const deskGate = await desk.page.evaluate(() => {
+    const wrap = [...document.querySelectorAll('#chat .html-card-wrap')].pop();
+    if (!wrap) return null;
+    const hint = wrap.querySelector('.html-card-wide-hint');
+    wrap.classList.add('is-wide');
+    const r = {
+      hint: hint ? getComputedStyle(hint).display : null,
+      after: getComputedStyle(wrap, '::after').display,
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+    };
+    wrap.classList.remove('is-wide');
+    return r;
+  });
+  ok('M8g2 桌面 CSS 闸门：强行挂 .is-wide 时提示条与右缘渐隐仍 display:none（触屏语义不成立）',
+    !!deskGate && deskGate.hint === 'none' && deskGate.after === 'none' && deskGate.coarse === false,
+    JSON.stringify(deskGate));
   await shot(desk.page, 'm8g-1280-fixture-d');
   await desk.page.context().close();
 } finally {

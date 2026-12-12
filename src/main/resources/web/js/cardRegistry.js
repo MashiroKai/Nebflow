@@ -611,15 +611,20 @@ window.addEventListener('message', (e) => {
   if (e.data && typeof e.data._nfCardWide === 'boolean') {
     const wideIframe = /** @type {HTMLIFrameElement|null} */ (document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`));
     const wideWrap = wideIframe && wideIframe.closest('.html-card-wrap');
-    // 桌面零侵入（B 段 ①, 2026-12-12）：the swipe hint and the right-edge fade
-    // are PHONE affordances — the desktop shell has the width to show the card
-    // and must render exactly as it did before the batch (a 26px hint strip plus
-    // a 24px fade on cards that merely hold a `.nf-card-hscroll` is intrusion,
-    // not information). The frame keeps measuring and reporting unchanged; the
-    // shell decides where the class may appear. CSS is gated on the same
-    // condition (chat.css `body.mobile-layer .html-card-wrap.is-wide`), so a
-    // stray class can never leak a strip onto the desktop.
-    if (wideWrap) wideWrap.classList.toggle('is-wide', e.data._nfCardWide && isMobileLayer());
+    // 零侵入按「设备语义」判定（B 段 ① + 退回 2, 2026-12-12）：the swipe hint and
+    // the right-edge fade are PHONE affordances — the desktop shell has the width
+    // to show the card and must render exactly as it did before the batch (a 26px
+    // hint strip plus a 24px fade on cards that merely hold a `.nf-card-hscroll`
+    // is intrusion, not information). But the gate cannot be `body.mobile-layer`
+    // alone: a phone in LANDSCAPE (844×390) hands the shell back to the desktop
+    // layout while the card is still a whole-card horizontal scroller, so the hint
+    // must stay there. Device semantics — mobile page layer OR a touch-primary
+    // pointer — covers both; a mouse-driven 1280 shell matches neither and stays
+    // byte-identical. The frame keeps measuring and reporting unchanged; the shell
+    // decides where the class may appear, and CSS applies the identical gate
+    // (chat.css, same media query) so a stray class can never leak a strip.
+    if (wideWrap) wideWrap.classList.toggle('is-wide',
+      e.data._nfCardWide && (isMobileLayer() || window.matchMedia('(pointer: coarse)').matches));
     return;
   }
   // Runaway-fuse trip notice (see buildHeightScript): the frame froze its own

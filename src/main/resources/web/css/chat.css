@@ -4294,12 +4294,16 @@ body.mobile-layer #notification-banner .notif-item {
   line-height: 1;
   white-space: nowrap;
 }
-/* 桌面档（无 body.mobile-layer）：两种附属物一律不出现。 */
-body:not(.mobile-layer) .html-card-wrap.is-wide::after {
-  display: none;
-}
-body:not(.mobile-layer) .html-card-wrap.is-wide .html-card-wide-hint {
-  display: none;
+/* 桌面档关断按「设备语义」判定，不只看手机页面层：触屏横屏（844×390）既没有
+   `body.mobile-layer` 又确实在用整卡横滑，提示条必须留；只有细指针 + 有 hover
+   的鼠标环境才一律不出现（1280×900 桌面零侵入）。 */
+@media (hover: hover) and (pointer: fine) {
+  body:not(.mobile-layer) .html-card-wrap.is-wide::after {
+    display: none;
+  }
+  body:not(.mobile-layer) .html-card-wrap.is-wide .html-card-wide-hint {
+    display: none;
+  }
 }
 
 /* Unresolved local-file references reported by the Card tool (2026-09-11).
