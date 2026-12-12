@@ -1,168 +1,113 @@
 <div align="center">
 
-# stand
+# Stand
 
-**One entry. Every agent.**
+**人带领智能体的组织智能工作台**
 
-A self-hosted AI agent orchestration platform — bring all your work to one entry, and Stand dispatches it across agents, projects, and devices.
+Super Agent 之后，是组织智能：多人多机的虚拟工作空间——一个常驻 Bot 专职守一个项目，好友与群聊打通人与人，多设备接续把工作现场带走。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/MashiroKai/stand?include_prereleases&label=release)](https://github.com/MashiroKai/stand/releases)
+[![Stars](https://img.shields.io/github/stars/MashiroKai/stand)](https://github.com/MashiroKai/stand/stargazers)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
-[![Scala](https://img.shields.io/badge/Scala-3.5.2-red.svg)](https://www.scala-lang.org/)
-[![Java](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 
-<p align="center">
-  <img src="docs/assets/readme/hero-flow-map.png" alt="Stand Flow Map — a task chain executing live" width="960">
-</p>
+[官网](https://mystand.space) · [Releases](https://github.com/MashiroKai/stand/releases) · [文档](https://mystand.space/docs)
 
-**[Website](https://mystand.space)** · **[Releases](https://github.com/MashiroKai/nebflow/releases)**
+**简体中文 | [English](README.en.md)**
 
 </div>
 
-Stand (formerly Nebflow) runs on your own machine: a single self-contained JAR serves a browser-based workspace where you chat, orchestrate multi-agent projects, and automate recurring work. Local console access works independently of the website; cross-device access uses your Stand account. See [startup and branding](REBRAND.md) for migration, local access and unified logo management.
+![Stand · 人带领智能体的组织智能工作台](docs/assets/readme/hero.png)
 
-## Features
+Stand 跑在你自己的机器上：一个自包含 JAR 起一套浏览器工作台，聊天、多智能体项目编排、定时任务都在里面。数据留在本机；跨设备走你自己的 Stand 账号。启动与品牌迁移见 [REBRAND.md](REBRAND.md)。
 
-### One entry, every agent — task dispatch on a live Flow Map
+## 60 秒看懂
 
-Describe the goal once. Stand decomposes it via `Delegate` into a DAG of Flow Map nodes, runs each node in its own isolated git worktree, streams results back along the edges, and merges the finished chain — all of it visible live on the Flow Map.
+组织智能有三条腿，三条都在这一套工作台里：
 
-<p align="center">
-  <img src="docs/assets/readme/flow-map-demo.gif" alt="Task dispatch on the Stand Flow Map" width="800">
-</p>
+![三条腿](docs/assets/readme/org-intelligence.png)
 
-### A chat that renders, not just text
+- **人与 BOT**：一个常驻 Bot 专职守一个项目。它有自己独立的人设、头像与模型配置，以及一条连续的单项目记忆——项目背景、工程习惯、历史决策都留在里面，打开就能接着上次往下做。冒出来的新想法、拿不准的技术方案，开一个**临时会话**聊：它只做只读讨论，不污染常驻上下文，也不动你的文件。方案聊顺了，一句 `@` 就能把它交接给负责这个项目的常驻 Bot 去执行（`HandoffToBot`），思考和落地分开又接得上。
+- **人与人**：按账号或邮箱加好友、发起群聊。大家在同一个工作台里对齐分工，还能各自带上自己的 Bot 一起干活，讨论出来的任务直接转给智能体去跑。好友消息经设备互联送达，属于尽力而为（best-effort），不保证必达。
+- **多设备**：设备花名册列出每台设备的在线状态与连接方式（P2P 直连或中继），每台设备都是独立入口；换台机器打开控制台，一键跨端接管，工作现场接着走。需要升级时全设备统一更新。
 
-Streaming markdown, tables, and rich inline cards — diagrams, charts, animations — rendered directly in the conversation, with per-message model badges.
+### 人与 BOT：临时会话聊方案，一句 @ 交接执行
 
-<p align="center">
-  <img src="docs/assets/readme/message-stream.png" alt="Stand chat with rendered markdown tables" width="800">
-</p>
+![临时会话与交接](docs/assets/readme/bot-handoff.png)
 
-### Plugins and skills
+### 看板与文档：BOT 干完就汇报，产出归项目
 
-Extend Stand with plugin packages and reusable skills — YAML-frontmatter prompt templates compatible with the Claude Code and Codex ecosystems. Toggle, preview, and manage them from the built-in panel.
+![看板与产出](docs/assets/readme/canvas-report.png)
 
-<p align="center">
-  <img src="docs/assets/readme/plugins-panel.png" alt="Stand plugins panel" width="800">
-</p>
+对着文件提问、让 Bot 把结果整理成笔记与图表，产出在项目里直接打开（Canvas 标签页、markdown / 表格 / 图片查看器）。
 
-### Voice in, hands free
+### 方向盘在人手里
 
-A floating voice orb lives on your desktop for voice input and hands-free agent interaction.
+引擎不是撒手不管的自走炮：
 
-<p align="center">
-  <img src="docs/assets/readme/micorb-idle.png" alt="Stand voice orb" width="340">
-</p>
+- Bot 拿不准的分支会通过 **AskHost** 主动请示你；你也能随时接管浏览器等现场操作，做完再交还给它。
+- Bot 要以你的身份向好友或其它设备外发消息时，发出前弹**允许发送**确认卡片（`SendConfirm`）。没有你的点头，它不擅自越界。
+- 写文件、跑危险命令按权限级别逐次审批；Bot 派发的任务继承来源会话或 Bot 的生效级别。
 
-### Friends — talk to your friends' agents
+## 快速开始
 
-Add a friend by **username or email**, and keep the conversation in the workspace: friend messages open beside your own sessions, and an orchestrated run can hand a turn over to that friend's agents.
-
-<p align="center">
-  <img src="docs/assets/readme/friends-panel.png" alt="Stand activity bar with the Messages and Contacts entries, and the Contacts panel open" width="800">
-</p>
-
-Friends run on your **stand account** — the same sign-in that pairs your machines over Device Interconnect. Until that account is signed in, the Messages and Contacts entries are present but inert, and both panels open on the sign-in gate shown above; messages travel over Device Interconnect, so treat delivery as best-effort rather than guaranteed. Handing a turn to a friend's agents is available to **orchestrated Nebula runs**: a message you type yourself stays in your own session and is not forwarded under your identity, and a forwarded turn does not bring the reply back into your window.
-
-<p align="center">
-  <img src="docs/assets/readme/friends-demo.gif" alt="Opening the Contacts panel from the Stand activity bar" width="720">
-</p>
-
-### Subagent history and recovery
-
-The subagent panel reads persisted task records in addition to live execution events. Reloading a page or opening it after a task started can recover the task row and its saved conversation. Execution status, recent captured activity, and result-collection errors are separate facts; a normally exited CLI does not prove that the requested work succeeded.
-
-External Claude Code and Codex messages are saved before they are published to the interface. Each execution has a separate identity, and parent results are delivered through the durable session mailbox. Recovery replays pending notifications, not the task itself. An execution whose monitoring cannot be restored is shown as interrupted and requires an explicit continuation or retry.
-
-### And more
-
-- **Multi-provider LLM** — OpenAI- and Anthropic-compatible APIs, with health monitoring and automatic fallback chains
-- **MCP support** — connect external tools and data sources via the Model Context Protocol
-- **Three-tier memory** — persistent memory at user, agent, and project scope across conversations
-- **Permission system** — ask-before-execute for destructive operations, auto-approve for read-only tools
-- **Hooks & scheduled tasks** — pre/post tool-execution callbacks and cron-style recurring work
-- **Device Interconnect** — connect your devices over a synchronized mesh; run commands and transfer files across machines
-- **Friends** — add a friend by username or email and message them from the same workspace; an orchestrated run can hand a turn to their agents (needs a signed-in stand account)
-- **Cross-platform** — macOS, Linux, and Windows, with automatic Java and ripgrep setup
-
-## Quick Start
-
-macOS / Linux:
+macOS / Linux：
 
 ```bash
 curl -fsSL https://mystand.space/install.sh | sh
 ```
 
-Windows (PowerShell):
+Windows（PowerShell）：
 
 ```powershell
 irm https://mystand.space/install.ps1 | iex
 ```
 
-Then start the workspace:
+然后启动工作台：
 
 ```bash
-stand start    # serves the web UI at http://localhost:6138
+stand start    # 浏览器打开 http://localhost:6138
 ```
 
-Releases on [the GitHub releases page](https://github.com/MashiroKai/nebflow/releases) ship a single self-contained JAR; the install scripts above add Java 21 and ripgrep for you when either is missing.
-
-To build from source (Java 21+, sbt):
+安装脚本在缺 Java 21 与 ripgrep 时会自动补上。Releases 里的自包含 JAR 也可直接下载运行。源码构建（Java 21+、sbt）：
 
 ```bash
 sbt assembly
 ```
 
-### Local dev: one-step logged-in panel (no website login)
+### 本地开发：一步进登录态面板
 
-For local development testing, `scripts/coldstart-lt.sh` brings up a **separate cold-start instance** in one step — its own home (`/tmp/stand-lt`) and its own port (**8199**, clear of both 6138 and 8097). Engine startup is delegated wholesale to `scripts/coldstart.sh` (per-pid identity checks, selective home cleanup, model-config seeding, secrets symlink, `--net` tier; `--net off` by default so the test instance makes zero external contact), with the instance booted `--no-browser`. Once the cold instance is ready, the script adds the no-login door: the cold instance self-mints a local dev token in its own home at boot (loopback-only, dies with the home, zero identity flow — the main home's `device.json`/`auth.json` are never copied), then a one-shot local console ticket is minted through the engine's existing loopback-only `console-ticket` path, and the browser opens `http://localhost:8199/?ticket=…` **already logged in** — no mystand.space, no Logto:
+`scripts/coldstart-lt.sh` 一条命令起一个**独立冷启实例**（自己的 home `/tmp/stand-lt`、自己的端口 **8199**，与 6138 / 8097 都不撞），启动后直接把浏览器打开在**已登录**的 `http://localhost:8199/?ticket=…`，不经过 mystand.space，也不走 Logto：
 
 ```bash
-./scripts/coldstart-lt.sh            # cold instance up → browser opens logged-in panel
-./scripts/coldstart-lt.sh --no-open  # same, but only prints the logged-in URL
-DRY_RUN=1 ./scripts/coldstart-lt.sh  # preview everything, touch nothing
+./scripts/coldstart-lt.sh            # 起实例 → 浏览器打开已登录面板
+./scripts/coldstart-lt.sh --no-open  # 只打印登录后的 URL
+DRY_RUN=1 ./scripts/coldstart-lt.sh  # 只预览，不动任何东西
 ```
 
-Knobs: `LT_PORT` (default **8199**; **6138 is refused outright** — the script never signals the host instance), `LT_HOME` (cold-instance home, default `/tmp/stand-lt`; refusing to equal the main home), `LT_NET` (`off` default; `staging`/`prod` passthrough), `LT_SECRETS_DIR` (default `<main home>/lt-secrets`). The script only ever talks to the cold instance's loopback port and adds no auth bypass of its own — production builds and official domains are untouched by construction. (For an isolated fresh-user cold start with the website onboarding path, use `scripts/coldstart.sh` instead.)
+可调项：`LT_PORT`（默认 8199，**6138 直接拒绝**——脚本从不碰在跑的主实例）、`LT_HOME`、`LT_NET`（默认 `off`，测试实例零外联）、`LT_SECRETS_DIR`。它只跟冷实例的 loopback 口说话，不给自己加任何认证旁路。
 
-## Weixin (iLink) channel
+## 架构
 
-Stand connects to Weixin through the official ClawBot plugin, which runs attached to your OpenClaw host. Stand itself hosts only the seam: it does not implement the iLink protocol (long polling, auth headers, media decryption, cursors and session backoff all live in the official plugin).
+![架构](docs/assets/readme/architecture.png)
 
-**Requirements**
+Stand 用 **Scala 3** 写，跑在自有 actor 运行时上（消息传递与状态管理），**Apache Pekko Typed** 提供受管的一次性定时器与原生 Flow 结果桥生命周期，**http4s / cats-effect** 承载 HTTP、WebSocket 与副作用编排，两层之间是显式的边界。工作组织成 **项目 → 节点**：根会话把目标派发成节点图（`Delegate`），每个节点在隔离的 git worktree 里执行，结果沿出边收集后合并。历史上的任务分发器（dispatcher）已退役，现由根会话与 `Delegate`（`mode=kernel`）承担。整套东西打成单个自包含 JAR 由你自己托管——前端从内嵌资源提供，没有独立的前端构建步骤。
 
-- Node.js **22.13.0 or newer** on the host that runs the plugin.
-- OpenClaw host **2026.5.12 or newer** (the plugin's declared minimum).
-- The plugin package **`@tencent-weixin/openclaw-weixin` at version 2.4.9**, installed and enabled in that host.
+## 渠道
 
-**How it runs**
+- **微信（iLink）**：通过官方 ClawBot 插件接入，插件挂在你的 OpenClaw host 上；Stand 只提供接缝，不实现 iLink 协议。扫码即可完成绑定，凭据不进仓、不进日志。细节见 [微信（iLink）渠道](WEIXIN-ILINK.md)。
+- **飞书**：在飞书开放平台建企业自建应用并加机器人能力，把 App ID / App Secret 填进社交面板的飞书卡片，验证保存后绑定会话；飞书消息进该会话，回复原路发回。
 
-The plugin process is resident in the host and owns the whole Weixin side, including account credentials: it keeps them under the host state directory (`~/.openclaw/openclaw-weixin/accounts/<ilink_bot_id>.json`). Stand keeps **no copy of any credential** — the `weixin-ilink` channel card stores the `bot_token` behind a path reference and never renders, echoes or serves a secret value; every probe answers only whether the stored path exists, is correctly permissioned, and is readable. A session pause on the Weixin side (a `-14` response, which parks that account for one hour) is contained to the plugin's own leg and never interrupts other Stand work.
+更多接入细节与截图在官网文档：[mystand.space/docs](https://mystand.space/docs)。
 
-**Enable it — scan, like Feishu**
+## 插件与技能
 
-1. Install and enable the plugin in the host. **Run the host on the same machine as the Stand gateway** — the credentials it produces are read from that machine's host state directory.
-2. Open the social panel and select the **Weixin (iLink)** card: the QR appears inside the card (auto-loaded when the panel opens). Scan it with WeChat and confirm on the phone — the credential triple (`bot_token`, `ilink_bot_id`, `ilink_user_id`) is written through the normal save path (`bot_token` lands in `secrets/` as an owner-only file, the config keeps only a path), the card flips to its created face and the ingress seam registers. This is the same begin/status scan-bind flow the Feishu card ships; a completed scan can be undone with the card's **Unbind** action (credentials kept, nothing deleted).
-3. The QR itself is produced by the official plugin's side-car. The scan-bind leg meets it at a **control endpoint**: `sidecar_url` on the card (optional, default `http://127.0.0.1:8787`) must be served by the side-car with
-   - `GET {sidecar_url}/login/begin` → `200 {"qrUrl": …, "userCode"?: …, "expireIn"?: seconds}` — starts (or restarts) the side-car's login session;
-   - `GET {sidecar_url}/login/status` → `200 {"state": "starting"|"qr_ready"|"polling"|"done"|"failed", "qrUrl"?, "userCode"?, "expireIn"?, "error"?, "credentials"?}` — polled until terminal; on `done` the body carries `"credentials": {"bot_token", "ilink_bot_id", "ilink_user_id"}` exactly once. The side-car performs no sender admission of its own; the token never appears in any other response.
-4. Fill `allowed_ilink_user_ids` (REST `POST /api/social/channels/weixin-ilink`) with the sender ids that may talk to the bot, comma-separated. **Leaving it empty allows every sender that can reach the plugin; filling it makes the gate fail-closed** — only listed senders pass, and a message whose sender identity cannot be resolved is dropped like any non-member. The card reports as connected once the channel is enabled and verified.
+缺什么能力就给项目配什么：插件按项目常驻，装上即可用；技能是带 YAML frontmatter 的提示模板，兼容 Claude Code、Codex 生态。三档记忆（用户 / 智能体 / 项目）、MCP 外部工具、hooks 与定时任务都在同一套面板里管理。
 
-The inbound leg is `POST /api/social/channels/weixin-ilink/ingress`, behind the gateway's normal auth gate: the plugin-side side-car posts one message at a time, and the response is the observable verdict (`injected` with the target session, or `dropped` with a reason). Restricting senders at this seam matters because the official plugin performs no sender admission of its own.
+## 贡献与许可
 
-## Documentation
+日常开发在内部 Git 实例上进行，GitHub 仓（`github.com/MashiroKai/stand`，远端 `origin`）是现行的 CI 与发布仓。**不接收外部 pull request**；发现问题是欢迎的，走 issue 即可。内部分支与提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md) / [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
 
-Full documentation lives at [mystand.space](https://mystand.space).
+品牌名、域名、仓库地址的唯一编辑点是 [`brand.conf`](brand.conf)，改名流程见 [REBRAND.md](REBRAND.md)。
 
-## Architecture
-
-Stand is written in **Scala 3** on **self-developed actors** (message passing and state management), with **Apache Pekko Typed** providing managed one-shot timers and native Flow result-bridge lifecycles, and **http4s / cats-effect** (HTTP, WebSocket, and side-effect orchestration), with a deliberate boundary keeping the two layers apart. Work is organized as **Projects → Nodes**: `Delegate` turns a task into a Flow Map DAG, executes each node in an isolated worktree, and collects results along the out-edges for merge. Everything ships as a single self-contained JAR you host yourself — the web UI is served from embedded resources, with no separate frontend build step.
-
-## Development & Contributions
-
-Development happens on GitHub ([github.com/MashiroKai/nebflow](https://github.com/MashiroKai/nebflow)); external pull requests are not accepted. Internal workflow and conventions are described in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT License](LICENSE)
+[MIT License](LICENSE) · 见 [NOTICE.md](NOTICE.md)

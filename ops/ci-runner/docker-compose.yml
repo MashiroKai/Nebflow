@@ -1,6 +1,6 @@
 # Stand CI Self-Hosted Runner Fleet (4-instance starter template, 1 job/instance)
 # Usage:
-#   export RUNNER_URL=https://github.com/MashiroKai/Nebflow   # or scratch repo
+#   export RUNNER_URL=https://github.com/MashiroKai/stand   # or scratch repo
 #   # Put registration token in /var/lib/stand-runner/secrets/runner_token (chmod 600)
 #   # Put read-only SSH deploy key in /var/lib/stand-runner/secrets/github_deploy_key (chmod 600)
 #   docker compose -f ops/ci-runner/docker-compose.yml up -d

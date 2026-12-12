@@ -15,6 +15,9 @@
 # 判定面（ARTIFACT_SPECS）只收已由作者裁定为过程产物的路径，全部根锚定
 # （:(top) magic），与 .gitignore 里同名根锚定规则一一对应：
 #   docs/  reports/  evidence/  reports-evidence/   —— 第一批
+#     docs/ 一条带 :(top,exclude)docs/assets：README 发布配图
+#     （docs/assets/readme/）是发布面二进制，不是过程产物，.gitignore 同批放行
+#     （2026-12-12 批 1；此前被整目录忽略，README 引用图从未入库、线上全 404）
 #   design/                                          —— 第二批
 #   scripts/data-root-migration/evidence/            —— 第二批（嵌套路径，写全路径）
 #   仓库根 *_flow-*.md                              —— 第二批（:(top,glob) 只匹配根层）
@@ -48,7 +51,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # "<展示名>|<git pathspec>"，一行一条。pathspec 一律 :(top) 根锚定：
 # 不加 top magic 时语义随 cwd 漂移，且 design 这类词会连带匹配子目录同名路径。
 # 规则里含 / 的（嵌套 evidence、根目录 md glob）必须写全，才不会被误读成任一层的同名目录。
-ARTIFACT_SPECS='docs|:(top)docs
+ARTIFACT_SPECS='docs|:(top)docs :(top,exclude)docs/assets
 reports|:(top)reports
 evidence|:(top)evidence
 reports-evidence|:(top)reports-evidence

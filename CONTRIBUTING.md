@@ -1,6 +1,6 @@
 # Contributing
 
-This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/Nebflow`, remote `origin`) serves as the active CI and release repository.
+This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/stand`, remote `origin`) serves as the active CI and release repository.
 
 ## Prerequisites
 

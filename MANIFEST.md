@@ -1,37 +1,48 @@
-# Worktree Manifest — card-mobile-fit-20261212
+# Worktree Manifest — github-rebrand-readme-20261212
 
-- Branch: `fix/card-mobile-fit-20261212`
-- Base: `1d202424a` (local `feat/base`), worktree `task-4637-e278df0a`
-- Task: `C:\Users\admin\.stand\projects\_diag_card\TASK-card-mobile-fit.md` (author ruling: ① write-card spec + ② platform card shell together)
-- Scope: phone-width card fit — writing spec for card authors, sandboxed-frame self-fit (native → `.nf-narrow` relief → zoom ≥ 0.8 → whole-card swipe + hint), regression gate. Payload protocol untouched.
+- Branch: `feat/github-rebrand-readme-20261212`
+- Base: `315a7bb88` (local `feat/base`), worktree `.stand/worktrees/github-rebrand-readme-20261212`
+- Task: `.stand/tmp/github-glow/delivery/20261212/github官网重塑任务书__20261212_174204.md`（批 0 + 批 1）
+- Scope: README 中英双语重写 + GitHub 配图真实入库 + 全仓仓库地址同步到 `https://github.com/MashiroKai/stand`。**不含**代码行为改动（唯一代码侧改动是品牌断言/脚本里的仓库名取值）。
+
+## 顺序前置（未完成前不得对外）
+
+GitHub 改名 `MashiroKai/Nebflow → MashiroKai/stand` **作者尚未执行**（2026-12-12 19:0x 复核：`api.github.com/repos/MashiroKai/stand` = 404）。本批全部内容只落在分支与本工作树，**未 push、未动 `main`**。
 
 ## Modified / Added Files
 
-### Platform (card shell — no payload protocol change)
-- `src/main/resources/web/js/cardRegistry.js` (+240/−2): `buildFitScript(id)` — overflow probe (`#nf-wrap` visual right edge as boundary, clip/scroll ancestors skipped, self-clipping elements use box edge), `setNarrow(on)` → `.nf-narrow`, fit ladder (relief → zoom iterations ≤3 floor 0.8 → `overflow-x:auto` whole-card swipe, relief reverted on the scroll branch), `report()` → `{_nfCardWide,id}` on resize/load/fonts.ready/ResizeObserver/`_nfCardRemeasure`; srcdoc head `#nf-wrap{min-width:0;max-width:100%}` + on-demand `.nf-narrow :where(*){min-width:0}`; srcdoc tail appends the fit script; parent-page `_nfCardWide` → `.html-card-wrap.is-wide`; render appends `.html-card-wide-hint`; `buildHeightScript` exposes `window.__nfCardResend` / `window.__nfCardScanLayout` (the 2 replaced lines).
-- `src/main/resources/web/css/chat.css` (+39): `.html-card-wrap{--card-wide-hint-h:26px}`, `.html-card-wide-hint{display:none}`, `.is-wide::after` right-edge fade, `.is-wide .html-card-wide-hint` reveal.
-- `src/main/resources/web/js/locales/zh-CN.js` / `en.js` (+1 each): `card.wideHint` = `内容较宽 · 可左右滑动` / `Wide content · swipe sideways`.
+### 双语 README（重写）
+- `README.md`：中文主。按「组织智能三条腿」重组 —— 品牌头（字标 + 主张 + 徽章 + 语言切换）→ 头图 → 60 秒看懂（人与 BOT / 人与人 / 多设备）→ 两条实机叙事 → 方向盘在人手里（AskHost / SendConfirm / 权限分级）→ 快速开始（含 `stand start` 6138、`coldstart-lt.sh`）→ 架构 → 渠道 → 插件与技能 → 贡献与许可。
+- `README.en.md`（新增）：英文副本，逐节对应，图用 `-en` 变体。
 
-### Write-card spec (author-facing, byte-identical in both places)
-- `src/main/scala/nebflow/core/tools/CardTool.scala` (+10, `### Phone width is the hard constraint` section after the desktop-sizing guidance)
-- `C:\Users\admin\.stand\card-design-prompt.md` (+10, same section, verbatim equal — 817 bytes each)
+### 配图入库（修复线上 7 张 404 的根因）
+- `docs/assets/readme/`（新增 10 个 PNG）：`hero.png` / `org-intelligence.png` / `bot-handoff.png` / `canvas-report.png` / `architecture.png` 及各自 `-en` 变体。单张 179–793 KB，全部 ≤ 2 MB。
+- 真实截图件来自 demo 项目已红线化的 v4 实拍（`临时会话 → @接手交接`、`新建常驻 Bot → 产出汇报`）；其余为品牌语言代码出图（字标取自官网 `public/brand/stand/`）。
 
-### Tests & Gate
-- `tests/card-mobile-fit-probe.mjs` (new): single-source-of-truth fit probe (`probeCardFrame()`), run inside the card frame; boundary/clip rules documented in-file.
-- `tests/card-mobile-fit.spec.mjs` (new): M1–M7 + M5e, 25 assertions — M1 real shell geometry, M2 native, M3 element-level scroll + hint text, M4 zoom, M5 rotation recompute, M5e desktop reset, M6 desktop zero-change, M7 corpus.
-- `tests/fixtures/card-mobile-fit/`: `wide-table.html`, `phone-mockup.html` (400px fixed), `corpus-*.html` (author-data copies: bot / d11 / permcard / StandJSON / 020405).
-- `scripts/run-checks.mjs` (+6): gate `card-mobile-fit` (frontend profile, 300 s).
+### 根因修复：仓库根本无 `docs/` 跟踪面
+- `.gitignore`：`/docs/` 整目录忽略 ⇒ `/docs/*` + `!/docs/assets/`（发布面二进制是唯一例外；其余 `docs/` 内容仍不入库）。
+- `scripts/check-no-tracked-artifacts.sh`：`docs` 条 pathspec 追加 `:(top,exclude)docs/assets`，与 .gitignore 同步；注释记录例外理由。
+
+### 仓库地址同步
+- `brand.conf`：`githubRepo = Nebflow` → `stand`（唯一品牌事实源）。
+- `src/test/scala/nebflow/shared/BrandingSpec.scala`：断言同步为 `"stand"`。
+- `scripts/rebrand.sh`：sed 模式 `Branding\.githubRepo, "Nebflow"` → `"stand"`（否则再次品牌化时替换落空）。
+- `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md`：GitHub 仓地址改主地址。
+- `ops/ci-runner/README.md` / `ops/ci-runner/docker-compose.yml`：CI 侧 insteadOf 与示例仓地址同步。
+- **刻意不动**：`src/main/resources/seed/plugins/website/skills/deploy-website/SKILL.md` 的 `MashiroKai/nebflow-website`（另一个私有仓）；`PluginSourceCatalog.GitBase = git@github.com:MashiroKai`（命名空间基址）。
+
+### README 减负
+- 新增 `WEIXIN-ILINK.md`（根层）：旧 README「Weixin (iLink) channel」整段协议级内容原样迁入（前置条件 / 运行方式 / 扫码绑定 / sidecar 控制端点 / 发送方准入 / 入站腿）。README 只留一句口径 + 链接。
 
 ## Verification
 
-- `node tests/card-mobile-fit.spec.mjs`: **CARD MOBILE FIT: 25 pass / 0 fail**.
-- Historical corpus sweep (149 cards, `C:\Users\admin\.stand\cards`, 393×852, real registry + real chat.css): unreachable overflow **baseline 10 → 0**; relief modes after = native 142 / whole-card swipe 5 / zoom 2 (k 0.923–0.975); `.is-wide` hint 38; pageerror 0.
-- Desktop 1280 control: 3 cards show core-pixel diffs that reproduce identically baseline-vs-baseline (render jitter; after-vs-after = 0).
-- `sbt -batch "testOnly *CardTool*"`: 8/8 passed.
-- Static gates + `npm run build`: see the delivery report (same worktree).
-- Pre-existing red outside this batch's files: `scalafmtCheckAll` flags `BotDefaultSlotMigration.scala` + `BotDefaultSlotMigrationSpec.scala` (introduced by `c81d84f57` on `feat/base`); the card specs `card-image-zoom` (47/55), `card-ticket-credential` (52/54), `card-persist-fe-search` (3/13), `cardwin-content-only` (22/23), `cardwin-local-direct` fail **identically on the unmodified baseline** (verified by stash-and-rerun).
+- `sbt -batch "scalafmtCheckAll" "testOnly *BrandingSpec*"`：**scalafmt success（49 s，1039+1429 源文件）**；**BrandingSpec 6/6 passed**（含 `githubRepo == "stand"` 与 brand.conf 过 classpath 的实断言）。
+- `node <evidence>/check-readme-links.mjs <worktree>`：README.md + README.en.md 共 **27 条相对链接全部命中实文件**，10 张 PNG 逐张验头（`3200x1040` … `2800x1236`）且均 ≤ 2 MB，零 orphan。
+- `bash scripts/check-no-tracked-artifacts.sh`：**绿**（索引零过程产物；B 面探针 `src=3882` 证明检测器未瞎）。
+- `node scripts/check-local-coupling.mjs --root .`：`ship_hits=52`，与**未改动基线逐字相同**（基线以 `git stash push -u` 实测：`ship_hits=52 suppressed=0`）——本批净增 0 命中。中途曾因 README 写入 `USTC` 触发 STRICT 词 `\bustc\b`（53 命中），已改口径消除。
+- `node scripts/check-scala-layers.mjs`：RED 门，**基线同样 RED**（stash 态复测 exit=1，包图强连通分量 social/bridge/agent/… 为既有现状），非本批引入。
 
 ## Evidence
 
-- `D:\stand\stand\.stand\tmp\task-4637-e278df0a\evidence\` — `sweep-baseline-393x852.json`, `sweep-after-393x852.json`, `compare\` (before/after + diff composites), `compare-ctl\` (baseline-vs-baseline control), `phone-before|after\`, `desk-before|after*\`, `spec-shots\`.
-- Process scripts: `sweep.mjs`, `diff.mjs`, `diffbox.mjs` (same dir).
+- `D:\stand\stand\.stand\tmp\github-glow\evidence\` — `shots-review.png`（实拍件合规自检拼版）、`figs/`（出图中间态与 `_review`/`_hero_final` 视觉自检版）。
+- 出图脚本：`.stand/tmp/github-glow/scripts/gen-figures.mjs`（zh/en 双版，chromium 精确裁切 + overflow/overlap 断言）；链接校验：`scripts/check-readme-links.mjs`。两者均为过程脚本，不入库。

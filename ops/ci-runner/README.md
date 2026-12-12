@@ -12,7 +12,7 @@
   - `ripgrep`, `lsof`, `git`, `curl`, `unzip`, `docker-ce-cli`.
   - `musl-tools` + Rust `stable` (`clippy`, `x86_64-unknown-linux-musl` target, TUNA crates.io sparse mirror) for zero-download `cli-rs` & `build-cli-rs` Linux musl builds.
   - GitHub Actions Runner `2.338.2` (`--disableupdate`) + 7 pre-baked actions in `/opt/actions-cache/_actions`.
-  - `git insteadOf` rewriting `https://github.com/MashiroKai/Nebflow(.git)` → `ssh://git@ssh.github.com:443/MashiroKai/Nebflow` (deploy key mounted at `/run/secrets/github_deploy_key`, never baked into image).
+  - `git insteadOf` rewriting `https://github.com/MashiroKai/stand(.git)` → `ssh://git@ssh.github.com:443/MashiroKai/stand` (deploy key mounted at `/run/secrets/github_deploy_key`, never baked into image).
 - **DooD (`docker.sock`)**:
   - Mounts `/var/run/docker.sock:/var/run/docker.sock` (no DinD).
   - Each runner's `_work` is bind-mounted at the identical host & container path (`/var/lib/stand-runner/work/runner-N`) so `check-jdk-baseline.sh --jar ...` volume mounts work seamlessly.
