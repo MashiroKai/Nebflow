@@ -131,7 +131,16 @@ export const FAMILY = {
       // 基座几何（identityProps 的 `padding`）不动。该声明在 `feat/base` 上即存在，
       // 闸此前一直因此报红（base 树 base 版闸复现同一条），此处只把既有变体登记进
       // 白名单，不改任何 CSS/行为。
-      'padding-right'],
+      'padding-right',
+      // `background-color` / `border-radius` / `-webkit-tap-highlight-color` 为具名
+      // 登记（2026-12-12 输入面圆角与响应统一批，源支
+      // fix/unify-input-radius-focus-shadow-20261211 49e437c3b）：作者令「可输入区域
+      // 自身的按下反馈」= 可输入区域盒上的一档柔和灰底 + 标准圆角（逐字令见
+      // css/inputSurface.css §按下反馈 块头 2026-12-12 09:43/09:48）。落点唯一 =
+      // 该文件的 `#input:active, .fm-input-bar .fm-input:active` 变体（press tint /
+      // press radius 两个 --nf-field-* 令牌），`#input` 基座几何不动 ⇒ 属合法上下文
+      // 变体，只登记不改判据、不改任何 CSS。
+      'background-color', 'border-radius', '-webkit-tap-highlight-color'],
   },
 };
 
