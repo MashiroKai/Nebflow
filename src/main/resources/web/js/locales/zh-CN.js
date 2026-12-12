@@ -8,6 +8,7 @@ export default {
   'card.imageFetchFailed': '图片获取失败。',
   'card.imageEmpty': '图片内容为空或无效。',
   'card.imageRetry': '重试',
+  'card.wideHint': '内容较宽 · 可左右滑动',
   'nav.newAgent': '新建智能体 — 添加一个新的对话智能体',
   'nav.settings': '设置 — 配置提供商、模型和偏好',
   'sidebar.sessions': '会话',

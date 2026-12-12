@@ -631,6 +631,16 @@ dot -Tsvg -o /tmp/output.svg input.dot
 - **No fixed viewport height or inner vertical scrollbars:** Never use `height: 100vh`, `min-height: 100vh`, `max-height` + `overflow-y: auto`, or fixed-height internal scroll regions inside a Card. Cards auto-size vertically to their full content height so vertical scrolling stays on the outer chat stream.
 - **Wide tables & code blocks use local horizontal scroll:** Never force the entire card to scroll horizontally (`html, body` lock `overflow-x: hidden`). Wide `<table>` / `<pre>` blocks are automatically wrapped in local horizontal scroll containers (`overflow-x: auto; max-width: 100%`).
 
+### Phone width is the hard constraint
+Cards render in a ~359px iframe on phones (content area ≈315px). The frame clips, never scrolls.
+- Design single-column first; add multi-column layouts only behind `@media (min-width: 560px)`.
+- Every grid/flex child that may be narrower than its content needs `min-width: 0` — one long
+  non-wrapping item otherwise widens the whole card and the right side is clipped.
+- No fixed-width container wider than ~300px (phone mockups: scale with `transform: scale()` or `zoom`).
+- Wrap `<table>` and `<pre>` in `<div style="max-width:100%;overflow-x:auto">`.
+- Long single-line strings: `white-space:nowrap;overflow:hidden;text-overflow:ellipsis` inside a `min-width:0` parent.
+- Avoid `repeat(auto-fit, minmax(Npx, 1fr))` with N > 260 unless a narrow breakpoint overrides it.
+
 ### Embedding external content
 
 HTML must be self-contained (all styles/tags inline, no external CSS/JS **files**).

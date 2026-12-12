@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>fixture C · 固定宽手机样机</title>
+<style>
+  :root{--bg:#07080c;--app:#0d1017;--panel:#151a23;--line:rgba(255,255,255,.1);
+    --text:#e9edf5;--sub:#8b94a6;--accent:#4f7cff}
+  *{box-sizing:border-box}
+  /* body padding 0 是刻意的：本夹具钉的是「固定宽样机」分支（zoom 适配），
+     可用宽 ≈ 313，样机 400 ⇒ k≈0.78~0.87 落在 0.8 下限之上，不该落到横滑分支。 */
+  html,body{margin:0}
+  body{font:13px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--text);padding:0}
+  .stage{padding:12px}
+  .phone{width:400px;height:560px;border-radius:34px;border:1px solid var(--line);
+    background:var(--panel);box-shadow:0 18px 44px rgba(0,0,0,.5),0 0 0 6px #0b0e14;
+    display:flex;flex-direction:column;overflow:hidden}
+  .sbar{display:flex;justify-content:space-between;align-items:center;
+    padding:12px 20px 2px;font-size:12px;font-weight:600;color:var(--sub)}
+  .head{padding:6px 16px 10px;border-bottom:1px solid var(--line);font-size:15px;font-weight:600}
+  .list{flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:10px}
+  .row{display:flex;gap:10px;align-items:center}
+  .av{width:34px;height:34px;border-radius:50%;background:var(--accent);opacity:.55;flex:0 0 auto}
+  .meta{min-width:0}
+  .name{font-size:14px;font-weight:600}
+  .sub{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .foot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;
+    font-size:12px;color:var(--sub)}
+  .dot{width:8px;height:8px;border-radius:50%;background:#1fbf6b;display:inline-block;margin-right:6px}
+</style>
+</head>
+<body>
+<!-- 夹具 C（card-mobile-fit M4）：固定 400px 手机样机 —— 任何 min-width:0 都
+     压不动它（样机必须是真实比例），平台只能在可读范围内缩放：0.8 ≤ k < 1。 -->
+<div class="phone">
+  <div class="sbar"><span>9:41</span><span>5G ▮▮▮</span></div>
+  <div class="head">好友 / 群会话</div>
+  <div class="list">
+    <div class="row"><div class="av"></div><div class="meta"><div class="name">产品讨论组</div><div class="sub">李雷：设计稿已按新版圆角更新</div></div></div>
+    <div class="row"><div class="av"></div><div class="meta"><div class="name">运维值班</div><div class="sub">告警已恢复 · 02:14 起无新增</div></div></div>
+    <div class="row"><div class="av"></div><div class="meta"><div class="name">Reading Club</div><div class="sub">本周读物：The Design of Everyday Things</div></div></div>
+    <div class="row"><div class="av"></div><div class="meta"><div class="name">家族群</div><div class="sub">周末回家吃饭吗</div></div></div>
+  </div>
+  <div class="foot"><span><i class="dot"></i>在线</span><span>4 个会话</span></div>
+</div>
+</body>
+</html>

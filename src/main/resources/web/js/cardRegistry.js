@@ -234,6 +234,11 @@ function buildHeightScript(id) {
       send();
     });
   }
+  /* Exposed for the fit script (buildFitScript): a zoom/scroll change must
+     re-report the height through THIS measurement — one scrollHeight reader,
+     fuse included, never a second copy. */
+  window.__nfCardResend=send;
+  window.__nfCardScanLayout=scanLayout;
   window.addEventListener('message',function(e){
     if(e.data&&e.data._nfCardRemeasure&&e.data.id===id){
       tripped=false;last=0;step=0;delta=0;lastTs=0;
@@ -302,6 +307,211 @@ function buildHeightScript(id) {
 </script>`;
 }
 
+/** Build the phone-width fit script injected into srcdoc.
+ *
+ *  2026-12-12 (card-mobile-fit batch, author ruling ②「平台卡壳」): a Card is
+ *  laid out at its desktop width and the frame clips. On a phone the card
+ *  content area is only ≈313px wide, while one nowrap item inside a
+ *  `grid-template-columns:1fr` column pushes the whole card's min-content width
+ *  to ≈392px: `1fr` is `minmax(auto,1fr)` and a flex row's `min-width:0` children
+ *  do not lower the container's outward contribution. `#nf-wrap` was
+ *  `overflow-x:hidden`, so the right side was just cut — no scroll, no shrink, no
+ *  hint — and the page viewport is `user-scalable=no`, so the reader cannot
+ *  rescue it either.
+ *
+ *  The srcdoc fallback CSS (`:where(#nf-wrap *){min-width:0}`, zero specificity
+ *  so the existing `.nf-card-hscroll` table/pre rules still win) removes the
+ *  min-content floor for that whole class of cards. What it cannot fix is content
+ *  that is genuinely wide — a fixed-size phone mockup, an unwrappable 6-column
+ *  table the per-element `.nf-card-hscroll` wrapping (commit 034851c6d) does not
+ *  own. This script measures the *unreachable* overflow that remains and either
+ *    · shrinks the card with `zoom` — layout-native scaling, so the height report
+ *      and the text stay honest — down to a 0.8 floor (below that the type is no
+ *      longer readable and scrolling is the better answer), or
+ *    · turns `#nf-wrap` into an honest horizontal scroller,
+ *  then tells the parent (`_nfCardWide`) so the card shell can show the swipe
+ *  hint. Same report shape as `_nfCardH` / `_nfCardFused`: one producer, one
+ *  payload.
+ *
+ *  Deliberately NOT in this batch: `-webkit-text-size-adjust`. The 1.25x text
+ *  cluster in the author's screenshot looks like iOS text autosizing, but one
+ *  screenshot is not evidence, and pinning the property off would disable
+ *  autosizing on every card. Registered as a real-device follow-up instead. */
+function buildFitScript(id) {
+  return `<script>
+(function(){
+  var id=${id}, FLOOR=0.8;
+  var timer=0, running=false, reported=null;
+  function wrapEl(){ return document.getElementById('nf-wrap'); }
+  function round3(n){ return Math.round(n*1000)/1000; }
+  function absRight(el, cs){
+    var r=el.getBoundingClientRect();
+    // An element that clips or scrolls its own content is bounded by its box:
+    // its scrollWidth is NOT lost width (a nowrap line with overflow:hidden has
+    // scrollWidth much wider than clientWidth by design, and so does every
+    // .nf-card-hscroll — counting it reported phantom overflow on cards whose
+    // content was fully reachable).
+    var own=cs?cs.overflowX:'';
+    if(own==='hidden'||own==='clip'||own==='auto'||own==='scroll') return r.right;
+    var ow=el.offsetWidth;
+    if(ow>0){ var z=r.width/ow; return Math.max(r.right, r.left+el.scrollWidth*z); }
+    return r.right;
+  }
+  function measure(){
+    var wrap=wrapEl();
+    // The clipping boundary is #nf-wrap's own RIGHT EDGE, not the frame viewport
+    // and not a width: the wrap is overflow-x:hidden and width:100% of body, and
+    // card CSS routinely pads body (body{padding:22px} — the same 22px the
+    // diagnosis saw), so the wrap sits inset from the frame and everything past
+    // its edge is clipped by it however much frame width is left over.
+    // Both numbers are in VISUAL coordinates: clientWidth/offsetWidth are
+    // reported in the element's own zoomed space (with zoom:0.9 a 269px wrap
+    // reports 299) while getBoundingClientRect is visual, so the width is
+    // converted by the element's own zoom factor before it is added to left.
+    var avail=1, edge=0;
+    if(wrap){
+      var wr=wrap.getBoundingClientRect(), ww=wrap.offsetWidth;
+      var wz=ww>0?wr.width/ww:1;
+      avail=wrap.clientWidth*wz;
+      edge=wr.left+avail;
+    }
+    if(!(avail>0)){ avail=document.documentElement.clientWidth||1; edge=avail; }
+    var mx=0, worst='';
+    var cache=new Map();
+    var list=document.body.querySelectorAll('*');
+    for(var i=0;i<list.length;i++){
+      var el=list[i];
+      if(el===wrap) continue;
+      var tag=el.tagName;
+      if(tag==='SCRIPT'||tag==='STYLE'||tag==='LINK'||tag==='META') continue;
+      var clipped=false, p=el.parentElement;
+      while(p&&p!==document.body&&p!==wrap){
+        var ox=cache.get(p);
+        if(ox===undefined){ ox=getComputedStyle(p).overflowX; cache.set(p,ox); }
+        if(ox==='hidden'||ox==='clip'||ox==='auto'||ox==='scroll'){ clipped=true; break; }
+        p=p.parentElement;
+      }
+      if(clipped) continue;
+      var box=el.getBoundingClientRect();
+      if(box.width===0&&box.height===0) continue;
+      var own=cache.get(el);
+      if(own===undefined){ own=getComputedStyle(el).overflowX; cache.set(el,own); }
+      var rt=absRight(el,{overflowX:own});
+      if(rt-edge>mx){ mx=rt-edge; worst=(tag||'').toLowerCase(); }
+    }
+    return {over:Math.round(mx), avail:avail, edge:edge, worst:worst};
+  }
+  // The min-content relief (min-width:0 on descendants) is a REMEDY, not a
+  // default: applied unconditionally it also squeezes content that has room to
+  // spare — on a 718px desktop card it crushed the fixed-width mockups inside a
+  // documentation card (found by the before/after screenshot comparison, not by
+  // any numeric probe). So the fit turns it on only after measuring that the
+  // card does not fit, and turns it off again whenever it is not needed.
+  function setNarrow(on){
+    var w=wrapEl(); if(!w||!w.classList) return;
+    if(on) w.classList.add('nf-narrow');
+    else w.classList.remove('nf-narrow');
+  }
+  function anyInnerScroller(){
+    var wrap=wrapEl();
+    if(!wrap||!wrap.querySelectorAll) return false;
+    var list=wrap.querySelectorAll('.nf-card-hscroll');
+    for(var i=0;i<list.length;i++){
+      if(list[i].scrollWidth>list[i].clientWidth+1) return true;
+    }
+    return false;
+  }
+  function setState(mode, zoom){
+    var w=wrapEl(); if(!w) return;
+    var z=(mode==='zoom'&&zoom<1)?String(zoom):'';
+    var ox=(mode==='scroll')?'auto':'hidden';
+    var oy=(mode==='scroll')?'hidden':'';
+    if((w.style.zoom||'')!==z) w.style.zoom=z;
+    if((w.style.overflowX||'')!==ox) w.style.overflowX=ox;
+    if((w.style.overflowY||'')!==oy) w.style.overflowY=oy;
+  }
+  function report(wide){
+    if(wide===reported) return;
+    reported=wide;
+    parent.postMessage({_nfCardWide:wide,id:id},'*');
+  }
+  function fit(){
+    if(running) return;
+    var w=wrapEl(); if(!w) return;
+    running=true;
+    try{
+      if(typeof window.__nfCardScanLayout==='function') window.__nfCardScanLayout();
+      // Always measure from the canonical state (no zoom, no scroll, no
+      // min-width relief): the same input must produce the same output,
+      // otherwise zoom/scroll/relief would feed each other (a relieved or
+      // scrolled card measures as fitting, the fit would then undo it, forever).
+      w.style.zoom=''; w.style.overflowX='hidden'; w.style.overflowY='';
+      setNarrow(false);
+      var probe=measure();
+      var mode='none', zoom=1;
+      if(probe.over>1){
+        // Step 1 — remove the min-content floor so one long non-wrapping item
+        // stops widening the whole card. Most overflowing cards stop here.
+        setNarrow(true);
+        probe=measure();
+      }
+      if(probe.over>1){
+        var vw=probe.avail>0?probe.avail:1;
+        var k=vw/(vw+probe.over);
+        var canZoom=!!(window.CSS&&window.CSS.supports&&window.CSS.supports('zoom','0.8'));
+        if(canZoom&&k>=FLOOR){
+          zoom=round3(k);
+          w.style.zoom=String(zoom);
+          // Re-measure: the reflow of a smaller card changes how much is still
+          // unreachable, so a single computed ratio is not the answer.
+          for(var i=0;i<3;i++){
+            var again=measure();
+            if(again.over<=1) break;
+            var k2=vw/(vw+again.over);
+            var next=round3(zoom*k2);
+            // Clamp at the floor rather than abandoning the shrink: 313/(313+77)
+            // lands exactly at 0.8 and a 1px rounding error would otherwise
+            // throw a readable card into full-width scrolling.
+            if(next<FLOOR) next=FLOOR;
+            if(next===zoom) break;
+            zoom=next;
+            w.style.zoom=String(zoom);
+          }
+          if(measure().over<=1){ mode='zoom'; } else { mode='scroll'; zoom=1; }
+        }else{
+          mode='scroll';
+        }
+      }
+      // A horizontal scroller keeps the content at its natural width: squeezing
+      // it first would both shrink the type and make the swipe unnecessary.
+      if(mode==='scroll') setNarrow(false);
+      w.style.zoom='';
+      setState(mode,zoom);
+      if(typeof window.__nfCardResend==='function') window.__nfCardResend();
+      report(mode==='scroll'||anyInnerScroller());
+    }catch(e){}
+    running=false;
+  }
+  function schedule(){
+    if(timer) return;
+    timer=setTimeout(function(){timer=0;fit();},80);
+  }
+  window.addEventListener('resize',schedule);
+  window.addEventListener('load',schedule);
+  window.addEventListener('message',function(e){
+    if(e.data&&e.data._nfCardRemeasure&&e.data.id===id) schedule();
+  });
+  if(document.fonts&&document.fonts.ready&&document.fonts.ready.then){
+    document.fonts.ready.then(schedule,function(){});
+  }
+  if(typeof ResizeObserver==='function'){
+    try{ new ResizeObserver(schedule).observe(document.body); }catch(e){}
+  }
+  setTimeout(fit,0);setTimeout(fit,120);setTimeout(fit,600);setTimeout(fit,1800);
+})();
+</script>`;
+}
+
 /** Track which iframes have received their first height measurement. */
 const _firstHeightDone = new Set();
 
@@ -337,6 +547,18 @@ window.addEventListener('message', (e) => {
         }
       }
     }
+    return;
+  }
+  // Phone-width card fit (card-mobile-fit batch, 2026-12-12): the frame reports
+  // whether its content is wider than the card can show — either the whole card
+  // is now a horizontal scroller or an element-level `.nf-card-hscroll` holds
+  // content wider than the card. Only then does the shell show the swipe hint
+  // (`.html-card-wrap.is-wide`, chat.css); a card that fits natively never gets
+  // the class, so the ordinary case is visually unchanged.
+  if (e.data && typeof e.data._nfCardWide === 'boolean') {
+    const wideIframe = /** @type {HTMLIFrameElement|null} */ (document.querySelector(`iframe[data-nf-card-id="${e.data.id}"]`));
+    const wideWrap = wideIframe && wideIframe.closest('.html-card-wrap');
+    if (wideWrap) wideWrap.classList.toggle('is-wide', e.data._nfCardWide);
     return;
   }
   // Runaway-fuse trip notice (see buildHeightScript): the frame froze its own
@@ -612,6 +834,7 @@ function renderHtmlCard(container, html, title, warnings) {
   const id = ++_iframeId;
   const themeCSS = buildThemeVarsCSS();
   const heightScript = buildHeightScript(id);
+  const fitScript = buildFitScript(id);
   const mediaFallbackScript = buildMediaFallbackScript(id);
 
   // Add preload="none" to <audio>/<video> elements that don't already have it.
@@ -632,7 +855,12 @@ function renderHtmlCard(container, html, title, warnings) {
   // either expired before the card was ever shown (lazy iframes) or was
   // replayed across mounts (T2, both forbidden). The credential now enters at
   // exactly one point: `injectFileTickets(processedHtml, tickets)` below.
-  const srcdocHead = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg);color:var(--color-text);width:100%;max-width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;touch-action:pan-y;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}svg text{font-size:min(max(14px,100%),5vw);}img{max-width:100%;height:auto;}.nf-card-hscroll{display:block;width:100%;max-width:100%!important;min-width:0;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x pan-y;}.nf-card-hscroll>table,.nf-card-hscroll>pre{min-width:100%;margin:0;}</style>${mediaFallbackScript}</head><body><div id="nf-wrap" style="width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden;height:auto;min-height:0;">`;
+  // 2026-12-12 (card-mobile-fit batch, author ruling ②): the phone fallback.
+  // `:where()` keeps the selector at ZERO specificity — a broad `min-width:0`
+  // is what removes the min-content floor that widened whole cards, but it must
+  // not outrank `.nf-card-hscroll>table{min-width:100%}` (a table squeezed below
+  // its content would be worse than the clipping this fixes).
+  const srcdocHead = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg);color:var(--color-text);width:100%;max-width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;touch-action:pan-y;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}svg text{font-size:min(max(14px,100%),5vw);}img{max-width:100%;height:auto;}.nf-card-hscroll{display:block;width:100%;max-width:100%!important;min-width:0;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x pan-y;}.nf-card-hscroll>table,.nf-card-hscroll>pre{min-width:100%;margin:0;}#nf-wrap{min-width:0;max-width:100%}.nf-narrow :where(*){min-width:0}</style>${mediaFallbackScript}</head><body><div id="nf-wrap" style="width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden;height:auto;min-height:0;">`;
   // localLinkNavScript(): the card's half of the local-link channel (parent
   // half = bindLocalLinkBridge below). Inside #nf-wrap's sibling position so
   // the height script's measurement of the wrapper is unaffected.
@@ -648,7 +876,7 @@ function renderHtmlCard(container, html, title, warnings) {
   // closes above) is untouched, and it changes no existing message:
   // `_nfCardH` / `_nfCardFused` / `_nfThemeVars` / `_nfOpenLocalFile` keep
   // their shape.
-  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${heightScript}</body></html>`;
+  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${heightScript}${fitScript}</body></html>`;
   /** @param {Map<string, string>} [tickets] */
   const buildSrcdoc = (tickets) =>
     srcdocHead + injectTickets(processedHtml, tickets || new Map()) + srcdocTail;
@@ -673,6 +901,16 @@ function renderHtmlCard(container, html, title, warnings) {
   // Unresolved local references reported by the Card tool (carderr batch):
   // list them above the card so a broken asset is never a silent blank box.
   renderCardWarnings(wrap, iframe, warnings);
+
+  // Phone-width swipe hint (card-mobile-fit batch): inert until the frame's fit
+  // script reports wide content (`_nfCardWide` above toggles `.is-wide`). The
+  // node always exists so the class toggle stays a pure CSS switch — no DOM
+  // churn inside the message handler. No new "open in Canvas" entry: the card
+  // shell has none today and this batch does not add one.
+  const wideHint = document.createElement('div');
+  wideHint.className = 'html-card-wide-hint';
+  wideHint.textContent = t('card.wideHint');
+  wrap.appendChild(wideHint);
 
   container.appendChild(wrap);
 
